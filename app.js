@@ -403,7 +403,7 @@ new ResizeObserver(() => {
 }).observe(view);
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
-let hover = null, lasso = null;
+let hover = null, lasso = null, tail = null;
 function drawOver(now) {
   const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
@@ -421,6 +421,7 @@ function drawOver(now) {
   const ants = (stroke, off) => { const u = 5 / S.v.z; c.lineWidth = 1.2 / S.v.z; c.strokeStyle = '#fff'; stroke(); c.setLineDash([u, u]); c.lineDashOffset = off; c.strokeStyle = '#111'; stroke(); c.setLineDash([]); };
   if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
   if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
+  if (tail) { inDoc(); tail(); }
   inView();
   if (T && T.box) {
     const q = handles();
@@ -567,8 +568,8 @@ function paint(d, e) {
     commit(op); histColor(op.c);
     return null;
   }
-  const st = new Stroke(doc, op, l.cv), a = { l: l.id, s: st }, pts = [], snap = snapper(...d), k = 1 - s.st / 100 * .94;
-  let c = [d[0], d[1], pressure(e)], raw = c.slice(), sent = 0, at = 0, first = true, done = false;
+  const st = new Stroke(doc, op, l.cv), a = { l: l.id, s: st }, pts = [], snap = snapper(...d), tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
+  let c = [d[0], d[1], pressure(e)], raw = c.slice(), s1 = c.slice(), s2 = c.slice(), last = e.timeStamp, sent = 0, at = 0, first = true, done = false, raw0 = raw;
   doc.active.add(a);
   const add = p => { const q = q4(p), n = pts.length; if (n && q[0] === pts[n - 3] && q[1] === pts[n - 2]) return; pts.push(...q); st.add(q[0] / 4, q[1] / 4, q[2] / 255); };
   const flush = force => {
@@ -578,11 +579,23 @@ function paint(d, e) {
     if (first) { m.h = bareOp(op); first = false; }
     sent = pts.length; net.send(m);
   };
+  const smooth = (k, g = .5) => { // 兩段平滑相減補償落後量，曲線才不會往內縮
+    for (let i = 0; i < 3; i++) { const q = i < 2 ? k : Math.max(k, .4); s1[i] += (raw[i] - s1[i]) * q; s2[i] += (s1[i] - s2[i]) * q; }
+    c = [s1[0] + (s1[0] - s2[0]) * g, s1[1] + (s1[1] - s2[1]) * g, s1[2]];
+  };
   add(c); flush(true);
-  const close = () => { done = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); st.free(); };
+  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y) tail = () => { // 尚未定稿的尾段，直接接到筆尖
+    const w = p => Math.max(.35, s.b.sz * (1 - s.b.ps + s.b.ps * p)) * (s.b.ti ? clamp(st.len / s.b.ti, 0, 1) : 1), x = ov;
+    x.save();
+    if (op.s) x.clip(selPath(op.s), 'evenodd');
+    x.strokeStyle = op.c; x.lineCap = x.lineJoin = 'round'; x.lineWidth = w((st.l[2] + raw[2]) / 2);
+    x.beginPath(); x.moveTo(st.m[0], st.m[1]); x.quadraticCurveTo(st.l[0], st.l[1], raw[0], raw[1]); x.stroke();
+    x.restore();
+  };
+  const close = () => { done = true; tail = null; ovDirty = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); st.free(); };
   const finish = () => {
     if (done) return;
-    if (s.st && pts.length > 3) for (let i = 1, o = c; i <= 4; i++) add(o.map((v, j) => v + (raw[j] - v) * i / 4)); // 手震修正的尾端補上
+    if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
     close();
     op.p = enc(pts, 3); op._p = pts; op.t = tick(); delete op._b;
     lastEnd = { l: l.id, p: pts.slice(-3) };
@@ -594,7 +607,11 @@ function paint(d, e) {
       if (done) return;
       if (snap) p = snap(...p);
       raw = [p[0], p[1], pressure(ev) || c[2]];
-      c = [c[0] + (raw[0] - c[0]) * k, c[1] + (raw[1] - c[1]) * k, c[2] + (raw[2] - c[2]) * Math.max(k, .4)];
+      const dt = clamp(ev.timeStamp - last, 1, 40), m = tau ? Math.min(8, Math.ceil(dt / 4)) : 1, from = raw0;
+      last = ev.timeStamp;
+      const to = raw;
+      for (let i = 1; i <= m; i++) { raw = to.map((v, j) => from[j] + (v - from[j]) * i / m); smooth(tau ? 1 - Math.exp(-dt / m / tau) : 1); } // 回報率低時補中間點
+      raw = raw0 = to;
       const n = pts.length;
       if (Math.hypot(c[0] - pts[n - 3] / 4, c[1] - pts[n - 2] / 4) > Math.max(.5, .8 / S.v.z)) add(c);
       flush();
