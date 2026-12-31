@@ -74,11 +74,48 @@ function curveEd(v, im, on) {
   draw();
   return [seg(['RGB', '紅', '綠', '藍'], 0, i => { ch = i; drag = -1; draw(); }), cv, note('點曲線新增控制點，拖到框外可刪除。'), h('button', { type: 'button', onclick: () => { v[ch] = [0, 0, 255, 255]; draw(); on(); } }, '重設這條曲線')];
 }
+const GMS = [['夕陽', ...GM0], ['懷舊', '#2a1a10', '#a9794b', '#fff3da'], ['夜晚', '#050a24', '#2f5aa8', '#d8f0ff'], ['櫻花', '#5a2a4a', '#f08fb0', '#fff4f7'], ['森林', '#10241c', '#5b9a5a', '#f4f7cf'], ['黑白', '#000000', '#808080', '#ffffff']];
+function filterCtl(k, v, im, on) { // 各種色調的調整欄位；直接改寫 v
+  if (k === 'curve') return curveEd(v, im, on);
+  if (k !== 'gm') return FILTERS[k].p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; on(); }));
+  const bar = h('div.gmb'), cs = ['暗部', '中間', '亮部'].map((n, i) => h('input', { type: 'color', value: v[i], 'aria-label': n, title: n, oninput: e => { v[i] = e.target.value; draw(); on(); } }));
+  const draw = () => { bar.style.background = 'linear-gradient(90deg,' + v.join() + ')'; cs.forEach((c, i) => { c.value = v[i]; }); };
+  draw();
+  return [bar, h('div.gmc', null, cs), h('div.gmp', null, GMS.map(([n, ...c]) => h('button', { type: 'button', style: { background: 'linear-gradient(90deg,' + c.join() + ')' }, title: n, 'aria-label': n, onclick: () => { c.forEach((x, i) => { v[i] = x; }); draw(); on(); } }))), note('依明暗換成漸層的顏色：左邊是暗部，右邊是亮部。')];
+}
+const adjInit = k => k === 'curve' ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : k === 'gm' ? GM0.slice() : FILTERS[k].p.map(p => p[3]);
+function adjPick() {
+  const close = dlg('新增色調補償圖層', [note('會影響下方所有圖層，原圖不變，之後隨時可以再調整。有選擇範圍時，只套用在範圍內。'), h('div.adjs', null, ADJ.map(k => h('button', { type: 'button', onclick: () => { close(); adjDlg(k); } }, FILTERS[k].n)))], [['取消']], { nofocus: true });
+}
+function adjDlg(k, l0) { // l0：修改已有的色調補償圖層
+  if (doc.loading || T || (l0 && lockedIn([l0]))) return;
+  const D = doc, F = l0 ? l0.m.aj : null, kind = l0 ? F.k : k, v = l0 ? JSON.parse(JSON.stringify(F.v)) : adjInit(kind), m0 = l0 && l0.m, sel = S.sel;
+  const img = doc.comp.ctx.getImageData(0, 0, doc.w, doc.h), id = l0 ? l0.id : 'L' + rid(9), M = 'M' + rid(9);
+  let ok = false, q = 0;
+  if (!l0) { // 預覽只在自己的畫面上，按確定才送出
+    const l = doc.layer(id), x = doc.layer(M);
+    l.m = spotMeta({ n: FILTERS[kind].n, aj: { k: kind, v } }); x.m = cleanMeta({ n: '蒙版', mo: id });
+    if (sel) { x.cv.ctx.fill(selPath([pageRect(), ...sel]), 'evenodd'); x.rev++; }
+  }
+  const run = () => { if (doc !== D) return; const l = doc.layer(id); l.m = { ...l.m, aj: { k: kind, v: JSON.parse(JSON.stringify(v)) } }; doc.touch(); }, later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  run();
+  dlg(FILTERS[kind].n, [...filterCtl(kind, v, img, later), kind === 'gray' || kind === 'inv' ? note('這種色調沒有可以調整的數值，可以用圖層的不透明度改變強度。') : null], [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => {
+    cancelAnimationFrame(q);
+    if (doc !== D) return;
+    if (l0) { const now = doc.layer(id).m; doc.layer(id).m = { ...now, aj: m0.aj }; if (ok && JSON.stringify(m0.aj.v) !== JSON.stringify(v)) { const st = []; editMeta(id, { aj: { k: kind, v } }, st); pushUndo(st); } doc.touch(); layersUI(); return; }
+    doc.layers.delete(id); doc.layers.delete(M); doc.touch();
+    if (!ok) return;
+    const st = [], L = makeLayer({ n: FILTERS[kind].n, aj: { k: kind, v } }, st), m = cleanMeta({ n: '蒙版', mo: L });
+    putMeta(M, m); st.push({ l: M, a: { ...m, del: 1 }, b: m });
+    if (sel) { putOp(M, 'f', { c: '#000000', f: [pageRect(), ...sel] }, st); st.push({ sa: S.sel, sb: null }); S.sel = null; ovDirty = true; }
+    pushUndo(st); layersUI(); propsUI();
+  } });
+}
 function filterDlg(k) {
   const l = can();
   if (!l || T) return;
-  const F = FILTERS[k], CU = k === 'curve', v = CU ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : F.p.map(p => p[3]), op = mkOp('fl', { n: k, fv: v });
-  if (!F.p.length && !CU) { commit(op); return; }
+  const F = FILTERS[k], CU = k === 'curve', v = adjInit(k), op = mkOp('fl', { n: k, fv: v });
+  if (!F.p.length && !CU && k !== 'gm') { commit(op); return; }
   const c = mk(doc.w, doc.h), base = l.cv.ctx.getImageData(0, 0, doc.w, doc.h), sel = S.sel;
   let ok = false, q = 0;
   const run = () => {
@@ -89,7 +126,7 @@ function filterDlg(k) {
   };
   run();
   const later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
-  dlg(F.n, CU ? curveEd(v, base, later) : F.p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; later(); })), [['取消'], ['套用', () => { ok = true; }, 1]],
+  dlg(F.n, filterCtl(k, v, base, later), [['取消'], ['套用', () => { ok = true; }, 1]],
     { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
 }
 function borderDlg() {
@@ -107,14 +144,15 @@ function textDlg(d, h0) { // h0：重新編輯已放好的文字
   if (bal) { const b = polyOf(bal.m.bl[0]), x = b.map(p => p[0]), y = b.map(p => p[1]); d = [(Math.min(...x) + Math.max(...x)) / 2, (Math.min(...y) + Math.max(...y)) / 2]; } // 點在對話框裡：放在正中央
   const f = old ? { x: old.x, z: old.z, ff: old.ff, bo: !!old.bo, an: old.an || 0, lh: old.lh || 1.3, ol: old.ol ? old.ol[0] : 0, oc: old.ol ? old.ol[1] : O.oc, px: old.px, py: old.py } : { x: '', z: O.fz, ff: O.ff, bo: O.bo, an: bal ? 1 : O.ta, lh: O.lh, ol: O.ol, oc: O.oc, px: Math.round(d[0]), py: Math.round(d[1]) };
   let ok = false, now = false, t = layerOf(S.lay);
-  while (t && t.m.fo) t = kidsOf(t.id).filter(l => l.m.v).pop();
+  while (t && t.m.fo) t = kidsOf(t.id).filter(l => l.m.v && !l.m.aj).pop();
+  if (t && t.m.aj) t = doc.order().reverse().find(l => !l.m.fo && !l.m.aj && l.m.v);
   const tr = old && textTrial(h0.l, old), form = o => {
     const q = { ...o, x: ta.value, px: f.px, py: f.py, z: f.z, ff: f.ff };
     for (const k of ['bo', 've', 'an', 'lh', 'ol']) delete q[k];
     return Object.assign(q, f.bo ? { bo: 1 } : {}, ve ? { ve: 1, vf: 1 } : {}, f.an ? { an: f.an } : {}, f.lh !== 1.3 ? { lh: f.lh } : {}, f.ol ? { ol: [f.ol, f.oc] } : {});
   };
   const make = () => old ? form(now ? { ...old, c: old.c === '' ? '' : color() || S.col[0] } : old) : mkOp('t', form({ c: color() || S.col[0] }));
-  const upd = () => { if (doc !== D) return; if (tr) tr.show(make()); else if (editMask()) preview([make()]); else if (t) preview([{ ...make(), l: t.id }]); };
+  const upd = () => { if (doc !== D) return; if (tr) tr.show(make()); else if (S.mk && editMask()) preview([make()]); else if (t) preview([{ ...make(), l: t.id, c: color() || S.col[0] }]); };
   const set = (k, o) => v => { f[k] = v; if (!old && !(k === 'an' && bal)) { O[o] = v; saveCfg(); } upd(); };
   ta.value = f.x; ta.oninput = upd;
   textMove = p => { if (old) { const a = matPt(h0.M, f.px, f.py), q = matPt(matInv(h0.M), p[0], p[1]); if (a) { f.px = Math.round(q[0] * 10) / 10; f.py = Math.round(q[1] * 10) / 10; } } else { f.px = Math.round(p[0]); f.py = Math.round(p[1]); } upd(); };
@@ -132,7 +170,7 @@ function textDlg(d, h0) { // h0：重新編輯已放好的文字
       if (!ok) return;
       if (old) { textSwap(h0, make()); return; }
       const st = [];
-      if (!editMask()) makeLayer({ n: textName(ta.value) }, st);
+      if (!(S.mk && editMask())) makeLayer({ n: textName(ta.value) }, st);
       commit(make(), st); pushUndo(st); propsUI();
     } });
   const at = old ? matPt(h0.M, f.px, f.py) : d;
@@ -212,8 +250,8 @@ const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); saveRuler(); 
 const snapRuler = () => { const R = S.ruler; if (!R) { toast('還沒有放尺規。'); return; } R.off = R.off ? 0 : 1; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); toast(R.off ? '尺規已暫停，可以自由畫。' : '尺規已啟用。', 1400); };
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
-  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
-  '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
+  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
+  '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler]],
@@ -496,20 +534,20 @@ function drawLayers() {
   if (P.dataset.l !== S.lay || !P.contains(document.activeElement)) {
     P.dataset.l = S.lay;
     P.replaceChildren(
-      h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editPicked({ b: v }); } }, (l.m.fo ? [['pass', '通過'], ...BLENDS] : BLENDS).map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
+      l.m.aj ? h('button.ajb', { type: 'button', onclick: () => adjDlg(0, layerOf(S.lay)) }, '調整「' + FILTERS[l.m.aj.k].n + '」…') : h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editPicked({ b: v }); } }, (l.m.fo ? [['pass', '通過'], ...BLENDS] : BLENDS).map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
       slider('不透明度', 0, 100, Math.round(l.m.a * 100), v => editPicked({ a: v / 100 })),
       h('div.lbt', null, LB.filter(b => !l.m.fo || b[0] !== 'al').map(([k, n, ic]) => h('button' + (l.m[k] ? '.on' : ''), { title: n, 'aria-label': n, svg: ic, onclick: e => { e.currentTarget.blur(); togg(k); } })),
-        l.m.fo ? null : [h('button' + (l.m.lc ? '.on' : ''), { title: '圖層顏色（草稿變色，不改變原圖）', 'aria-label': '圖層顏色', svg: 'M4 4h16v16H4zM4 14l10-10M4 20 20 4M10 20 20 10', onclick: e => { e.currentTarget.blur(); toggleTint(); } }),
+        l.m.fo || l.m.aj ? null : [h('button' + (l.m.lc ? '.on' : ''), { title: '圖層顏色（草稿變色，不改變原圖）', 'aria-label': '圖層顏色', svg: 'M4 4h16v16H4zM4 14l10-10M4 20 20 4M10 20 20 10', onclick: e => { e.currentTarget.blur(); toggleTint(); } }),
           h('button' + (l.m.tn ? '.on' : ''), { title: '網點（越深的地方點越大，不改變原圖）', 'aria-label': '網點', svg: 'M5 5h.01M12 5h.01M19 5h.01M5 12h.01M12 12h.01M19 12h.01M5 19h.01M12 19h.01M19 19h.01', onclick: e => { e.currentTarget.blur(); toggleTone(); } }),
           l.m.lc ? h('input.lcc', { type: 'color', value: l.m.lc, title: '選擇圖層顏色', 'aria-label': '選擇圖層顏色', oninput: e => { S.opt.lc = e.target.value; saveCfg(); editMeta(l.id, { lc: e.target.value }); } }) : null]),
       ...(l.m.tn ? [slider('網點間距', 3, 60, l.m.tn[0], v => setTone(0, v), { step: .5 }), slider('網點角度', 0, 90, l.m.tn[1], v => setTone(1, v))] : []));
   }
   const ms = multi();
   box.replaceChildren(...layRows().map(k => {
-    const cv = k.m.fo ? h('span.fi' + (folded.has(k.id) ? '.shut' : ''), { title: '點一下收合或展開，拖曳可調整順序', svg: 'M9 10l3 3 3-3M3 19V5h6l2 2.500h10V19z' }) : h('canvas', { width: 80, height: 64, title: '拖曳可調整順序' }), info = [Math.round(k.m.a * 100) + '% ' + (k.m.b === 'pass' ? '通過' : BLENDS.find(b => b[0] === k.m.b)[1]), k.m.lk && '鎖定', k.m.al && '透明鎖', k.m.rf && '參照', k.m.dr && '底稿', k.m.lc && '圖層顏色', k.m.tn && '網點'].filter(Boolean).join('・');
-    const mc = k.mask ? h('canvas.mc' + (k.id === S.lay && S.mk ? '.on' : '') + (k.mask.m.v ? '' : '.off'), { width: 80, height: 64, title: '圖層蒙版：點一下編輯。畫＝顯示，擦＝隱藏', onclick: e => { e.stopPropagation(); S.lay = k.id; S.mk = true; layersUI(); propsUI(); } }) : null;
+    const cv = k.m.fo ? h('span.fi' + (folded.has(k.id) ? '.shut' : ''), { title: '點一下收合或展開，拖曳可調整順序', svg: 'M9 10l3 3 3-3M3 19V5h6l2 2.500h10V19z' }) : k.m.aj ? h('span.fi.aj', { title: '色調補償圖層：點兩下調整，拖曳可調整順序', svg: 'M12 3.500a8.500 8.500 0 1 0 0 17zM12 3.500a8.500 8.500 0 0 1 0 17M12 8h7M12 12h8.500M12 16h7' }) : h('canvas', { width: 80, height: 64, title: '拖曳可調整順序' }), info = [Math.round(k.m.a * 100) + '% ' + (k.m.aj ? '色調補償' : k.m.b === 'pass' ? '通過' : BLENDS.find(b => b[0] === k.m.b)[1]), k.m.lk && '鎖定', k.m.al && '透明鎖', k.m.rf && '參照', k.m.dr && '底稿', k.m.lc && '圖層顏色', k.m.tn && '網點'].filter(Boolean).join('・');
+    const mc = k.mask ? h('canvas.mc' + (k.id === S.lay && (S.mk || k.m.aj) ? '.on' : '') + (k.mask.m.v ? '' : '.off'), { width: 80, height: 64, title: '圖層蒙版：點一下編輯。畫＝顯示，擦＝隱藏', onclick: e => { e.stopPropagation(); S.lay = k.id; S.mk = true; layersUI(); propsUI(); } }) : null;
     if (mc) thumb(k.mask, mc);
-    const row = h('div.lay' + (mc ? '.hm' : '') + (k.id === S.lay ? '.on' : ms.includes(k.id) ? '.ms' : '') + (k.m.cl ? '.clip' : ''), { onclick: e => { if (e.ctrlKey || e.metaKey) { pickMulti(k.id); return; } if (e.shiftKey) { pickMulti(k.id, layRows().map(q => q.id)); return; } if (ms.length) setMulti([]); if (S.lay === k.id && !S.mk) return; S.mk = false; S.lay = k.id; presAt = 0; sendPres(); layersUI(); }, ondblclick: () => renameDlg(k.id) },
+    const row = h('div.lay' + (mc ? '.hm' : '') + (k.id === S.lay ? '.on' : ms.includes(k.id) ? '.ms' : '') + (k.m.cl ? '.clip' : ''), { onclick: e => { if (e.ctrlKey || e.metaKey) { pickMulti(k.id); return; } if (e.shiftKey) { pickMulti(k.id, layRows().map(q => q.id)); return; } if (ms.length) setMulti([]); if (S.lay === k.id && !S.mk) return; S.mk = false; S.lay = k.id; presAt = 0; sendPres(); layersUI(); }, ondblclick: () => k.m.aj ? adjDlg(0, k) : renameDlg(k.id) },
       h('button' + (k.m.v ? '' : '.off'), { title: '顯示／隱藏', 'aria-label': '顯示／隱藏', svg: EYE, onclick: e => { e.stopPropagation(); editMeta(k.id, { v: k.m.v ? 0 : 1 }); } }),
       h('button.ck' + (k.id === S.lay || ms.includes(k.id) ? '.on' : ''), { title: '多選圖層（可一起移動、變形、合併、刪除）', 'aria-label': '選取圖層 ' + k.m.n, onclick: e => { e.stopPropagation(); pickMulti(k.id); } }, h('i')), cv, mc,
       h('div', null, h('b', null, k.m.n), h('small', null, info)),
@@ -517,7 +555,7 @@ function drawLayers() {
     row.dataset.id = k.id;
     if (k.d) row.style.paddingLeft = Math.min(k.d, 6) * 14 + 'px';
     cv.onpointerdown = e => dragLayer(e, k.id);
-    if (!k.m.fo) thumb(k, cv);
+    if (!k.m.fo && !k.m.aj) thumb(k, cv);
     return row;
   }));
   box.scrollTop = top;
@@ -526,7 +564,7 @@ const folded = new Set(ls.get('fold', []));
 const layRows = () => doc.order().reverse().filter(l => { for (let p = l.up; p; p = p.up) if (folded.has(p.id)) return false; return true; });
 function fold(id) { if (!folded.delete(id)) folded.add(id); ls.set('fold', [...folded].slice(-200)); layersUI(); }
 function thumb(l, cv) { const c = cv.getContext('2d'), k = Math.min(80 / doc.w, 64 / doc.h); c.clearRect(0, 0, 80, 64); c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k); if (l.m.lc) tintOn(c, l.m.lc, { x: 0, y: 0, w: 80, h: 64 }, () => c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k)); }
-function thumbs() { document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l && l.m && !l.m.fo) thumb(l, r.querySelector('canvas:not(.mc)')); if (l && l.mask && r.querySelector('.mc')) thumb(l.mask, r.querySelector('.mc')); }); }
+function thumbs() { document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l && l.m && !l.m.fo && !l.m.aj) thumb(l, r.querySelector('canvas:not(.mc)')); if (l && l.mask && r.querySelector('.mc')) thumb(l.mask, r.querySelector('.mc')); }); }
 function dragLayer(e, id) {
   const el = e.currentTarget, rows = [...document.querySelectorAll('.lay')], self = doc.layer(id), kin = self.m.fo ? inside(id).map(l => l.id) : [], rs = rows.filter(r => r.dataset.id !== id && !kin.includes(r.dataset.id)), y0 = e.clientY;
   let to = -1;
@@ -622,7 +660,7 @@ function build() {
   const inp = h('input', { type: 'text', maxLength: 500, placeholder: '說點什麼…', 'aria-label': '聊天訊息', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); say(inp); } } });
   $('#right').append(
     panel('npan', '導航器', nav, h('div.navb', null, rg('nz', '縮放', Math.log(.04), Math.log(32), .01, v => setView({ z: Math.exp(v) })), rg('nr', '旋轉', -180, 180, 1, v => setView({ r: v * Math.PI / 180 })))),
-    panel('lpan', '圖層', h('div.lprop'), h('div.lbt', { style: { padding: '0 6px 5px' } }, ib('新增圖層', 'M5 3h9l5 5v13H5zM12 10v7M8.5 13.5h7', () => addLayer()), ib('新增圖層資料夾', 'M3 19V5h6l2 2.500h10V19zM12 10.500v6M9 13.500h6', () => addFolder()), ib('建立圖層蒙版', 'M4 5h16v14H4zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7', () => addMask()), ib('複製圖層', 'M8 8h12v12H8zM4 16V4h12', dupLayer), ib('與下方圖層合併', 'M5 4h14v6H5zM12 12v7M9 16.500l3 3 3-3', mergeDown), ib('刪除圖層', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', delLayer)), h('div', { id: 'layers' })),
+    panel('lpan', '圖層', h('div.lprop'), h('div.lbt', { style: { padding: '0 6px 5px' } }, ib('新增圖層', 'M5 3h9l5 5v13H5zM12 10v7M8.5 13.5h7', () => addLayer()), ib('新增圖層資料夾', 'M3 19V5h6l2 2.500h10V19zM12 10.500v6M9 13.500h6', () => addFolder()), ib('新增色調補償圖層', 'M12 3.500a8.500 8.500 0 1 0 0 17zM12 3.500a8.500 8.500 0 0 1 0 17M12 8h7M12 12h8.500M12 16h7', adjPick), ib('建立圖層蒙版', 'M4 5h16v14H4zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7', () => addMask()), ib('複製圖層', 'M8 8h12v12H8zM4 16V4h12', dupLayer), ib('與下方圖層合併', 'M5 4h14v6H5zM12 12v7M9 16.500l3 3 3-3', mergeDown), ib('刪除圖層', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', delLayer)), h('div', { id: 'layers' })),
     panel('cpan', '茶繪聊天', h('div', { id: 'chat' }), h('div.say', null, inp, h('button', { onclick: () => say(inp) }, '送出'))));
   $('#status').append(h('span'), h('span'));
   hc = ls.get('hc', []).filter(isColor);

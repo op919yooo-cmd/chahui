@@ -134,3 +134,7 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 .subs:not(:has(canvas)){grid-template-columns:1fr 1fr}
 .dlg.side.lf{place-items:start;padding:80px 0 0 250px}
 @media(max-width:860px){.dlg.side.lf{padding:60px 0 0 48px}}
+.adjs{display:grid;grid-template-columns:1fr 1fr;gap:6px}.ajb{width:100%;padding:6px}
+.lay .fi.aj{color:#9fc3f5}.lay .fi.aj svg{width:22px;height:22px}
+.gmb{height:26px;border-radius:3px;border:1px solid var(--ln)}.gmc{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.gmc input{width:100%;height:30px;padding:0;border:1px solid var(--ln)}.gmp{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}.gmp button{height:22px;border:1px solid var(--ln)}
+#lpan>div>.lbt:not(.lprop),#lpan .lprop+.lbt{flex-wrap:nowrap}#lpan .lprop+.lbt button{flex:1 1 0;min-width:0;padding:3px 0;display:grid;place-items:center}

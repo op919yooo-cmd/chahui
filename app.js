@@ -117,7 +117,7 @@ function editPicked(patch) { // 多選時一起改；連續拖曳滑桿合併成
 }
 function pushUndo(steps) { S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
 const opId = () => SESS + '.' + (++S.seq);
-const editMask = () => { if (!S.mk) return null; const l = layerOf(S.lay); doc.tree(); return l && l.mask; }; // 正在編輯的蒙版
+const editMask = () => { const l = layerOf(S.lay); if (!l || !(S.mk || l.m.aj)) return null; doc.tree(); return l.mask; }; // 正在編輯的蒙版
 function mkOp(k, o) {
   const l = layerOf(S.lay), M = editMask(), op = { i: opId(), t: tick(), l: M ? M.id : S.lay, k, ...o };
   if (S.sel) op.s = S.sel;
@@ -507,6 +507,7 @@ function can() {
   if (!l) { toast('請先選擇或新增圖層。'); return null; }
   const M = editMask();
   if (l.m.fo && !M) { toast('資料夾不能直接作畫，請選擇裡面的圖層。'); return null; }
+  if (l.m.aj && !M) { toast('色調補償圖層本身不能作畫。先建立圖層蒙版，就能畫出要套用的範圍。'); return null; }
   doc.tree();
   for (let p = l.up; p; p = p.up) if (p.m.lk || p.m.v === 0) { toast('所在的資料夾「' + p.m.n + '」' + (p.m.lk ? '已鎖定。' : '是隱藏的，請先顯示。')); return null; }
   if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return null; }
@@ -981,7 +982,7 @@ const HAND = {
   text: (d, e, p) => {
     if (textMove) { textMove(d); return null; } // 輸入中：點畫布換位置
     const h = textAt(d);
-    if (!h) { if (editMask() ? can() : !lockedIn([layerOf(S.lay)].filter(Boolean))) setTimeout(() => textDlg(d)); return null; }
+    if (!h) { if (S.mk && editMask() ? can() : !lockedIn([layerOf(S.lay)].filter(Boolean))) setTimeout(() => textDlg(d)); return null; }
     if (lockedIn([h.l])) return null;
     if (S.lay !== h.l.id) selectLayer(h.l);
     let tr = null, op = null;
@@ -1367,10 +1368,13 @@ async function importImage(file) {
 /* ---------- 圖層命令 ---------- */
 const kidsOf = id => doc.tree().get(id) || [];
 const inside = id => { const o = []; const go = k => { for (const l of kidsOf(k)) { o.push(l); if (l.m.fo) go(l.id); } }; go(id); return o; };
-function makeLayer(meta, st) { // 加在目前圖層上方；目前是資料夾時加在裡面
-  const c = layerOf(S.lay), pa = !c ? '' : c.m.fo && !meta.fo ? c.id : (doc.tree(), c.up) ? c.up.id : '', o = kidsOf(pa), i = o.indexOf(c), up = i < 0 ? null : o[i + 1], id = 'L' + rid(9);
+function spotMeta(meta) { // 加在目前圖層上方；目前是資料夾時加在裡面
+  const c = layerOf(S.lay), pa = !c ? '' : c.m.fo && !meta.fo ? c.id : (doc.tree(), c.up) ? c.up.id : '', o = kidsOf(pa), i = o.indexOf(c), up = i < 0 ? null : o[i + 1];
   const at = i < 0 ? (o.length ? o[o.length - 1].m.o + 1 : 1) : up ? (c.m.o + up.m.o) / 2 : c.m.o + 1;
-  const m = cleanMeta({ o: at, pa, cl: up && up.m.cl ? 1 : 0, ...meta });
+  return cleanMeta({ o: at, pa, cl: up && up.m.cl ? 1 : 0, ...meta });
+}
+function makeLayer(meta, st) {
+  const m = spotMeta(meta), id = 'L' + rid(9);
   putMeta(id, m);
   const s = { l: id, a: { ...m, del: 1 }, b: m };
   if (st) st.push(s); else pushUndo([s]);
@@ -1432,8 +1436,21 @@ async function mergeDown() {
   const a = layerOf(S.lay), st = [];
   if (a.m.fo) { await mergeFolder(a); return; }
   const o = kidsOf((doc.tree(), a.up) ? a.up.id : ''), b = o[o.indexOf(a) - 1];
+  if (b && b.m.aj) { toast('下方是色調補償圖層，請把它也選起來一起合併。'); return; }
   if (!b || b.m.fo) { toast(b ? '下方是資料夾，請先合併資料夾。' : '下方沒有可以合併的圖層。'); return; }
   if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
+  if (a.m.aj) { // 把色調寫進下方圖層，保留它原本的名稱、合成模式與不透明度
+    const n = S.undo.length, d = doc, m = b.m;
+    if (a.m.v) editMeta(b.id, { b: 'source-over', a: 1 }, st); else { editMeta(a.id, { del: 1 }, st); S.lay = b.id; pushUndo(st); layersUI(); return; }
+    pushUndo(st);
+    S.lay = a.id; setMulti([b.id]);
+    const id = addFolder(true);
+    if (!id) { undo(); return; }
+    editMeta(id, { n: m.n, b: m.b, a: m.a, cl: m.cl });
+    await mergeFolder(doc.layer(id));
+    if (doc === d) { S.undo.push(S.undo.splice(n).flat()); syncCmd(); }
+    return;
+  }
   for (const l of [a, b]) if (l.m.tn) { commit({ i: opId(), t: tick(), l: l.id, k: 'tn', tn: l.m.tn }, st); editMeta(l.id, { tn: null }, st); }
   for (const l of [a, b]) if (l.m.lc) { commit({ i: opId(), t: tick(), l: l.id, k: 'lc', c: l.m.lc }, st); editMeta(l.id, { lc: '' }, st); }
   if (b.m.bl) editMeta(b.id, { bl: null }, st); // 合併後就是一般圖層，不再重新填白
@@ -1482,6 +1499,7 @@ function dropMask(bake) {
   doc.tree();
   if (!l.mask) { toast('這個圖層沒有蒙版。'); return; }
   if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return; }
+  if (bake && l.m.aj) { toast('色調補償圖層的蒙版不能套用，可以直接與下方圖層合併。'); return; }
   if (bake && l.m.fo) { toast('資料夾的蒙版不能套用，可以改用合併資料夾。'); return; }
   if (bake) bakeMask(l, st); else editMeta(l.mask.id, { del: 1 }, st);
   S.mk = false; pushUndo(st); layersUI();
@@ -1492,8 +1510,8 @@ function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖�
   const o = kidsOf(pa).filter(k => k.id !== id), i = into ? o.length : dn ? o.indexOf(dn) + 1 : 0, lo = o[i - 1], hi = o[i]; // o 由下到上
   editMeta(id, { pa, o: lo && hi ? (lo.m.o + hi.m.o) / 2 : lo ? lo.m.o + 1 : hi ? hi.m.o - 1 : 1 }, null);
 }
-function toggleTint() { const l = layerOf(S.lay); if (!l) return; if (l.m.fo) { toast('資料夾不能設定圖層顏色，請選擇裡面的圖層。'); return; } editPicked({ lc: l.m.lc ? '' : S.opt.lc }); }
-function toggleTone() { const l = layerOf(S.lay); if (!l) return; if (l.m.fo) { toast('資料夾不能設定網點，請選擇裡面的圖層。'); return; } editPicked({ tn: l.m.tn ? null : S.opt.tn }); }
+function toggleTint() { const l = layerOf(S.lay); if (!l || l.m.aj) return; if (l.m.fo) { toast('資料夾不能設定圖層顏色，請選擇裡面的圖層。'); return; } editPicked({ lc: l.m.lc ? '' : S.opt.lc }); }
+function toggleTone() { const l = layerOf(S.lay); if (!l || l.m.aj) return; if (l.m.fo) { toast('資料夾不能設定網點，請選擇裡面的圖層。'); return; } editPicked({ tn: l.m.tn ? null : S.opt.tn }); }
 const togg = k => { const l = layerOf(S.lay), ms = multi(); if (!l) return; const v = l.m[k] ? 0 : 1; if (!ms.length) { editMeta(l.id, { [k]: v }); return; } const st = []; [l.id, ...ms].forEach(id => editMeta(id, { [k]: v }, st)); pushUndo(st); };
 
 /* ---------- 匯出 ---------- */

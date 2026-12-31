@@ -605,6 +605,8 @@ const FILTERS = {
   cb: { n: '色彩平衡', p: [['青 — 紅', -100, 100, 0], ['洋紅 — 綠', -100, 100, 0], ['黃 — 藍', -100, 100, 0]] },
   blur: { n: '高斯模糊', p: [['模糊範圍', 1, 60, 6]] },
   sharp: { n: '銳利化', p: [['強度', 10, 300, 80]] },
+  post: { n: '色調分離', p: [['階調數', 2, 20, 4]] },
+  gm: { n: '漸層對應', p: [] },
   thr: { n: '二值化', p: [['臨界值', 1, 254, 128]] },
   l2a: { n: '將亮度轉換為不透明度', p: [] },
   inv: { n: '反轉色調', p: [] },
@@ -620,35 +622,48 @@ function runFilter(im, k, v, seed) {
     for (let i = 0; i < N; i += 4) for (let c = 0; c < 3; c++) d[i + c] += (d[i + c] - o[i + c]) * v[0] / 50;
     return;
   }
+  const f = pixFilter(k, v, seed);
+  for (let i = 0; i < N; i += 4) if (d[i + 3]) f(d, i);
+}
+/* 只看單一像素的濾鏡：傳回 (資料, 位置) 的函式，直接改寫。色調補償圖層也用同一套 */
+function pixFilter(k, v, seed) {
   if (k === 'curve') { // v：[RGB, 紅, 綠, 藍]
     const [A, R, G, B] = [0, 1, 2, 3].map(i => curveLut(Array.isArray(v) ? v[i] : null)), L = [R, G, B].map(c => c.map(x => A[x]));
-    for (let i = 0; i < N; i += 4) if (d[i + 3]) { d[i] = L[0][d[i]]; d[i + 1] = L[1][d[i + 1]]; d[i + 2] = L[2][d[i + 2]]; }
-    return;
+    return (d, i) => { d[i] = L[0][d[i]]; d[i + 1] = L[1][d[i + 1]]; d[i + 2] = L[2][d[i + 2]]; };
   }
-  const lut = new Uint8ClampedArray(256);
+  const lum = (d, i) => .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2], lut = new Uint8ClampedArray(256);
   if (k === 'bc') { const c = Math.tan((clamp(v[1], -99, 99) + 100) / 400 * Math.PI); for (let i = 0; i < 256; i++) lut[i] = (i - 128) * c + 128 + v[0] * 1.28; }
   if (k === 'lv') for (let i = 0; i < 256; i++) lut[i] = 255 * Math.pow(clamp((i - v[0]) / Math.max(1, v[2] - v[0]), 0, 1), 100 / v[1]);
-  const rnd = rng(seed);
-  for (let i = 0; i < N; i += 4) {
-    if (!d[i + 3]) continue;
-    const r = d[i], g = d[i + 1], b = d[i + 2], y = .299 * r + .587 * g + .114 * b;
-    if (k === 'bc' || k === 'lv') { d[i] = lut[r]; d[i + 1] = lut[g]; d[i + 2] = lut[b]; }
-    else if (k === 'inv') { d[i] = 255 - r; d[i + 1] = 255 - g; d[i + 2] = 255 - b; }
-    else if (k === 'gray') d[i] = d[i + 1] = d[i + 2] = y;
-    else if (k === 'cb') { d[i] = r + v[0] * .8; d[i + 1] = g + v[1] * .8; d[i + 2] = b + v[2] * .8; }
-    else if (k === 'thr') { d[i] = d[i + 1] = d[i + 2] = y >= v[0] ? 255 : 0; }
-    else if (k === 'l2a') { d[i + 3] = d[i + 3] * (255 - y) / 255; d[i] = d[i + 1] = d[i + 2] = 0; }
-    else if (k === 'noise') { const n = (rnd() - .5) * v[0] * 2.5; d[i] = r + n; d[i + 1] = g + n; d[i + 2] = b + n; }
-    else if (k === 'hsl') {
-      let [H, S, V] = rgb2hsv(r, g, b);
-      H = (H + v[0] + 360) % 360;
-      S = clamp(v[1] > 0 ? S + (1 - S) * S * v[1] / 50 : S * (1 + v[1] / 100), 0, 1);
-      let q = hsv2rgb(H, S, V);
-      const l = v[2] / 100;
-      q = q.map(c => l > 0 ? c + (255 - c) * l : c * (1 + l));
-      d[i] = q[0]; d[i + 1] = q[1]; d[i + 2] = q[2];
-    }
+  if (k === 'post') { const n = Math.round(v[0]); for (let i = 0; i < 256; i++) lut[i] = Math.min(n - 1, Math.floor(i * n / 256)) * 255 / (n - 1); }
+  if (k === 'bc' || k === 'lv' || k === 'post') return (d, i) => { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; };
+  if (k === 'gm') { // 漸層對應：[暗部, 中間, 亮部]
+    const C = v.map(s => [1, 3, 5].map(j => parseInt(s.slice(j, j + 2), 16))), L = [0, 1, 2].map(j => Uint8ClampedArray.from({ length: 256 }, (_, i) => { const t = i / 255 * 2, n = t < 1 ? 0 : 1; return Math.round(C[n][j] + (C[n + 1][j] - C[n][j]) * (t - n)); }));
+    return (d, i) => { const y = Math.round(lum(d, i)); d[i] = L[0][y]; d[i + 1] = L[1][y]; d[i + 2] = L[2][y]; };
   }
+  if (k === 'inv') return (d, i) => { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; };
+  if (k === 'gray') return (d, i) => { d[i] = d[i + 1] = d[i + 2] = lum(d, i); };
+  if (k === 'cb') return (d, i) => { d[i] = d[i] + v[0] * .8; d[i + 1] = d[i + 1] + v[1] * .8; d[i + 2] = d[i + 2] + v[2] * .8; };
+  if (k === 'thr') return (d, i) => { d[i] = d[i + 1] = d[i + 2] = lum(d, i) >= v[0] ? 255 : 0; };
+  if (k === 'l2a') return (d, i) => { d[i + 3] = d[i + 3] * (255 - lum(d, i)) / 255; d[i] = d[i + 1] = d[i + 2] = 0; };
+  if (k === 'noise') { const rnd = rng(seed); return (d, i) => { const n = (rnd() - .5) * v[0] * 2.5; d[i] = d[i] + n; d[i + 1] = d[i + 1] + n; d[i + 2] = d[i + 2] + n; }; }
+  if (k === 'hsl') return (d, i) => {
+    let [H, S, V] = rgb2hsv(d[i], d[i + 1], d[i + 2]);
+    H = (H + v[0] + 360) % 360;
+    S = clamp(v[1] > 0 ? S + (1 - S) * S * v[1] / 50 : S * (1 + v[1] / 100), 0, 1);
+    const q = hsv2rgb(H, S, V), l = v[2] / 100;
+    for (let j = 0; j < 3; j++) d[i + j] = l > 0 ? q[j] + (255 - q[j]) * l : q[j] * (1 + l);
+  };
+  return () => {};
+}
+/* 濾鏡參數檢查；曲線與漸層對應不是滑桿數值 */
+const GM0 = ['#2b1d4a', '#d9607a', '#ffe9b8'];
+const filterVals = (k, v) => k === 'curve' ? v : k === 'gm' ? GM0.map((c, i) => Array.isArray(v) && /^#[0-9a-f]{6}$/i.test(v[i]) ? v[i] : c) : FILTERS[k].p.map((q, i) => num((v || [])[i], q[1], q[2], q[3]));
+/* 色調補償圖層 aj = { k: 種類, v: 參數 } */
+const ADJ = ['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'thr', 'gray', 'inv'];
+function cleanAdj(a) {
+  if (!a || typeof a !== 'object' || !ADJ.includes(a.k)) return null;
+  if (a.k !== 'curve') return { k: a.k, v: filterVals(a.k, a.v) };
+  return { k: 'curve', v: [0, 1, 2, 3].map(i => { const c = Array.isArray(a.v) && a.v[i]; return Array.isArray(c) && c.length >= 4 && c.length <= 40 && c.length % 2 === 0 && c.every(n => typeof n === 'number' && n >= 0 && n <= 255) ? c.slice() : [0, 0, 255, 255]; }) };
 }
 
 /* ---------- 遮罩與輪廓 ---------- */
@@ -855,7 +870,7 @@ class Doc {
         this.release(t);
       } else if (op.k === 'fl' && FILTERS[op.n]) {
         const im = c.getImageData(0, 0, W, H);
-        runFilter(im, op.n, op.n === 'curve' ? op.fv : FILTERS[op.n].p.map((q, i) => num((op.fv || [])[i], q[1], q[2], q[3])), hash(op.i));
+        runFilter(im, op.n, filterVals(op.n, op.fv), hash(op.i));
         const t = this.tmp();
         t.ctx.putImageData(im, 0, 0);
         if (op.s) c.clip(selPath(op.s), 'evenodd');
@@ -1018,6 +1033,25 @@ class Doc {
     if (r.w > 0 && r.h > 0) { const im = s.ctx.getImageData(r.x, r.y, r.w, r.h); toneRect(im, r.x, r.y, tn); c.ctx.putImageData(im, r.x, r.y); }
     return c;
   }
+  /* 色調補償圖層：改寫 c 裡已經合成好的內容。相同顏色只算一次，所以大面積平塗很快 */
+  adjust(c, l, r) {
+    const a = l.m.a, key = JSON.stringify(l.m.aj);
+    if (!a) return;
+    if (!l.ajc || l.ajc.key !== key) { const s = new Uint8ClampedArray(4); l.ajc = { key, f: pixFilter(l.m.aj.k, l.m.aj.v, 0), K: new Int32Array(65536).fill(-1), V: new Uint32Array(65536), s, su: new Uint32Array(s.buffer) }; }
+    const { f, K, V, s, su } = l.ajc, im = c.getImageData(r.x, r.y, r.w, r.h), u = new Uint32Array(im.data.buffer), k = l.mask, m = k && k.m.v !== 0 ? new Uint32Array(this.raw(k, r).ctx.getImageData(r.x, r.y, r.w, r.h).data.buffer) : null;
+    for (let i = 0; i < u.length; i++) {
+      const p = u[i], al = p >>> 24;
+      if (!al) continue;
+      const w = m ? a * (255 - (m[i] >>> 24)) / 255 : a;
+      if (!w) continue;
+      const o = p & 0xffffff, h = Math.imul(o, 0x9E3779B1) >>> 16;
+      if (K[h] !== o) { su[0] = o; s[3] = 255; f(s, 0); V[h] = su[0] & 0xffffff; K[h] = o; }
+      let q = V[h];
+      if (w < 1) { const R = o & 255, G = o >> 8 & 255, B = o >> 16; q = Math.floor(R + ((q & 255) - R) * w + .5) | Math.floor(G + ((q >> 8 & 255) - G) * w + .5) << 8 | Math.floor(B + ((q >> 16) - B) * w + .5) << 16; }
+      u[i] = (q | al << 24) >>> 0;
+    }
+    c.putImageData(im, r.x, r.y);
+  }
   look(l, q, r) { const s = l.m.tn ? this.tone(q, l.m.tn, r) : q; return l.m.lc ? this.tint(s, l.m.lc, r) : s; } // 網點與圖層顏色只影響顯示
   tint(s, col, r) {
     const c = this.buf('t', r), x = c.ctx;
@@ -1069,12 +1103,12 @@ class Doc {
     if (l.m.fo) { // 資料夾：裡面各圖層範圍的聯集，都碰不到就不必合成
       let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
       for (const k of T.get(l.id) || []) {
-        const q = k.m.v === 0 ? null : this.part(k, r, T);
+        const q = k.m.v === 0 || k.m.aj ? null : this.part(k, r, T);
         if (q) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x + q.w); y1 = Math.max(y1, q.y + q.h); }
       }
       return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
     }
-    if (!l.box || this.ovOf(l.id)) return r;
+    if (l.m.aj || !l.box || this.ovOf(l.id)) return r;
     for (const a of this.active) if (a.l === l.id) return r;
     if (l.box.empty) return null;
     return meet(r, l.box.int(this.w, this.h));
@@ -1103,6 +1137,7 @@ class Doc {
   paintGroup(c, r, skip, T, id, d) { for (const s of this.steps(T, id, skip)) this.paintStep(c, r, skip, T, s, d); }
   paintStep(c, r0, skip, T, { l, clips }, d) {
     const r = this.part(l, r0, T);
+    if (l.m.aj) { if (r) this.adjust(c, l, r); for (const k of clips) this.paintStep(c, r0, skip, T, { l: k, clips: [] }, d); return; }
     if (!r) return;
     const src = (k, r) => {
       if (!k.m.fo) return this.src(k, r);
@@ -1118,6 +1153,7 @@ class Doc {
       for (const k of clips) {
         const q = this.part(k, r, T);
         if (!q) continue;
+        if (k.m.aj) { this.adjust(G, k, q); continue; }
         const ks = src(k, q), cc = this.buf('c' + d, q), C = cc.ctx;
         blit(C, ks, q);
         C.save(); C.beginPath(); C.rect(q.x, q.y, q.w, q.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, gc, q); C.restore();
@@ -1273,7 +1309,7 @@ const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = 
 const okPoly = (s, n = 600) => { try { return typeof s === 'string' && s.length < n && dec(s, 2).length >= 6; } catch { return false; } };
 function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分格裡的框線圖層；bl：對話框的本體與尾巴
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(cleanAdj(m.aj) ? { aj: cleanAdj(m.aj) } : {}), ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
