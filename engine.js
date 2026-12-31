@@ -605,7 +605,7 @@ const gco = b => b === 'pass' ? 'source-over' : b;
 const opLess = (a, b) => a.t < b.t || (a.t === b.t && a.i < b.i);
 
 class Layer {
-  constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.pre = []; this.m = null; this.rev = 0; }
+  constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.pre = []; this.m = null; this.rev = 0; this.box = new Rect(); }
 }
 class Doc {
   constructor(w, h, bg) {
@@ -658,7 +658,8 @@ class Doc {
   /* live：剛畫完、可直接沿用的筆劃；keep：保留套用前的區塊，供快速復原 */
   apply(l, op, live, keep) {
     const c = l.cv.ctx, W = this.w, H = this.h;
-    if (keep && op.k !== 'b') this.keep(l, op, Rect.full(W, H));
+    const area = op.k === 'b' ? null : this.area(op);
+    if (keep && area) this.keep(l, op, area);
     c.save();
     try {
       if (op.k === 'b') {
@@ -726,7 +727,17 @@ class Doc {
         if (s && s !== l) { if (s.pend) this.build(s); c.globalCompositeOperation = 'destination-out'; c.drawImage(s.cv, 0, 0); }
       }
     } catch (e) { console.warn('op 套用失敗', op.k, e); } finally { c.restore(); }
-    return Rect.full(W, H);
+    return area;
+  }
+  /* 操作影響的範圍（寧大勿小） */
+  area(op) {
+    const full = Rect.full(this.w, this.h), bound = s => { const q = new Rect(); for (const p of s) { const a = dec(p, 2); for (let i = 0; i + 1 < a.length; i += 2) q.add(a[i] / 2, a[i + 1] / 2, 1); } return q; };
+    try {
+      if (op.k === 'f' && okSel(op.f)) return bound(op.f);
+      if ((op.k === 'g' || op.k === 't' || op.k === 'clr') && op.s) return bound(op.s);
+      if (op.k === 'im') { const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)), q = new Rect(); q.add(x, y, 1); q.add(x + w, y + h, 1); return q; }
+    } catch { /* 資料不完整就當成整張 */ }
+    return full;
   }
   keep(l, op, all) {
     const r = all.empty ? { x: 0, y: 0, w: 0, h: 0 } : all.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null;
@@ -736,7 +747,7 @@ class Doc {
     while (i && l.pre.length - i < 20 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
     l.pre = l.pre.slice(i);
   }
-  run(l, op, live, keep) { const t = performance.now(), r = this.apply(l, op, live, keep); l.cost = (l.cost || 0) + performance.now() - t; return r; }
+  run(l, op, live, keep) { const t = performance.now(), r = this.apply(l, op, live, keep); l.box.join(r); l.cost = (l.cost || 0) + performance.now() - t; return r; }
   key(l) {
     const n = l.ops.length;
     if (n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
@@ -760,7 +771,7 @@ class Doc {
     l.rev++;
     this.touch();
   }
-  build(l) { l.pend = false; l.keys = []; this.rebuild(l, 0); }
+  build(l) { l.pend = false; l.keys = []; l.box = new Rect(); this.rebuild(l, 0); }
   /* 圖層被合併或套用後，若來源又收到遲到的操作，引用它的圖層要跟著重建 */
   dependents(l, seen = new Set([l])) {
     for (const k of this.layers.values()) if (!seen.has(k) && !k.pend && k.ops.some(o => !o.u && (o.k === 'mg' || o.k === 'am') && (o.fr === l.id || o.ma === l.id))) { seen.add(k); this.build(k); this.dependents(k, seen); }
@@ -779,7 +790,7 @@ class Doc {
     while (n && opLess(op, a[n - 1])) n--;
     const use = live && n === a.length && live.rev === l.rev && !op.u;
     if (live && !use) live.free();
-    if (n === a.length) { a.push(op); if (!op.u) this.touch(this.run(l, op, use ? live : null, true)); this.key(l); l.rev++; }
+    if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use) this.touch(q); } this.key(l); l.rev++; }
     else { a.splice(n, 0, op); this.rebuild(l, n); }
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
     return true;
@@ -821,7 +832,7 @@ class Doc {
       if (l.m && l.m.del && !!(this.refs && this.refs.has(l.id))) continue; // 已刪除圖層延後重播
       if (l.ops.some(o => o.k === 'mg' || o.k === 'am')) { this.build(l); continue; }
       const q = l.ops;
-      l.ops = []; l.keys = []; l.pre = []; l.cv.ctx.clearRect(0, 0, this.w, this.h);
+      l.ops = []; l.keys = []; l.pre = []; l.box = new Rect(); l.cv.ctx.clearRect(0, 0, this.w, this.h);
       for (let i = 0; i < q.length; i++) {
         l.ops.push(q[i]);
         if (!q[i].u) this.run(l, q[i]);
@@ -860,14 +871,9 @@ class Doc {
     return hit || l.cv;
   }
   paintStack(c, r, skip) { this.paintGroup(c, r, skip, this.tree(), '', 0); }
-  paintGroup(c, r, skip, T, id, d) {
-    const ls = (T.get(id) || []).filter(l => !skip || !skip(l)), src = k => {
-      if (!k.m.fo) return this.src(k, r);
-      const g = this.buf('s' + d, r);
-      this.paintGroup(g.ctx, r, skip, T, k.id, d + 1);
-      if (k.mask && k.mask.m.v !== 0) this.cutMask(g, k.mask, r);
-      return g;
-    };
+  /* 由下到上的合成步驟：每步是一個底層圖層（或獨立合成的資料夾）加上剪裁在它上面的圖層；「通過」的資料夾直接展開 */
+  steps(T, id, skip, out = []) {
+    const ls = (T.get(id) || []).filter(l => !skip || !skip(l));
     for (let i = 0; i < ls.length; i++) {
       const l = ls[i];
       let j = i + 1;
@@ -875,24 +881,73 @@ class Doc {
       const clips = ls.slice(i + 1, j).filter(k => k.m.v !== 0);
       i = j - 1;
       if (l.m.v === 0) continue;
-      if (l.m.fo && l.m.b === 'pass' && l.m.a === 1 && !clips.length && !(l.mask && l.mask.m.v !== 0)) { this.paintGroup(c, r, skip, T, l.id, d + 1); continue; } // 通過
-      let s = src(l);
-      if (clips.length) {
-        const gc = this.buf('g' + d, r), G = gc.ctx;
-        blit(G, s, r);
-        for (const k of clips) {
-          const ks = src(k), cc = this.buf('c' + d, r), C = cc.ctx;
-          blit(C, ks, r);
-          C.save(); C.beginPath(); C.rect(r.x, r.y, r.w, r.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, gc, r); C.restore();
-          G.globalAlpha = k.m.a; G.globalCompositeOperation = gco(k.m.b); blit(G, cc, r);
-          G.globalAlpha = 1; G.globalCompositeOperation = 'source-over';
-        }
-        s = gc;
-      }
-      c.globalAlpha = l.m.a; c.globalCompositeOperation = gco(l.m.b);
-      blit(c, s, r);
-      c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+      if (l.m.fo && l.m.b === 'pass' && l.m.a === 1 && !clips.length && !(l.mask && l.mask.m.v !== 0)) this.steps(T, l.id, skip, out);
+      else out.push({ l, clips });
     }
+    return out;
+  }
+  /* 圖層在 r 之內有內容的範圍；null 表示沒有 */
+  part(l, r) {
+    if (l.m.fo || !l.box || (this.over && (this.over.l === l.id || (this.over.also && this.over.also.l === l.id)))) return r;
+    for (const a of this.active) if (a.l === l.id) return r;
+    if (l.box.empty) return null;
+    const b = l.box.int(this.w, this.h), x = Math.max(r.x, b.x), y = Math.max(r.y, b.y), w = Math.min(r.x + r.w, b.x + b.w) - x, h = Math.min(r.y + r.h, b.y + b.h) - y;
+    return w > 0 && h > 0 ? { x, y, w, h } : null;
+  }
+  paintGroup(c, r, skip, T, id, d) { for (const s of this.steps(T, id, skip)) this.paintStep(c, r, skip, T, s, d); }
+  paintStep(c, r0, skip, T, { l, clips }, d) {
+    const r = this.part(l, r0);
+    if (!r) return;
+    const src = (k, r) => {
+      if (!k.m.fo) return this.src(k, r);
+      const g = this.buf('s' + d, r);
+      this.paintGroup(g.ctx, r, skip, T, k.id, d + 1);
+      if (k.mask && k.mask.m.v !== 0) this.cutMask(g, k.mask, r);
+      return g;
+    };
+    let s = src(l, r);
+    if (clips.length) {
+      const gc = this.buf('g' + d, r), G = gc.ctx;
+      blit(G, s, r);
+      for (const k of clips) {
+        const q = this.part(k, r);
+        if (!q) continue;
+        const ks = src(k, q), cc = this.buf('c' + d, q), C = cc.ctx;
+        blit(C, ks, q);
+        C.save(); C.beginPath(); C.rect(q.x, q.y, q.w, q.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, gc, q); C.restore();
+        G.globalAlpha = k.m.a; G.globalCompositeOperation = gco(k.m.b); blit(G, cc, q);
+        G.globalAlpha = 1; G.globalCompositeOperation = 'source-over';
+      }
+      s = gc;
+    }
+    c.globalAlpha = l.m.a; c.globalCompositeOperation = gco(l.m.b);
+    blit(c, s, r);
+    c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  }
+  /* 目前圖層以下的合成結果分塊快取；回傳可沿用的步驟數 */
+  below(c, r, T, steps) {
+    const has = (l, id) => l.id === id || (l.m.fo && (T.get(l.id) || []).some(k => has(k, id))), n = steps.findIndex(s => has(s.l, this.focus) || s.clips.some(k => has(k, this.focus)));
+    if (n < 3) { this.sig = null; return 0; }
+    const sig = [this.bg], busy = new Set([...this.active].map(a => a.l));
+    let live = false;
+    if (this.over) { busy.add(this.over.l); if (this.over.also) busy.add(this.over.also.l); }
+    const add = l => { sig.push(l, l.rev, l.m); if (busy.has(l.id)) live = true; if (l.mask) { sig.push(l.mask, l.mask.rev, l.mask.m); if (busy.has(l.mask.id)) live = true; } if (l.m.fo) (T.get(l.id) || []).forEach(add); };
+    for (let i = 0; i < n; i++) { add(steps[i].l); steps[i].clips.forEach(add); }
+    const old = this.sig, keep = !live && old && old.length === sig.length && sig.every((v, i) => v === old[i]);
+    this.sig = live ? null : sig;
+    if (!keep) { this.tiles = null; return 0; } // 連續兩次相同才值得快取
+    const U = this.under || (this.under = mk(this.w, this.h)), Z = 256, W = Math.ceil(this.w / Z);
+    this.tiles = this.tiles || new Set();
+    for (let y = Math.floor(r.y / Z); y * Z < r.y + r.h; y++) for (let x = Math.floor(r.x / Z); x * Z < r.x + r.w; x++) {
+      if (this.tiles.has(y * W + x)) continue;
+      this.tiles.add(y * W + x);
+      const q = { x: x * Z, y: y * Z, w: Math.min(Z, this.w - x * Z), h: Math.min(Z, this.h - y * Z) };
+      U.ctx.clearRect(q.x, q.y, q.w, q.h);
+      if (this.bg) { U.ctx.fillStyle = this.bg; U.ctx.fillRect(q.x, q.y, q.w, q.h); }
+      for (let i = 0; i < n; i++) this.paintStep(U.ctx, q, null, T, steps[i], 0);
+    }
+    blit(c, U, r);
+    return n;
   }
   render() {
     for (const a of this.active) this.dirty.join(a.s.flush());
@@ -901,8 +956,10 @@ class Doc {
     this.dirty.reset();
     if (r.w <= 0 || r.h <= 0) return false;
     c.clearRect(r.x, r.y, r.w, r.h);
-    if (this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
-    this.paintStack(c, r);
+    const T = this.tree(), steps = this.steps(T, '');
+    let i = this.below(c, r, T, steps);
+    if (!i && this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
+    for (; i < steps.length; i++) this.paintStep(c, r, null, T, steps[i], 0);
     return true;
   }
   flat(bg, skip) {

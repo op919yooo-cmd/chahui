@@ -464,6 +464,7 @@ let navAt = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (!doc) return;
+  doc.focus = S.lay;
   if (doc.render()) navDirty = true;
   if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
   if (navDirty && now - navAt > 160) { navAt = now; navDirty = false; drawNav(); }
@@ -612,7 +613,7 @@ function paint(d, e) {
     x.beginPath(); x.moveTo(st.m[0], st.m[1]); x.quadraticCurveTo(st.l[0], st.l[1], raw[0], raw[1]); x.stroke();
     x.restore();
   };
-  const close = keep => { done = true; tail = null; ovDirty = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); if (!keep) st.free(); };
+  const close = keep => { done = true; tail = null; ovDirty = true; const rest = st.flush(); doc.active.delete(a); if (keep) { if (!rest.empty) doc.touch(rest); } else { if (!st.all.empty) doc.touch(st.all); st.free(); } };
   const finish = () => {
     if (done) return;
     if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
