@@ -209,7 +209,7 @@ async function openRoom(id, init) {
   pickTop(); chatUI(); layersUI(); roomUI(); syncCmd(); facesUI(); changed();
   startNet(my);
 }
-function pickTop() { if (!layerOf(S.lay)) { const o = doc.order(); S.lay = o.length ? o[o.length - 1].id : 'l1'; } }
+function pickTop() { if (!layerOf(S.lay)) { const o = doc.order().filter(l => !l.m.fo); S.lay = o.length ? o[o.length - 1].id : 'l1'; } }
 async function ingest(ops) {
   const d = doc;
   for (const o of ops) seen(o.t);
@@ -463,6 +463,9 @@ function can() {
   if (doc.loading) return null;
   const l = layerOf(S.lay);
   if (!l) { toast('請先選擇或新增圖層。'); return null; }
+  if (l.m.fo) { toast('資料夾不能直接作畫，請選擇裡面的圖層。'); return null; }
+  doc.tree();
+  for (let p = l.up; p; p = p.up) if (p.m.lk || p.m.v === 0) { toast('所在的資料夾「' + p.m.n + '」' + (p.m.lk ? '已鎖定。' : '是隱藏的，請先顯示。')); return null; }
   if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return null; }
   if (l.m.v === 0) { toast('「' + l.m.n + '」是隱藏的，請先顯示圖層。'); return null; }
   return l;
@@ -708,11 +711,12 @@ function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
   setSel(trace(a, doc.w, doc.h));
 }
+const inRef = k => { for (; k; k = k.up) if (k.m.rf) return true; return false; };
 function region(d, rf) {
   const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay), O = S.opt;
   if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
   if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
-  const c = rf === 'cur' ? l && l.cv : doc.flat(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.rf);
+  const c = rf === 'cur' ? l && l.cv : doc.flat(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k));
   return c && flood(c.ctx.getImageData(0, 0, doc.w, doc.h), x, y, O.tol, O.gap, O.grow, O.cont);
 }
 
@@ -840,39 +844,76 @@ async function importImage(file) {
 }
 
 /* ---------- 圖層命令 ---------- */
-function addLayer(n, st) {
-  const o = doc.order(), i = o.findIndex(l => l.id === S.lay), a = i < 0 ? 0 : o[i].m.o, up = o[i + 1], id = 'L' + rid(9);
-  const m = cleanMeta({ n: n || '圖層 ' + (doc.layers.size + 1), o: up ? (a + up.m.o) / 2 : a + 1, cl: up && up.m.cl ? 1 : 0 });
+const kidsOf = id => doc.tree().get(id) || [];
+const inside = id => { const o = []; const go = k => { for (const l of kidsOf(k)) { o.push(l); if (l.m.fo) go(l.id); } }; go(id); return o; };
+function makeLayer(meta, st) { // 加在目前圖層上方；目前是資料夾時加在裡面
+  const c = layerOf(S.lay), pa = !c ? '' : c.m.fo && !meta.fo ? c.id : (doc.tree(), c.up) ? c.up.id : '', o = kidsOf(pa), i = o.indexOf(c), up = i < 0 ? null : o[i + 1], id = 'L' + rid(9);
+  const at = i < 0 ? (o.length ? o[o.length - 1].m.o + 1 : 1) : up ? (c.m.o + up.m.o) / 2 : c.m.o + 1;
+  const m = cleanMeta({ o: at, pa, cl: up && up.m.cl ? 1 : 0, ...meta });
   putMeta(id, m);
   const s = { l: id, a: { ...m, del: 1 }, b: m };
   if (st) st.push(s); else pushUndo([s]);
   S.lay = id; layersUI();
   return id;
 }
-function delLayer() {
-  const l = layerOf(S.lay), o = doc.order(), i = o.indexOf(l);
-  if (o.length < 2) { toast('至少要保留一個圖層。'); return; }
-  S.lay = (o[i - 1] || o[i + 1]).id;
-  editMeta(l.id, { del: 1 });
+const addLayer = (n, st) => makeLayer({ n: n || '圖層 ' + (doc.layers.size + 1) }, st);
+function addFolder(wrap) {
+  const c = layerOf(S.lay), st = [], n = [...doc.layers.values()].filter(l => l.m && l.m.fo).length + 1, id = makeLayer({ n: '資料夾 ' + n, fo: 1, b: 'pass', ...(wrap ? { cl: c.m.cl } : {}) }, st);
+  if (wrap) { editMeta(c.id, { pa: id, cl: 0 }, st); S.lay = c.id; }
+  pushUndo(st); layersUI();
 }
-function dupLayer() {
-  const l = layerOf(S.lay), st = [], src = l.ops.filter(o => !o.u), id = addLayer(l.m.n + ' 的複製', st), m = { ...l.m, n: l.m.n + ' 的複製', o: doc.layer(id).m.o };
-  putMeta(id, m); st[0].b = m; st[0].a = { ...m, del: 1 };
-  for (const o of src) { const q = bareOp(o); delete q.v; delete q.u; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
+function delLayer() {
+  const l = layerOf(S.lay), gone = [l, ...(l.m.fo ? inside(l.id) : [])], o = doc.order(), i = o.indexOf(l), left = o.filter(k => !gone.includes(k)), st = [];
+  if (!left.some(k => !k.m.fo)) { toast('至少要保留一個圖層。'); return; }
+  S.lay = (o.slice(0, i).reverse().find(k => left.includes(k)) || left[0]).id;
+  gone.forEach(k => editMeta(k.id, { del: 1 }, st));
   pushUndo(st);
 }
-function mergeDown() {
-  const o = doc.order(), i = o.findIndex(l => l.id === S.lay), a = o[i], b = o[i - 1], st = [];
-  if (i < 1) { toast('下方沒有可以合併的圖層。'); return; }
+function dupLayer() {
+  const l = layerOf(S.lay), st = [], copyInto = (src, id) => {
+    for (const o of src.ops.filter(o => !o.u)) { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
+    for (const k of src.m.fo ? kidsOf(src.id).slice() : []) { const n = 'L' + rid(9), m = { ...k.m, pa: id }; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
+  };
+  if (l.pend) doc.build(l);
+  const o = kidsOf((doc.tree(), l.up) ? l.up.id : ''), up = o[o.indexOf(l) + 1], id = 'L' + rid(9), m = { ...l.m, n: l.m.n + ' 的複製', o: up ? (l.m.o + up.m.o) / 2 : l.m.o + 1 };
+  putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
+  copyInto(l, id);
+  S.lay = id; pushUndo(st); layersUI();
+}
+async function mergeDown() {
+  const a = layerOf(S.lay), st = [];
+  if (a.m.fo) { await mergeFolder(a); return; }
+  const o = kidsOf((doc.tree(), a.up) ? a.up.id : ''), b = o[o.indexOf(a) - 1];
+  if (!b || b.m.fo) { toast(b ? '下方是資料夾，請先合併資料夾。' : '下方沒有可以合併的圖層。'); return; }
   if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
   if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
   S.lay = b.id;
   editMeta(a.id, { del: 1 }, st);
   pushUndo(st);
 }
-function moveOrder(id, to) { // to：由上而下的插入位置
-  const r = doc.order().reverse().filter(k => k.id !== id), up = r[to - 1], dn = r[to];
-  if (up || dn) editMeta(id, { o: up && dn ? (up.m.o + dn.m.o) / 2 : up ? up.m.o - 1 : dn.m.o + 1 });
+async function mergeFolder(f) { // 把資料夾的內容合成一個圖層
+  const d = doc, all = inside(f.id), full = { x: 0, y: 0, w: doc.w, h: doc.h }, c = mk(doc.w, doc.h), st = [];
+  if (f.m.lk || all.some(l => l.m.lk)) { toast('資料夾裡有鎖定的圖層。'); return; }
+  doc.paintGroup(c.ctx, full, null, doc.tree(), f.id, 1);
+  const b = bounds(c, null), m = { ...f.m, fo: 0, b: gco(f.m.b) }, id = 'L' + rid(9);
+  let op = null;
+  if (b) {
+    const t = mk(b.w, b.h); t.ctx.drawImage(c, -b.x, -b.y);
+    op = { i: opId(), t: tick(), l: id, k: 'im', r: [b.x, b.y, b.w, b.h], d: t.toDataURL('image/png') };
+    await loadImg(op);
+    if (doc !== d) return;
+  }
+  const n = cleanMeta(m);
+  putMeta(id, n); st.push({ l: id, a: { ...n, del: 1 }, b: n });
+  if (op) commit(op, st);
+  S.lay = id;
+  [f, ...all].forEach(l => editMeta(l.id, { del: 1 }, st));
+  pushUndo(st); layersUI();
+}
+function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖層；to：插入位置
+  const up = rows[to - 1], dn = rows[to], into = up && up.m.fo && !shut(up.id), pa = into ? up.id : dn ? (dn.up ? dn.up.id : '') : '';
+  const o = kidsOf(pa).filter(k => k.id !== id), i = into ? o.length : dn ? o.indexOf(dn) + 1 : 0, lo = o[i - 1], hi = o[i]; // o 由下到上
+  editMeta(id, { pa, o: lo && hi ? (lo.m.o + hi.m.o) / 2 : lo ? lo.m.o + 1 : hi ? hi.m.o - 1 : 1 }, null);
 }
 const togg = k => { const l = layerOf(S.lay); if (l) editMeta(l.id, { [k]: l.m[k] ? 0 : 1 }); };
 

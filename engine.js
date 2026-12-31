@@ -601,6 +601,7 @@ const BLENDS = [
   ['exclusion', '排除', 'smud'], ['hue', '色相', 'hue '], ['saturation', '彩度', 'sat '], ['color', '顏色', 'colr'], ['luminosity', '明度', 'lum ']
 ];
 const BLEND_SET = new Set(BLENDS.map(b => b[0]));
+const gco = b => b === 'pass' ? 'source-over' : b;
 const opLess = (a, b) => a.t < b.t || (a.t === b.t && a.i < b.i);
 
 class Layer {
@@ -611,7 +612,7 @@ class Doc {
     this.w = w; this.h = h; this.bg = bg;
     this.layers = new Map(); this.known = new Map(); this.pool = []; this.dabs = new Map();
     this.comp = mk(w, h);
-    this.T = mk(w, h); this.L = mk(w, h); this.G = mk(w, h); this.C = mk(w, h);
+    this.T = mk(w, h); this.L = mk(w, h); 
     this.active = new Set(); // 進行中的筆劃 {l, s}
     this.over = null;        // 變形 / 濾鏡預覽 {l, draw(ctx, r)}
     this.dirty = Rect.full(w, h);
@@ -622,7 +623,33 @@ class Doc {
   dab(n) { return this.dabOf('a', n); }
   dab2(n) { return this.dabOf('b', n); }
   layer(id) { let l = this.layers.get(id); if (!l) this.layers.set(id, l = new Layer(this, id)); return l; }
-  order() { return [...this.layers.values()].filter(l => l.m && !l.m.del).sort((a, b) => a.m.o - b.m.o || (a.id < b.id ? -1 : 1)); }
+  /* 圖層樹：上層資料夾 id（最外層為 ''）→ 由下到上的圖層。資料夾不存在或循環時視為在最外層 */
+  tree() {
+    const live = [...this.layers.values()].filter(l => l.m && !l.m.del).sort((a, b) => a.m.o - b.m.o || (a.id < b.id ? -1 : 1)), T = new Map([['', []]]);
+    const by = new Map(live.map(l => [l.id, l])), get = l => { const p = l.m.pa ? by.get(l.m.pa) : null; return p && p.m.fo ? p : null; };
+    for (const l of live) {
+      const p = get(l);
+      let n = 0;
+      for (let q = p; q && n < 60; q = get(q)) n = q === l ? 99 : n + 1;
+      l.up = n < 60 ? p : null;
+      const k = l.up ? l.up.id : '';
+      if (!T.has(k)) T.set(k, []);
+      T.get(k).push(l);
+    }
+    return T;
+  }
+  order() { // 由下到上；資料夾排在內容物上方
+    const T = this.tree(), out = [], go = (k, d) => { for (const l of T.get(k) || []) { l.d = d; if (l.m.fo) go(l.id, d + 1); out.push(l); } };
+    go('', 0);
+    return out;
+  }
+  buf(tag, r) { // 各層資料夾各自的合成暫存
+    this.bufs = this.bufs || new Map();
+    let c = this.bufs.get(tag);
+    if (!c) this.bufs.set(tag, c = mk(this.w, this.h));
+    c.ctx.clearRect(r.x, r.y, r.w, r.h);
+    return c;
+  }
   touch(r) { this.dirty.join(r || Rect.full(this.w, this.h)); }
 
   /* 套用單一操作到圖層 */
@@ -804,8 +831,14 @@ class Doc {
     }
     return hit || l.cv;
   }
-  paintStack(c, r, skip) {
-    const ls = this.order().filter(l => !skip || !skip(l));
+  paintStack(c, r, skip) { this.paintGroup(c, r, skip, this.tree(), '', 0); }
+  paintGroup(c, r, skip, T, id, d) {
+    const ls = (T.get(id) || []).filter(l => !skip || !skip(l)), src = k => {
+      if (!k.m.fo) return this.src(k, r);
+      const g = this.buf('s' + d, r);
+      this.paintGroup(g.ctx, r, skip, T, k.id, d + 1);
+      return g;
+    };
     for (let i = 0; i < ls.length; i++) {
       const l = ls[i];
       let j = i + 1;
@@ -813,19 +846,21 @@ class Doc {
       const clips = ls.slice(i + 1, j).filter(k => k.m.v !== 0);
       i = j - 1;
       if (l.m.v === 0) continue;
-      let s = this.src(l, r);
+      if (l.m.fo && l.m.b === 'pass' && l.m.a === 1 && !clips.length) { this.paintGroup(c, r, skip, T, l.id, d + 1); continue; } // 通過
+      let s = src(l);
       if (clips.length) {
-        const G = this.G.ctx, C = this.C.ctx;
-        G.clearRect(r.x, r.y, r.w, r.h); blit(G, s, r);
+        const gc = this.buf('g' + d, r), G = gc.ctx;
+        blit(G, s, r);
         for (const k of clips) {
-          C.clearRect(r.x, r.y, r.w, r.h); blit(C, this.src(k, r), r);
-          C.save(); C.beginPath(); C.rect(r.x, r.y, r.w, r.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, this.G, r); C.restore();
-          G.globalAlpha = k.m.a; G.globalCompositeOperation = k.m.b; blit(G, this.C, r);
+          const ks = src(k), cc = this.buf('c' + d, r), C = cc.ctx;
+          blit(C, ks, r);
+          C.save(); C.beginPath(); C.rect(r.x, r.y, r.w, r.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, gc, r); C.restore();
+          G.globalAlpha = k.m.a; G.globalCompositeOperation = gco(k.m.b); blit(G, cc, r);
           G.globalAlpha = 1; G.globalCompositeOperation = 'source-over';
         }
-        s = this.G;
+        s = gc;
       }
-      c.globalAlpha = l.m.a; c.globalCompositeOperation = l.m.b;
+      c.globalAlpha = l.m.a; c.globalCompositeOperation = gco(l.m.b);
       blit(c, s, r);
       c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     }
@@ -866,7 +901,7 @@ function cleanOp(o) {
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 function cleanMeta(m) {
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) ? m.b : 'source-over', cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
@@ -897,7 +932,8 @@ function toPSD(doc) {
   parts.push(asc('8BPS'), be(1, 2), new Uint8Array(6), be(3, 2), be(H, 4), be(W, 4), be(8, 2), be(3, 2), be(0, 4), be(0, 4));
   const layers = [];
   if (doc.bg) { const c = mk(W, H); c.ctx.fillStyle = doc.bg; c.ctx.fillRect(0, 0, W, H); layers.push({ cv: c, m: cleanMeta({ n: '紙張' }) }); }
-  layers.push(...doc.order());
+  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1 }); } else layers.push(l); } };
+  walk('');
   const recs = [], data = [];
   for (const l of layers) {
     const full = l.cv.ctx.getImageData(0, 0, W, H).data;
@@ -905,11 +941,11 @@ function toPSD(doc) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (full[(y * W + x) * 4 + 3]) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; y1 = y + 1; }
     if (x1 <= x0) { x0 = y0 = 0; x1 = y1 = 1; }
     const w = x1 - x0, h = y1 - y0, d = l.cv.ctx.getImageData(x0, y0, w, h).data, chs = [3, 0, 1, 2].map(c => pack(d, w, h, c));
-    const key = (BLENDS.find(b => b[0] === l.m.b) || BLENDS[0])[2], nm = [...l.m.n], luni = [be(l.m.n.length, 4)];
+    const key = l.m.b === 'pass' ? 'pass' : (BLENDS.find(b => b[0] === l.m.b) || BLENDS[0])[2], nm = [...l.m.n], luni = [be(l.m.n.length, 4)];
     for (let i = 0; i < l.m.n.length; i++) luni.push(be(l.m.n.charCodeAt(i), 2));
     if (l.m.n.length % 2) luni.push(be(0, 2));
     const pas = asc(nm.map(c => c.charCodeAt(0) < 128 ? c : '_').join('').slice(0, 31)), pad = (4 - (pas.length + 1) % 4) % 4;
-    const extra = [be(0, 4), be(0, 4), u8(pas.length), pas, new Uint8Array(pad), asc('8BIMluni'), be(size(luni), 4), ...luni];
+    const extra = [be(0, 4), be(0, 4), u8(pas.length), pas, new Uint8Array(pad), asc('8BIMluni'), be(size(luni), 4), ...luni, ...(l.sec ? [asc('8BIMlsct'), be(12, 4), be(l.sec, 4), asc('8BIM' + key)] : [])];
     recs.push(be(y0, 4), be(x0, 4), be(y1, 4), be(x1, 4), be(4, 2));
     chs.forEach((c, i) => recs.push(be([65535, 0, 1, 2][i], 2), be(2 + c.lens.length + size(c.rows), 4)));
     recs.push(asc('8BIM' + key), u8(Math.round(l.m.a * 255), l.m.cl ? 1 : 0, (l.m.v ? 0 : 2) | (l.m.al ? 1 : 0), 0), be(size(extra), 4), ...extra);

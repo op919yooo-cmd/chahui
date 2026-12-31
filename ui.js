@@ -110,7 +110,7 @@ function replayDlg() {
   if (!ops.length) { toast('還沒有可以重播的筆劃。'); return; }
   const d = new Doc(src.w, src.h, src.bg), bar = h('input', { type: 'range', min: 0, max: ops.length, value: 0, disabled: true, 'aria-label': '進度' }), per = Math.max(1, ops.length / 1200);
   for (const l of src.layers.values()) if (l.m) d.layer(l.id).m = { ...l.m };
-  d.key = () => {}; // 重播不需要快照
+  d.key = d.keep = () => {}; // 重播不需要快照
   let i = 0, acc = 0, stop = false;
   Object.assign(d.comp.style, { width: '100%', maxHeight: '60vh', objectFit: 'contain', background: '#55575c' });
   dlg('縮時重播', [d.comp, bar], [['關閉', () => {}, 1]], { close: () => { stop = true; } });
@@ -131,7 +131,7 @@ const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); };
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], 0, ...['hsl', 'bc', 'lv', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length ? '…' : ''), () => filterDlg(k), { hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
-  '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
+  '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
@@ -310,27 +310,31 @@ function drawLayers() {
   if (P.dataset.l !== S.lay || !P.contains(document.activeElement)) {
     P.dataset.l = S.lay;
     P.replaceChildren(
-      h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editMeta(S.lay, { b: v }); } }, BLENDS.map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
+      h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editMeta(S.lay, { b: v }); } }, (l.m.fo ? [['pass', '通過'], ...BLENDS] : BLENDS).map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
       slider('不透明度', 0, 100, Math.round(l.m.a * 100), v => editMeta(S.lay, { a: v / 100 })),
-      h('div.lbt', null, LB.map(([k, n, ic]) => h('button' + (l.m[k] ? '.on' : ''), { title: n, 'aria-label': n, svg: ic, onclick: e => { e.currentTarget.blur(); togg(k); } }))));
+      h('div.lbt', null, LB.filter(b => !l.m.fo || b[0] !== 'al').map(([k, n, ic]) => h('button' + (l.m[k] ? '.on' : ''), { title: n, 'aria-label': n, svg: ic, onclick: e => { e.currentTarget.blur(); togg(k); } }))));
   }
-  box.replaceChildren(...doc.order().reverse().map(k => {
-    const cv = h('canvas', { width: 80, height: 64, title: '拖曳可調整順序' }), info = [Math.round(k.m.a * 100) + '% ' + BLENDS.find(b => b[0] === k.m.b)[1], k.m.lk && '鎖定', k.m.al && '透明鎖', k.m.rf && '參照', k.m.dr && '底稿'].filter(Boolean).join('・');
+  box.replaceChildren(...layRows().map(k => {
+    const cv = k.m.fo ? h('span.fi' + (folded.has(k.id) ? '.shut' : ''), { title: '點一下收合或展開，拖曳可調整順序', svg: 'M9 10l3 3 3-3M3 19V5h6l2 2.500h10V19z' }) : h('canvas', { width: 80, height: 64, title: '拖曳可調整順序' }), info = [Math.round(k.m.a * 100) + '% ' + (k.m.b === 'pass' ? '通過' : BLENDS.find(b => b[0] === k.m.b)[1]), k.m.lk && '鎖定', k.m.al && '透明鎖', k.m.rf && '參照', k.m.dr && '底稿'].filter(Boolean).join('・');
     const row = h('div.lay' + (k.id === S.lay ? '.on' : '') + (k.m.cl ? '.clip' : ''), { onclick: () => { if (S.lay === k.id) return; S.lay = k.id; presAt = 0; sendPres(); layersUI(); }, ondblclick: () => renameDlg(k.id) },
       h('button' + (k.m.v ? '' : '.off'), { title: '顯示／隱藏', 'aria-label': '顯示／隱藏', svg: EYE, onclick: e => { e.stopPropagation(); editMeta(k.id, { v: k.m.v ? 0 : 1 }); } }), cv,
       h('div', null, h('b', null, k.m.n), h('small', null, info)),
       h('span.who', null, [...peers.values()].filter(p => p.l === k.id).map(p => h('i', { style: { background: p.c }, title: p.n }))));
     row.dataset.id = k.id;
+    if (k.d) row.style.paddingLeft = Math.min(k.d, 6) * 14 + 'px';
     cv.onpointerdown = e => dragLayer(e, k.id);
-    thumb(k, cv);
+    if (!k.m.fo) thumb(k, cv);
     return row;
   }));
   box.scrollTop = top;
 }
+const folded = new Set(ls.get('fold', []));
+const layRows = () => doc.order().reverse().filter(l => { for (let p = l.up; p; p = p.up) if (folded.has(p.id)) return false; return true; });
+function fold(id) { if (!folded.delete(id)) folded.add(id); ls.set('fold', [...folded].slice(-200)); layersUI(); }
 function thumb(l, cv) { const c = cv.getContext('2d'), k = Math.min(80 / doc.w, 64 / doc.h); c.clearRect(0, 0, 80, 64); c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k); }
-function thumbs() { document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l) thumb(l, r.querySelector('canvas')); }); }
+function thumbs() { document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l && l.m && !l.m.fo) thumb(l, r.querySelector('canvas')); }); }
 function dragLayer(e, id) {
-  const el = e.currentTarget, rows = [...document.querySelectorAll('.lay')], rs = rows.filter(r => r.dataset.id !== id), y0 = e.clientY;
+  const el = e.currentTarget, rows = [...document.querySelectorAll('.lay')], self = doc.layer(id), kin = self.m.fo ? inside(id).map(l => l.id) : [], rs = rows.filter(r => r.dataset.id !== id && !kin.includes(r.dataset.id)), y0 = e.clientY;
   let to = -1;
   e.preventDefault();
   el.setPointerCapture(e.pointerId); layDrag = true;
@@ -338,9 +342,9 @@ function dragLayer(e, id) {
     if (Math.abs(v.clientY - y0) < 6 && to < 0) return;
     to = rs.findIndex(r => { const b = r.getBoundingClientRect(); return v.clientY < b.top + b.height / 2; });
     if (to < 0) to = rs.length;
-    rows.forEach(r => r.classList.remove('drop')); if (rs[to]) rs[to].classList.add('drop');
+    rows.forEach(r => r.classList.remove('drop', 'dropb')); if (rs[to]) rs[to].classList.add('drop'); else if (rs[to - 1]) rs[to - 1].classList.add('dropb');
   };
-  el.onpointerup = el.onpointercancel = v => { layDrag = false; el.onpointermove = null; if (to >= 0 && v.type === 'pointerup') moveOrder(id, to); layersUI(); };
+  el.onpointerup = el.onpointercancel = v => { layDrag = false; el.onpointermove = null; if (to >= 0 && v.type === 'pointerup') { doc.tree(); moveOrder(id, to, rs.map(r => doc.layer(r.dataset.id)), i => folded.has(i)); } else if (self.m.fo && v.type === 'pointerup') fold(id); layersUI(); };
 }
 
 /* ---------- 導航器 ---------- */
@@ -422,7 +426,7 @@ function build() {
   const inp = h('input', { type: 'text', maxLength: 500, placeholder: '說點什麼…', 'aria-label': '聊天訊息', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); say(inp); } } });
   $('#right').append(
     panel('npan', '導航器', nav, h('div.navb', null, rg('nz', '縮放', Math.log(.04), Math.log(32), .01, v => setView({ z: Math.exp(v) })), rg('nr', '旋轉', -180, 180, 1, v => setView({ r: v * Math.PI / 180 })))),
-    panel('lpan', '圖層', h('div.lprop'), h('div.lbt', { style: { padding: '0 6px 5px' } }, ib('新增圖層', 'M5 3h9l5 5v13H5zM12 10v7M8.5 13.5h7', () => addLayer()), ib('複製圖層', 'M8 8h12v12H8zM4 16V4h12', dupLayer), ib('與下方圖層合併', 'M5 4h14v6H5zM12 12v7M9 16.500l3 3 3-3', mergeDown), ib('變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', () => renameDlg(S.lay)), ib('刪除圖層', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', delLayer)), h('div', { id: 'layers' })),
+    panel('lpan', '圖層', h('div.lprop'), h('div.lbt', { style: { padding: '0 6px 5px' } }, ib('新增圖層', 'M5 3h9l5 5v13H5zM12 10v7M8.5 13.5h7', () => addLayer()), ib('新增圖層資料夾', 'M3 19V5h6l2 2.500h10V19zM12 10.500v6M9 13.500h6', () => addFolder()), ib('複製圖層', 'M8 8h12v12H8zM4 16V4h12', dupLayer), ib('與下方圖層合併', 'M5 4h14v6H5zM12 12v7M9 16.500l3 3 3-3', mergeDown), ib('變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', () => renameDlg(S.lay)), ib('刪除圖層', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', delLayer)), h('div', { id: 'layers' })),
     panel('cpan', '茶繪聊天', h('div', { id: 'chat' }), h('div.say', null, inp, h('button', { onclick: () => say(inp) }, '送出'))));
   $('#status').append(h('span'), h('span'));
   hc = ls.get('hc', []).filter(isColor);

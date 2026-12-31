@@ -99,3 +99,8 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 #menus{min-width:0;overflow-x:auto;scrollbar-width:none}
 #menus button{flex:none;white-space:nowrap}
 @media(max-width:620px){#title{display:none}#conn{flex:none;font-size:0}#menus{flex:1 1 0}}
+/* 圖層資料夾 */
+.lay .fi{display:grid;place-items:center;width:40px;height:32px;touch-action:none;cursor:grab;color:#e3c27a}
+.lay .fi svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;pointer-events:none}
+.lay .fi.shut svg{opacity:.65;fill:#e3c27a33}
+.lay.dropb{box-shadow:inset 0 -2px 0 var(--tea)}
