@@ -1,0 +1,30 @@
+name: APK
+on:
+  push:
+    branches: [main]
+    paths: ['android/VERSION']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 確認 SDK
+        run: test -f "$ANDROID_HOME/platforms/android-35/android.jar" || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+      - name: 打包並簽章
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          export KS="$RUNNER_TEMP/k.p12"
+          printf %s "$KS_B64" | base64 -d > "$KS"
+          bash android/build.sh
+          rm -f "$KS"
+      - name: 發佈
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T="apk-v$(cat android/VERSION)"
+          gh release view "$T" >/dev/null 2>&1 && gh release upload "$T" android/out/chahui.apk --clobber || gh release create "$T" android/out/chahui.apk --title "茶繪間 Android $T" --notes "平板下載 chahui.apk 後點一下安裝。"

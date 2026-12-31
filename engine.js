@@ -1,0 +1,900 @@
+/* 繪圖引擎：每一筆都是一個可重播的「操作」(op)。
+   同一組 op 依 (t, i) 排序後重播，所有人得到相同的畫面。 */
+'use strict';
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const num = (v, a, b, d) => typeof v === 'number' && isFinite(v) ? clamp(v, a, b) : d;
+const isColor = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+function mk(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.ctx = c.getContext('2d', { willReadFrequently: true });
+  return c;
+}
+function rng(a) {
+  return () => {
+    a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function hash(s) { let h = 7; for (let i = 0; i < s.length; i++) h = Math.imul(h, 31) + s.charCodeAt(i) | 0; return h; }
+
+/* ---------- 座標壓縮：差分 + varint + base64 ---------- */
+function enc(a, st) {
+  const l = new Array(st).fill(0);
+  let s = '';
+  for (let i = 0; i < a.length; i++) {
+    const k = i % st, d = a[i] - l[k];
+    l[k] = a[i];
+    let v = d < 0 ? -d * 2 - 1 : d * 2;
+    while (v > 127) { s += String.fromCharCode(v & 127 | 128); v = Math.floor(v / 128); }
+    s += String.fromCharCode(v);
+  }
+  return btoa(s);
+}
+function dec(str, st) {
+  const s = atob(str), l = new Array(st).fill(0), o = [];
+  let v = 0, m = 1;
+  for (let i = 0; i < s.length && o.length < 200000; i++) {
+    const b = s.charCodeAt(i);
+    v += (b & 127) * m;
+    if (b > 127) { m *= 128; continue; }
+    const k = o.length % st;
+    l[k] += v % 2 ? -(v + 1) / 2 : v / 2;
+    o.push(l[k]);
+    v = 0; m = 1;
+  }
+  return o;
+}
+
+/* ---------- 顏色 ---------- */
+const hex2rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const rgb2hex = (r, g, b) => '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+function rgb2hsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const M = Math.max(r, g, b), d = M - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, M ? d / M : 0, M];
+}
+function hsv2rgb(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255; };
+  return [f(5), f(3), f(1)];
+}
+
+/* ---------- 筆刷參數 ---------- */
+const BD = { // 預設值；op 只存與此不同的欄位
+  k: 'stamp', sz: 10, fl: 1, hd: 1, sp: .1, ps: 1, po: 0, tip: 'round', tx: '', ta: 0, sc: 0, ct: 1, pz: 1,
+  jt: 0, ra: 0, cj: 0, er: 0, mx: 0, ln: .5, ti: 0, to: 0, an: 0, ro: 1, fa: 0, we: 0
+};
+const KINDS = ['pen', 'stamp', 'mix', 'blur', 'smudge'];
+const TIPS = ['round', 'chalk', 'bristle', 'star', 'sakura', 'leaf', 'heart', 'bubble'];
+const TEX = ['', 'grain', 'canvas', 'tone'];
+function slimBrush(b) { const o = {}; for (const k in BD) if (b[k] !== undefined && b[k] !== BD[k]) o[k] = b[k]; return o; }
+function normBrush(b) {
+  b = b && typeof b === 'object' ? b : {};
+  const n = (k, lo, hi) => num(b[k], lo, hi, BD[k]);
+  return {
+    k: KINDS.includes(b.k) ? b.k : BD.k, tip: TIPS.includes(b.tip) ? b.tip : BD.tip, tx: TEX.includes(b.tx) ? b.tx : '',
+    sz: n('sz', .5, 1000), fl: n('fl', .005, 1), hd: n('hd', 0, 1), sp: n('sp', .03, 5), ps: n('ps', 0, 1), po: n('po', 0, 1),
+    ta: n('ta', 0, 1), sc: n('sc', 0, 5), ct: Math.round(n('ct', 1, 30)), pz: n('pz', .01, 1), jt: n('jt', 0, 1), ra: n('ra', 0, 1),
+    cj: n('cj', 0, 1), er: b.er ? 1 : 0, mx: n('mx', 0, 1), ln: n('ln', 0, 1), ti: n('ti', 0, 2000), to: n('to', 0, 2000),
+    an: n('an', -360, 360), ro: n('ro', .05, 1), fa: b.fa ? 1 : 0, we: n('we', 0, 1)
+  };
+}
+
+/* ---------- 筆尖與材質 ---------- */
+const tipCache = new Map();
+function shapePath(c, tip, R) {
+  c.beginPath();
+  if (tip === 'star') for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5 - Math.PI / 2, r = i % 2 ? R * .42 : R;
+    c.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  } else if (tip === 'sakura') for (let i = 0; i < 5; i++) {
+    c.save(); c.rotate(i * Math.PI * 2 / 5);
+    c.moveTo(0, 0);
+    c.bezierCurveTo(-R * .62, -R * .4, -R * .42, -R * .95, -R * .12, -R * .98);
+    c.lineTo(0, -R * .8); c.lineTo(R * .12, -R * .98);
+    c.bezierCurveTo(R * .42, -R * .95, R * .62, -R * .4, 0, 0);
+    c.restore();
+  } else if (tip === 'leaf') {
+    c.moveTo(-R, 0); c.quadraticCurveTo(-R * .1, -R * .75, R, 0); c.quadraticCurveTo(-R * .1, R * .75, -R, 0);
+  } else if (tip === 'heart') {
+    c.moveTo(0, R * .85);
+    c.bezierCurveTo(-R * 1.5, -R * .2, -R * .6, -R * 1.2, 0, -R * .4);
+    c.bezierCurveTo(R * .6, -R * 1.2, R * 1.5, -R * .2, 0, R * .85);
+  }
+  c.closePath();
+}
+function getTip(b, color, size) {
+  const S = Math.max(4, Math.ceil(Math.min(size, 500))), key = [b.tip, b.hd.toFixed(2), color, S].join();
+  let c = tipCache.get(key);
+  if (c) return c;
+  c = mk(S + 2, S + 2);
+  const x = c.ctx, m = S / 2 + 1, R = S / 2, [r, g, bl] = hex2rgb(color);
+  x.translate(m, m);
+  x.fillStyle = color;
+  if (b.tip === 'round') {
+    if (b.hd < .97) {
+      const gr = x.createRadialGradient(0, 0, 0, 0, 0, R), rgba = a => `rgba(${r},${g},${bl},${a})`;
+      gr.addColorStop(0, rgba(1));
+      for (let i = 0; i <= 8; i++) { const t = i / 8, e = 1 - t * t * (3 - 2 * t); gr.addColorStop(clamp(b.hd + (1 - b.hd) * t, 0, 1), rgba(e)); }
+      x.fillStyle = gr;
+    }
+    x.beginPath(); x.arc(0, 0, R, 0, 7); x.fill();
+  } else if (b.tip === 'chalk') {
+    const rnd = rng(11), n = S * S / 3;
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * 6.283, q = Math.sqrt(rnd()) * R * .96, s = .6 + rnd() * Math.max(.6, S / 26);
+      x.globalAlpha = rnd() * (1 - .5 * q / R);
+      x.fillRect(Math.cos(a) * q - s / 2, Math.sin(a) * q - s / 2, s, s);
+    }
+  } else if (b.tip === 'bristle') {
+    const rnd = rng(5), n = clamp(S * 1.4, 8, 150);
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * 6.283, q = Math.sqrt(rnd()) * R * .92;
+      x.globalAlpha = .25 + rnd() * .75;
+      x.beginPath(); x.arc(Math.cos(a) * q, Math.sin(a) * q, Math.max(.5, S / 40 + rnd() * S / 26), 0, 7); x.fill();
+    }
+  } else if (b.tip === 'bubble') {
+    x.strokeStyle = color; x.lineWidth = Math.max(1, S / 16);
+    x.beginPath(); x.arc(0, 0, R * .88, 0, 7); x.stroke();
+    x.beginPath(); x.arc(0, 0, R * .62, 3.5, 4.4); x.stroke();
+  } else { shapePath(x, b.tip, R * .98); x.fill(); }
+  if (tipCache.size > 90) tipCache.delete(tipCache.keys().next().value);
+  tipCache.set(key, c);
+  return c;
+}
+const texCache = {};
+function getTex(name, amt) {
+  const key = name + Math.round(amt * 10);
+  if (texCache[key]) return texCache[key];
+  const n = name === 'tone' ? 8 : 256, c = mk(n, n), im = c.ctx.createImageData(n, n), d = im.data, rnd = rng(77);
+  let base = null;
+  if (name === 'grain') {
+    const a = Float32Array.from({ length: n * n }, () => rnd());
+    base = (x, y) => { let s = 0; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) s += a[((y + j) & 255) * n + ((x + i) & 255)]; return clamp((s / 4 - .3) * 2.6, 0, 1); };
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let v;
+    if (name === 'grain') v = base(x, y);
+    else if (name === 'canvas') v = .5 + .5 * Math.sin(x * Math.PI / 4) * Math.sin(y * Math.PI / 4);
+    else {
+      const q = (px, py) => Math.hypot(x + .5 - px, y + .5 - py);
+      v = clamp(2.6 - Math.min(q(4, 4), q(0, 0), q(8, 0), q(0, 8), q(8, 8)), 0, 1);
+    }
+    d[(y * n + x) * 4 + 3] = 255 * (name === 'tone' ? v : 1 - amt * (1 - v));
+  }
+  c.ctx.putImageData(im, 0, 0);
+  return texCache[key] = c;
+}
+
+/* ---------- 矩形 ---------- */
+class Rect {
+  constructor() { this.reset(); }
+  reset() { this.a = 1e9; this.b = 1e9; this.c = -1e9; this.d = -1e9; }
+  add(x, y, r) { this.a = Math.min(this.a, x - r); this.b = Math.min(this.b, y - r); this.c = Math.max(this.c, x + r); this.d = Math.max(this.d, y + r); }
+  join(o) { if (o) { this.a = Math.min(this.a, o.a); this.b = Math.min(this.b, o.b); this.c = Math.max(this.c, o.c); this.d = Math.max(this.d, o.d); } return this; }
+  get empty() { return this.a >= this.c; }
+  int(w, h) {
+    const x = clamp(Math.floor(this.a) - 2, 0, w), y = clamp(Math.floor(this.b) - 2, 0, h);
+    return { x, y, w: clamp(Math.ceil(this.c) + 2, 0, w) - x, h: clamp(Math.ceil(this.d) + 2, 0, h) - y };
+  }
+  static full(w, h) { const r = new Rect(); r.a = r.b = 0; r.c = w; r.d = h; return r; }
+}
+const blit = (ctx, src, r) => { if (r.w > 0 && r.h > 0) ctx.drawImage(src, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h); };
+
+/* ---------- 選取範圍：多邊形陣列（半像素整數座標，差分編碼） ---------- */
+const pathCache = new Map();
+function selPath(sel) {
+  const key = sel.join('|');
+  let p = pathCache.get(key);
+  if (p) return p;
+  p = new Path2D();
+  for (const s of sel) {
+    const a = dec(s, 2);
+    for (let i = 0; i + 1 < a.length; i += 2) i ? p.lineTo(a[i] / 2, a[i + 1] / 2) : p.moveTo(a[0] / 2, a[1] / 2);
+    p.closePath();
+  }
+  if (pathCache.size > 40) pathCache.delete(pathCache.keys().next().value);
+  pathCache.set(key, p);
+  return p;
+}
+const okSel = s => Array.isArray(s) && s.length && s.every(q => typeof q === 'string') ? s : null;
+
+/* ---------- 對稱 ---------- */
+function symMats(y) {
+  if (!y || typeof y !== 'object') return null;
+  const n = Math.round(num(y.n, 1, 24, 1)), cx = num(y.x, -1e4, 1e4, 0), cy = num(y.y, -1e4, 1e4, 0), o = [];
+  for (let i = 0; i < n; i++) {
+    const a = i * Math.PI * 2 / n, c = Math.cos(a), s = Math.sin(a);
+    o.push([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]);
+    if (y.m) o.push([-c, -s, -s, c, cx + c * cx + s * cy, cy + s * cx - c * cy]);
+  }
+  return o.length > 1 ? o : null;
+}
+
+/* ---------- 一筆 ---------- */
+class Stroke {
+  constructor(doc, op, src) {
+    this.doc = doc; this.op = op;
+    const b = this.b = op._b || (op._b = normBrush(op.b));
+    this.direct = b.k === 'mix' || b.k === 'blur' || b.k === 'smudge';
+    this.W = doc.tmp();
+    this.er = b.er || !op.c;
+    this.c = isColor(op.c) ? op.c : '#000000';
+    this.rgb = hex2rgb(this.c);
+    this.hsv = rgb2hsv(...this.rgb);
+    this.rnd = rng(hash(op.i));
+    this.mats = b.k === 'blur' || b.k === 'smudge' ? null : symMats(op.y);
+    this.n = 0; this.len = 0; this.gap = 0; this.total = 0; this.ang = 0;
+    this.dirty = new Rect(); this.all = new Rect();
+    this.car = null;
+    const x = this.W.ctx;
+    if (this.direct) {
+      x.drawImage(src, 0, 0);
+      x.save();
+      if (op.s) x.clip(selPath(op.s), 'evenodd');
+      if (op.al) x.globalCompositeOperation = 'source-atop';
+    } else {
+      x.save();
+      x.lineCap = x.lineJoin = 'round';
+      x.strokeStyle = x.fillStyle = this.c;
+    }
+  }
+  mark(x, y, r) {
+    const ms = this.mats;
+    if (!ms) { this.dirty.add(x, y, r); return; }
+    for (const m of ms) this.dirty.add(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], r);
+  }
+  add(x, y, p) {
+    if (!this.n++) { this.f = this.m = this.l = this.q = [x, y, p]; return; }
+    if (this.op.sh) { this.line(this.l, [x, y, p]); this.m = this.l = [x, y, p]; return; }
+    const l = this.l, m = [(l[0] + x) / 2, (l[1] + y) / 2, (l[2] + p) / 2];
+    this.quad(this.m, l, m);
+    this.m = m; this.l = [x, y, p];
+  }
+  end() {
+    if (this.n === 1) { this.total = 0; this.dot(...this.l, true); }
+    else if (!this.op.sh) this.line(this.m, this.l);
+  }
+  line(a, b) { this.quad(a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], b); }
+  quad(a, c, b) {
+    const L = Math.hypot(a[0] - c[0], a[1] - c[1]) + Math.hypot(c[0] - b[0], c[1] - b[1]), n = clamp(Math.ceil(L / 2), 1, 2000);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = 1 - t, k = [u * u, 2 * u * t, t * t];
+      this.to(k[0] * a[0] + k[1] * c[0] + k[2] * b[0], k[0] * a[1] + k[1] * c[1] + k[2] * b[1], k[0] * a[2] + k[1] * c[2] + k[2] * b[2]);
+    }
+  }
+  taper(len) {
+    const b = this.b;
+    let f = 1;
+    if (b.ti) f = Math.min(f, len / b.ti);
+    if (b.to && this.total) f = Math.min(f, (this.total - len) / b.to);
+    return clamp(f, 0, 1);
+  }
+  size(p, len) { const b = this.b; return b.sz * (1 - b.ps + b.ps * p) * this.taper(len); }
+  to(x, y, p) {
+    const q = this.q, d = Math.hypot(x - q[0], y - q[1]);
+    if (this.dry) { this.len += d; this.q = [x, y, p]; return; }
+    if (d < 1e-6) { this.q = [x, y, p]; return; }
+    this.ang = Math.atan2(y - q[1], x - q[0]);
+    if (this.b.k === 'pen') {
+      const w = Math.max(.35, (this.size(q[2], this.len) + this.size(p, this.len + d)) / 2), c = this.W.ctx;
+      c.lineWidth = w;
+      const seg = () => { c.beginPath(); c.moveTo(q[0], q[1]); c.lineTo(x, y); c.stroke(); };
+      if (this.mats) { for (const m of this.mats) { c.setTransform(...m); seg(); } c.setTransform(1, 0, 0, 1, 0, 0); } else seg();
+      this.mark(q[0], q[1], w); this.mark(x, y, w);
+    } else {
+      if (!this.begun) { this.begun = true; this.dot(q[0], q[1], q[2]); this.gap = this.step(q[2], 0); }
+      let pos = this.gap;
+      while (pos <= d) {
+        const t = pos / d, pp = q[2] + (p - q[2]) * t;
+        this.dot(q[0] + (x - q[0]) * t, q[1] + (y - q[1]) * t, pp, false, this.len + pos);
+        pos += this.step(pp, this.len + pos);
+      }
+      this.gap = pos - d;
+    }
+    this.len += d;
+    this.q = [x, y, p];
+  }
+  step(p, len) { return Math.max(.6, this.b.sp * Math.max(this.size(p, len), this.b.sz * .06)); }
+  dot(x, y, p, solo, len = this.len) {
+    const b = this.b, c = this.W.ctx, s = solo ? b.sz * (1 - b.ps + b.ps * p) : this.size(p, len);
+    if (s < .2) return;
+    if (b.k === 'pen') {
+      const f = () => { c.beginPath(); c.arc(x, y, Math.max(.4, s / 2), 0, 7); c.fill(); };
+      if (this.mats) { for (const m of this.mats) { c.setTransform(...m); f(); } c.setTransform(1, 0, 0, 1, 0, 0); } else f();
+      this.mark(x, y, s);
+      return;
+    }
+    const al = b.fl * (1 - b.po + b.po * p);
+    if (b.k === 'blur' || b.k === 'smudge') return this.drag(x, y, s, al);
+    for (let i = 0; i < b.ct; i++) {
+      let px = x, py = y, ps = s * b.pz, col = this.c, ang = b.an * Math.PI / 180 + (b.fa ? this.ang : 0);
+      if (b.sc) { const a = this.rnd() * 6.2832, r = Math.sqrt(this.rnd()) * s * b.sc; px += Math.cos(a) * r; py += Math.sin(a) * r; }
+      if (b.jt) ps *= 1 - b.jt * this.rnd();
+      if (b.ra) ang += (this.rnd() - .5) * 6.2832 * b.ra;
+      if (b.cj) {
+        const [h, sa, v] = this.hsv, k = Math.floor(this.rnd() * 9) / 4 - 1;
+        col = rgb2hex(...hsv2rgb((h + k * b.cj * 60 + 360) % 360, clamp(sa * (1 + k * b.cj * .4), 0, 1), clamp(v * (1 - Math.abs(k) * b.cj * .25), 0, 1)));
+      }
+      let tip;
+      if (b.k === 'mix') tip = this.mixTip(px, py, ps);
+      else tip = getTip(b, col, b.sz * b.pz);
+      const half = ps / 2 * (tip.width / (tip.width - 2)), f = () => {
+        c.save();
+        c.translate(px, py);
+        if (ang) c.rotate(ang);
+        if (b.ro < 1) c.scale(1, b.ro);
+        c.globalAlpha = al;
+        c.drawImage(tip, -half, -half, half * 2, half * 2);
+        c.restore();
+      };
+      if (this.mats) for (const m of this.mats) { c.save(); c.transform(...m); f(); c.restore(); } else f();
+      this.mark(px, py, half + 1);
+    }
+  }
+  /* 混色：取樣畫布顏色，與筆上的顏料混合 */
+  mixTip(x, y, s) {
+    const b = this.b, W = this.W, X = Math.round(x) - 1, Y = Math.round(y) - 1;
+    let r = 0, g = 0, bl = 0, a = 0;
+    if (X >= 0 && Y >= 0 && X < W.width - 3 && Y < W.height - 3) {
+      const d = W.ctx.getImageData(X, Y, 3, 3).data;
+      for (let i = 0; i < 36; i += 4) { const k = d[i + 3]; r += d[i] * k; g += d[i + 1] * k; bl += d[i + 2] * k; a += k; }
+    }
+    const own = this.rgb;
+    if (!this.car) this.car = own.slice();
+    if (a > 60) {
+      const k = (1 - b.ln * .92) * Math.min(1, a / 2295), t = [r / a, g / a, bl / a];
+      this.car = this.car.map((v, i) => v + (t[i] - v) * k);
+    }
+    const col = own.map((v, i) => v + (this.car[i] - v) * b.mx), base = getTip(b, '#000000', b.sz), t = this.doc.dab(base.width), q = t.ctx;
+    q.globalCompositeOperation = 'copy';
+    q.drawImage(base, 0, 0);
+    q.globalCompositeOperation = 'source-in';
+    q.fillStyle = rgb2hex(...col);
+    q.fillRect(0, 0, t.width, t.height);
+    return t;
+  }
+  /* 指尖塗抹與模糊 */
+  drag(x, y, s, al) {
+    const b = this.b, S = Math.max(4, Math.ceil(s)), t = this.doc.dab(S), q = t.ctx, W = this.W, c = W.ctx, pv = this.pv || [x, y];
+    const sx = b.k === 'smudge' ? pv[0] : x, sy = b.k === 'smudge' ? pv[1] : y;
+    q.globalCompositeOperation = 'copy';
+    if (b.k === 'blur') {
+      const z = Math.max(2, Math.ceil(S / 4)), u = this.doc.dab2(z);
+      u.ctx.globalCompositeOperation = 'copy';
+      u.ctx.drawImage(W, x - S / 2, y - S / 2, S, S, 0, 0, z, z);
+      q.drawImage(u, 0, 0, z, z, 0, 0, S, S);
+    } else q.drawImage(W, sx - S / 2, sy - S / 2, S, S, 0, 0, S, S);
+    q.globalCompositeOperation = 'destination-in';
+    const tip = getTip({ tip: b.tip, hd: b.hd }, '#000000', b.sz);
+    q.drawImage(tip, 0, 0, S, S);
+    c.globalAlpha = al;
+    if (b.k === 'blur' || this.pv) c.drawImage(t, 0, 0, S, S, x - S / 2, y - S / 2, S, S);
+    c.globalAlpha = 1;
+    this.pv = [x, y];
+    this.mark(x, y, S / 2 + 1);
+  }
+  /* 將這一筆疊到目標（已含圖層內容）上 */
+  drawTo(ctx, r) {
+    if (r.w <= 0 || r.h <= 0) return;
+    if (this.direct) { ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r); return; }
+    const b = this.b, op = this.op;
+    let src = this.W;
+    if (b.tx || b.we) {
+      const T = this.doc.T, t = T.ctx;
+      t.clearRect(r.x, r.y, r.w, r.h);
+      blit(t, src, r);
+      if (b.we) {
+        const im = t.getImageData(r.x, r.y, r.w, r.h), d = im.data, lut = this.lut || (this.lut = Uint8Array.from({ length: 256 }, (_, i) => {
+          const a = i / 255, w = a < .3 ? a / .3 : 1 - b.we * .62 * Math.min(1, (a - .3) / .35);
+          return 255 * w;
+        }));
+        for (let i = 3; i < d.length; i += 4) if (d[i]) d[i] = lut[d[i]];
+        t.putImageData(im, r.x, r.y);
+      }
+      if (b.tx) {
+        t.save();
+        t.globalCompositeOperation = 'destination-in';
+        t.beginPath(); t.rect(r.x, r.y, r.w, r.h); t.clip();
+        t.fillStyle = t.createPattern(getTex(b.tx, b.ta), 'repeat');
+        t.fillRect(r.x, r.y, r.w, r.h);
+        t.restore();
+      }
+      src = T;
+    }
+    ctx.save();
+    if (op.s) ctx.clip(selPath(op.s), 'evenodd');
+    ctx.globalAlpha = num(op.a, 0, 1, 1);
+    ctx.globalCompositeOperation = this.er ? 'destination-out' : op.al ? 'source-atop' : 'source-over';
+    blit(ctx, src, r);
+    ctx.restore();
+  }
+  flush() { const d = this.dirty; this.all.join(d); const r = new Rect().join(d); d.reset(); return r; }
+  free() { this.W.ctx.restore(); this.doc.release(this.W); }
+}
+function opPoints(op) { return op._p || (op._p = dec(op.p, 3)); }
+function runStroke(doc, op, src) {
+  const p = opPoints(op), s = new Stroke(doc, op, src);
+  if (s.b.to) { // 收筆需要先知道總長
+    s.dry = true;
+    for (let i = 0; i + 2 < p.length; i += 3) s.add(p[i] / 4, p[i + 1] / 4, p[i + 2] / 255);
+    if (s.n > 1) s.end();
+    s.total = s.len; s.len = 0; s.n = 0; s.dry = false;
+  }
+  for (let i = 0; i + 2 < p.length; i += 3) s.add(p[i] / 4, p[i + 1] / 4, p[i + 2] / 255);
+  if (s.n) s.end();
+  s.flush();
+  return s;
+}
+
+/* ---------- 濾鏡 ---------- */
+function boxBlur(d, w, h, r) {
+  const f = new Float32Array(w * h * 4), g = new Float32Array(w * h * 4);
+  for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; f[i] = d[i] * a; f[i + 1] = d[i + 1] * a; f[i + 2] = d[i + 2] * a; f[i + 3] = d[i + 3]; }
+  const pass = (s, o, n, m, st, sl) => {
+    const k = 1 / (2 * r + 1);
+    for (let j = 0; j < m; j++) for (let c = 0; c < 4; c++) {
+      const b = j * sl + c;
+      let v = s[b] * r;
+      for (let i = 0; i <= r; i++) v += s[b + Math.min(i, n - 1) * st];
+      for (let i = 0; i < n; i++) {
+        o[b + i * st] = v * k;
+        v += s[b + Math.min(i + r + 1, n - 1) * st] - s[b + Math.max(i - r, 0) * st];
+      }
+    }
+  };
+  for (let i = 0; i < 2; i++) { pass(f, g, w, h, 4, w * 4); pass(g, f, h, w, w * 4, 4); }
+  for (let i = 0; i < d.length; i += 4) { const a = f[i + 3] / 255; d[i + 3] = f[i + 3]; if (a > .002) { d[i] = f[i] / a; d[i + 1] = f[i + 1] / a; d[i + 2] = f[i + 2] / a; } }
+}
+const FILTERS = {
+  hsl: { n: '色相・彩度・明度', p: [['色相', -180, 180, 0], ['彩度', -100, 100, 0], ['明度', -100, 100, 0]] },
+  bc: { n: '亮度・對比度', p: [['亮度', -100, 100, 0], ['對比度', -100, 100, 0]] },
+  lv: { n: '色調補償', p: [['陰影輸入', 0, 254, 0], ['中間調 ×100', 10, 400, 100], ['亮部輸入', 1, 255, 255]] },
+  cb: { n: '色彩平衡', p: [['青 — 紅', -100, 100, 0], ['洋紅 — 綠', -100, 100, 0], ['黃 — 藍', -100, 100, 0]] },
+  blur: { n: '高斯模糊', p: [['模糊範圍', 1, 60, 6]] },
+  sharp: { n: '銳利化', p: [['強度', 10, 300, 80]] },
+  thr: { n: '二值化', p: [['臨界值', 1, 254, 128]] },
+  l2a: { n: '將亮度轉換為不透明度', p: [] },
+  inv: { n: '反轉色調', p: [] },
+  gray: { n: '灰階', p: [] },
+  noise: { n: '雜訊', p: [['強度', 1, 100, 20]] }
+};
+function runFilter(im, k, v, seed) {
+  const d = im.data, w = im.width, h = im.height, N = d.length;
+  if (k === 'blur') return boxBlur(d, w, h, Math.round(v[0]));
+  if (k === 'sharp') {
+    const o = new Uint8ClampedArray(d);
+    boxBlur(o, w, h, 1);
+    for (let i = 0; i < N; i += 4) for (let c = 0; c < 3; c++) d[i + c] += (d[i + c] - o[i + c]) * v[0] / 50;
+    return;
+  }
+  const lut = new Uint8ClampedArray(256);
+  if (k === 'bc') { const c = Math.tan((clamp(v[1], -99, 99) + 100) / 400 * Math.PI); for (let i = 0; i < 256; i++) lut[i] = (i - 128) * c + 128 + v[0] * 1.28; }
+  if (k === 'lv') for (let i = 0; i < 256; i++) lut[i] = 255 * Math.pow(clamp((i - v[0]) / Math.max(1, v[2] - v[0]), 0, 1), 100 / v[1]);
+  const rnd = rng(seed);
+  for (let i = 0; i < N; i += 4) {
+    if (!d[i + 3]) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2], y = .299 * r + .587 * g + .114 * b;
+    if (k === 'bc' || k === 'lv') { d[i] = lut[r]; d[i + 1] = lut[g]; d[i + 2] = lut[b]; }
+    else if (k === 'inv') { d[i] = 255 - r; d[i + 1] = 255 - g; d[i + 2] = 255 - b; }
+    else if (k === 'gray') d[i] = d[i + 1] = d[i + 2] = y;
+    else if (k === 'cb') { d[i] = r + v[0] * .8; d[i + 1] = g + v[1] * .8; d[i + 2] = b + v[2] * .8; }
+    else if (k === 'thr') { d[i] = d[i + 1] = d[i + 2] = y >= v[0] ? 255 : 0; }
+    else if (k === 'l2a') { d[i + 3] = d[i + 3] * (255 - y) / 255; d[i] = d[i + 1] = d[i + 2] = 0; }
+    else if (k === 'noise') { const n = (rnd() - .5) * v[0] * 2.5; d[i] = r + n; d[i + 1] = g + n; d[i + 2] = b + n; }
+    else if (k === 'hsl') {
+      let [H, S, V] = rgb2hsv(r, g, b);
+      H = (H + v[0] + 360) % 360;
+      S = clamp(v[1] > 0 ? S + (1 - S) * S * v[1] / 50 : S * (1 + v[1] / 100), 0, 1);
+      let q = hsv2rgb(H, S, V);
+      const l = v[2] / 100;
+      q = q.map(c => l > 0 ? c + (255 - c) * l : c * (1 + l));
+      d[i] = q[0]; d[i + 1] = q[1]; d[i + 2] = q[2];
+    }
+  }
+}
+
+/* ---------- 遮罩與輪廓 ---------- */
+function dilate(m, w, h, r) {
+  if (r <= 0) return m;
+  const pass = (s, n, k, st, sl) => {
+    const o = new Uint8Array(s.length);
+    for (let j = 0; j < k; j++) {
+      let last = -1e9;
+      for (let i = 0; i < n; i++) { const q = j * sl + i * st; if (s[q]) last = i; if (i - last <= r) o[q] = 1; }
+      last = 1e9;
+      for (let i = n - 1; i >= 0; i--) { const q = j * sl + i * st; if (s[q]) last = i; if (last - i <= r) o[q] = 1; }
+    }
+    return o;
+  };
+  return pass(pass(m, w, h, 1, w), h, w, w, 1);
+}
+function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
+  const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
+  const t = tol * 2.55;
+  for (let i = 0, j = 0; i < N; i++, j += 4)
+    if (Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t) bar[i] = 1;
+  let out = new Uint8Array(N);
+  if (!contiguous) for (let i = 0; i < N; i++) out[i] = bar[i] ^ 1;
+  else {
+    let wall = gap ? dilate(bar, w, h, gap) : bar;
+    if (wall[sy * w + sx]) { wall = bar; gap = 0; }
+    const st = [sy * w + sx];
+    while (st.length) {
+      let i = st.pop();
+      if (out[i] || wall[i]) continue;
+      const y = Math.floor(i / w) * w;
+      let a = i, b = i;
+      while (a > y && !wall[a - 1] && !out[a - 1]) a--;
+      while (b < y + w - 1 && !wall[b + 1] && !out[b + 1]) b++;
+      for (let k = a; k <= b; k++) out[k] = 1;
+      for (const o of [-w, w]) {
+        if (y + o < 0 || y + o >= N) continue;
+        let on = false;
+        for (let k = a + o; k <= b + o; k++) { if (!out[k] && !wall[k]) { if (!on) st.push(k); on = true; } else on = false; }
+      }
+    }
+    if (gap) { out = dilate(out, w, h, gap); for (let i = 0; i < N; i++) if (bar[i]) out[i] = 0; }
+  }
+  return dilate(out, w, h, grow);
+}
+function rdp(p, eps) {
+  const n = p.length / 2, keep = new Uint8Array(n), st = [[0, n - 1]];
+  keep[0] = keep[n - 1] = 1;
+  while (st.length) {
+    const [a, b] = st.pop();
+    if (b - a < 2) continue;
+    const x = p[a * 2], y = p[a * 2 + 1], dx = p[b * 2] - x, dy = p[b * 2 + 1] - y, L = Math.hypot(dx, dy);
+    let m = 0, k = -1;
+    for (let i = a + 1; i < b; i++) {
+      const u = p[i * 2] - x, v = p[i * 2 + 1] - y, q = L ? Math.abs(u * dy - v * dx) / L : Math.hypot(u, v);
+      if (q > m) { m = q; k = i; }
+    }
+    if (m > eps) { keep[k] = 1; st.push([a, k], [k, b]); }
+  }
+  const o = [];
+  for (let i = 0; i < n; i++) if (keep[i]) o.push(p[i * 2], p[i * 2 + 1]);
+  return o;
+}
+function trace(m, w, h) { // 遮罩 → 輪廓多邊形
+  const seen = new Uint8Array(w * h), at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x], out = [];
+  const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+  // 方向 d 前方右側 / 左側像素相對於頂點的偏移
+  const RX = [0, -1, -1, 0], RY = [0, 0, -1, -1], LX = [0, 0, -1, -1], LY = [-1, 0, 0, -1];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!m[i] || seen[i] || at(x, y - 1)) continue;
+    const p = [];
+    let vx = x, vy = y, d = 0;
+    do {
+      if (d === 0) seen[vy * w + vx] = 1;
+      p.push(vx * 2 + DX[d], vy * 2 + DY[d]);
+      vx += DX[d]; vy += DY[d];
+      if (!at(vx + RX[d], vy + RY[d])) d = (d + 1) & 3;
+      else if (at(vx + LX[d], vy + LY[d])) d = (d + 3) & 3;
+    } while (vx !== x || vy !== y || d !== 0);
+    p.push(p[0], p[1]);
+    const s = rdp(p, .75);
+    if (s.length >= 6) out.push(enc(s, 2));
+  }
+  return out;
+}
+function selMask(sel, w, h) {
+  const c = mk(w, h), m = new Uint8Array(w * h);
+  c.ctx.fill(selPath(sel), 'evenodd');
+  const d = c.ctx.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+  return m;
+}
+
+/* ---------- 文件與圖層 ---------- */
+const BLENDS = [
+  ['source-over', '一般', 'norm'], ['darken', '變暗', 'dark'], ['multiply', '色彩增值', 'mul '], ['color-burn', '加深顏色', 'idiv'],
+  ['lighten', '變亮', 'lite'], ['screen', '濾色', 'scrn'], ['color-dodge', '加亮顏色', 'div '], ['lighter', '相加（發光）', 'lddg'],
+  ['overlay', '覆蓋', 'over'], ['soft-light', '柔光', 'sLit'], ['hard-light', '實光', 'hLit'], ['difference', '差異化', 'diff'],
+  ['exclusion', '排除', 'smud'], ['hue', '色相', 'hue '], ['saturation', '彩度', 'sat '], ['color', '顏色', 'colr'], ['luminosity', '明度', 'lum ']
+];
+const BLEND_SET = new Set(BLENDS.map(b => b[0]));
+const opLess = (a, b) => a.t < b.t || (a.t === b.t && a.i < b.i);
+
+class Layer {
+  constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.m = null; this.rev = 0; }
+}
+class Doc {
+  constructor(w, h, bg) {
+    this.w = w; this.h = h; this.bg = bg;
+    this.layers = new Map(); this.known = new Map(); this.pool = []; this.dabs = new Map();
+    this.comp = mk(w, h);
+    this.T = mk(w, h); this.L = mk(w, h); this.G = mk(w, h); this.C = mk(w, h);
+    this.active = new Set(); // 進行中的筆劃 {l, s}
+    this.over = null;        // 變形 / 濾鏡預覽 {l, draw(ctx, r)}
+    this.dirty = Rect.full(w, h);
+  }
+  tmp() { return this.pool.pop() || mk(this.w, this.h); }
+  release(c) { c.ctx.setTransform(1, 0, 0, 1, 0, 0); c.ctx.globalCompositeOperation = 'source-over'; c.ctx.globalAlpha = 1; c.ctx.clearRect(0, 0, this.w, this.h); if (this.pool.length < 4) this.pool.push(c); }
+  dabOf(tag, n) { const k = tag + n; let c = this.dabs.get(k); if (!c) { if (this.dabs.size > 60) this.dabs.clear(); this.dabs.set(k, c = mk(n, n)); } return c; }
+  dab(n) { return this.dabOf('a', n); }
+  dab2(n) { return this.dabOf('b', n); }
+  layer(id) { let l = this.layers.get(id); if (!l) this.layers.set(id, l = new Layer(this, id)); return l; }
+  order() { return [...this.layers.values()].filter(l => l.m && !l.m.del).sort((a, b) => a.m.o - b.m.o || (a.id < b.id ? -1 : 1)); }
+  touch(r) { this.dirty.join(r || Rect.full(this.w, this.h)); }
+
+  /* 套用單一操作到圖層 */
+  apply(l, op) {
+    const c = l.cv.ctx, W = this.w, H = this.h, full = { x: 0, y: 0, w: W, h: H };
+    c.save();
+    try {
+      if (op.k === 'b') {
+        const s = runStroke(this, op, l.cv);
+        s.drawTo(c, s.all.int(W, H));
+        s.free();
+        return s.all;
+      }
+      const paint = () => {
+        if (op.s) c.clip(selPath(op.s), 'evenodd');
+        c.globalAlpha = num(op.a, 0, 1, 1);
+        c.globalCompositeOperation = op.c === '' ? 'destination-out' : op.al ? 'source-atop' : 'source-over';
+      };
+      if (op.k === 'f') { paint(); c.fillStyle = isColor(op.c) ? op.c : '#000'; if (okSel(op.f)) c.fill(selPath(op.f), 'evenodd'); }
+      else if (op.k === 'clr') { if (op.s) { c.globalCompositeOperation = 'destination-out'; c.fill(selPath(op.s), 'evenodd'); } else c.clearRect(0, 0, W, H); }
+      else if (op.k === 'g') {
+        paint();
+        const [x0, y0, x1, y1] = op.g.map(v => num(v, -1e5, 1e5, 0));
+        const g = op.rad ? c.createRadialGradient(x0, y0, 0, x0, y0, Math.max(.1, Math.hypot(x1 - x0, y1 - y0))) : c.createLinearGradient(x0, y0, x1, y1);
+        const c0 = isColor(op.c) ? op.c : '#000000', c1 = isColor(op.c1) ? op.c1 : c0 + '00';
+        g.addColorStop(0, c0); g.addColorStop(1, c1);
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+      } else if (op.k === 'xf') {
+        const t = this.tmp(), x = t.ctx;
+        x.save(); if (op.s) x.clip(selPath(op.s), 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore();
+        if (op.s) { c.globalCompositeOperation = 'destination-out'; c.fill(selPath(op.s), 'evenodd'); c.globalCompositeOperation = 'source-over'; } else c.clearRect(0, 0, W, H);
+        c.imageSmoothingQuality = 'high';
+        c.setTransform(...op.m.map(v => num(v, -1e5, 1e5, 0)));
+        c.drawImage(t, 0, 0);
+        this.release(t);
+      } else if (op.k === 'fl' && FILTERS[op.n]) {
+        const im = c.getImageData(0, 0, W, H);
+        runFilter(im, op.n, FILTERS[op.n].p.map((q, i) => num((op.v || [])[i], q[1], q[2], q[3])), hash(op.i));
+        const t = this.tmp();
+        t.ctx.putImageData(im, 0, 0);
+        if (op.s) c.clip(selPath(op.s), 'evenodd');
+        c.clearRect(0, 0, W, H); c.drawImage(t, 0, 0);
+        this.release(t);
+      } else if (op.k === 't') {
+        paint();
+        const z = num(op.z, 4, 800, 40), fam = { sans: '"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif', serif: '"Noto Serif TC","PMingLiU","Songti TC",serif', hand: '"DFKai-SB","BiauKai","Kaiti TC",cursive', round: '"Yuanti TC","Arial Rounded MT Bold","Microsoft JhengHei",sans-serif' }[op.ff] || 'sans-serif';
+        c.font = `${op.bo ? '700 ' : ''}${z}px ${fam}`;
+        c.textBaseline = 'top';
+        c.fillStyle = isColor(op.c) ? op.c : '#000';
+        const lines = String(op.x).slice(0, 2000).split('\n'), X = num(op.px, -1e4, 1e4, 0), Y = num(op.py, -1e4, 1e4, 0);
+        if (op.ve) { c.textAlign = 'center'; lines.forEach((s, i) => [...s].forEach((ch, j) => c.fillText(ch, X - i * z * 1.3 - z / 2, Y + j * z * 1.08))); }
+        else lines.forEach((s, i) => c.fillText(s, X, Y + i * z * 1.3));
+      } else if (op.k === 'im') { if (op._im) { paint(); const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)); c.imageSmoothingQuality = 'high'; c.drawImage(op._im, x, y, w, h); } }
+      else if (op.k === 'mg') { // 向下合併：來源圖層此後凍結
+        const s = this.layers.get(op.fr);
+        if (s && s !== l) {
+          if (s.pend) this.build(s);
+          c.globalAlpha = num(op.a, 0, 1, 1);
+          const bl = BLEND_SET.has(op.bl) ? op.bl : 'source-over';
+          if (op.cl) { const t = this.tmp(); t.ctx.drawImage(s.cv, 0, 0); t.ctx.globalCompositeOperation = 'destination-in'; t.ctx.drawImage(l.cv, 0, 0); c.globalCompositeOperation = bl; c.drawImage(t, 0, 0); this.release(t); }
+          else { c.globalCompositeOperation = bl; c.drawImage(s.cv, 0, 0); }
+        }
+      }
+    } catch (e) { console.warn('op 套用失敗', op.k, e); } finally { c.restore(); }
+    return Rect.full(W, H);
+  }
+  run(l, op) { const t = performance.now(), r = this.apply(l, op); l.cost = (l.cost || 0) + performance.now() - t; return r; }
+  key(l) {
+    const n = l.ops.length;
+    if (n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
+    l.cost = 0;
+    const c = mk(this.w, this.h);
+    c.ctx.drawImage(l.cv, 0, 0);
+    l.keys.push({ n, c });
+    // 保留最近 3 個，以及每 240 筆一個的稀疏快照（最多 2 個）
+    const k = this.w * this.h > 2.5e6 ? 2 : 3, near = l.keys.slice(-k), far = l.keys.slice(0, -k).filter(k => k.n % 240 === 0).slice(-2);
+    l.keys = [...far, ...near];
+  }
+  rebuild(l, i) {
+    l.keys = l.keys.filter(k => k.n <= i);
+    const k = l.keys[l.keys.length - 1], c = l.cv.ctx, rest = l.ops.slice(k ? k.n : 0);
+    l.cost = 0;
+    c.clearRect(0, 0, this.w, this.h);
+    if (k) c.drawImage(k.c, 0, 0);
+    l.ops = l.ops.slice(0, k ? k.n : 0);
+    for (const op of rest) { l.ops.push(op); if (!op.u) this.run(l, op); this.key(l); }
+    l.rev++;
+    this.touch();
+  }
+  build(l) { l.pend = false; l.keys = []; this.rebuild(l, 0); }
+  insert(op) {
+    if (this.known.has(op.i)) return false;
+    if (this.loading) { this.later.push(() => this.insert(op)); return true; }
+    this.known.set(op.i, op);
+    const l = this.layer(op.l), a = l.ops;
+    if (l.pend) { a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
+    let n = a.length;
+    while (n && opLess(op, a[n - 1])) n--;
+    if (n === a.length) { a.push(op); if (!op.u) this.touch(this.run(l, op)); this.key(l); l.rev++; }
+    else { a.splice(n, 0, op); this.rebuild(l, n); }
+    return true;
+  }
+  setUndo(id, u, v) {
+    if (this.loading) { this.later.push(() => this.setUndo(id, u, v)); return; }
+    const op = this.known.get(id);
+    if (!op || (op.v || 0) >= v) return;
+    op.v = v;
+    if (!!op.u === !!u) return;
+    op.u = u ? 1 : 0;
+    const l = this.layer(op.l);
+    if (!l.pend) this.rebuild(l, l.ops.indexOf(op));
+  }
+  load(ops, tick) { // 大量載入；期間收到的操作先排隊
+    return this.chain = (this.chain || Promise.resolve()).then(async () => {
+      this.loading = true; this.later = [];
+      try { await this.replay(ops, tick); } finally { this.loading = false; const q = this.later; this.later = []; q.forEach(f => f()); }
+    });
+  }
+  async replay(ops, tick) {
+    for (const op of ops) if (!this.known.has(op.i)) { const l = this.layer(op.l); this.known.set(op.i, op); l.ops.push(op); l.pend = true; }
+    for (const l of this.layers.values()) if (l.pend) l.ops.sort((a, b) => opLess(a, b) ? -1 : 1);
+    let done = 0, t0 = performance.now();
+    for (const l of [...this.layers.values()]) {
+      if (!l.pend) continue;
+      if (l.m && l.m.del && ![...this.known.values()].some(o => o.k === 'mg' && o.fr === l.id)) continue; // 已刪除圖層延後重播
+      if (l.ops.some(o => o.k === 'mg')) { this.build(l); continue; }
+      const q = l.ops;
+      l.ops = []; l.keys = []; l.cv.ctx.clearRect(0, 0, this.w, this.h);
+      for (let i = 0; i < q.length; i++) {
+        l.ops.push(q[i]);
+        if (!q[i].u) this.run(l, q[i]);
+        this.key(l);
+        done++;
+        if (performance.now() - t0 > 40) {
+          if (tick) tick(done, ops.length);
+          this.touch();
+          await new Promise(r => setTimeout(r)); // 讓出主執行緒
+          t0 = performance.now();
+        }
+      }
+      l.pend = false; l.rev++;
+    }
+    this.touch();
+  }
+
+  /* 圖層內容 + 預覽中的筆劃 */
+  src(l, r) {
+    if (l.pend && !l.m.del && !l.ops.length) return l.cv;
+    if (this.over && this.over.l === l.id) { const x = this.L.ctx; x.clearRect(r.x, r.y, r.w, r.h); this.over.draw(x, r); return this.L; }
+    let hit = null;
+    for (const a of this.active) if (a.l === l.id) {
+      if (!hit) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); blit(hit.ctx, l.cv, r); }
+      a.s.drawTo(hit.ctx, r);
+    }
+    return hit || l.cv;
+  }
+  paintStack(c, r, skip) {
+    const ls = this.order().filter(l => !skip || !skip(l));
+    for (let i = 0; i < ls.length; i++) {
+      const l = ls[i];
+      let j = i + 1;
+      while (j < ls.length && ls[j].m.cl) j++;
+      const clips = ls.slice(i + 1, j).filter(k => k.m.v !== 0);
+      i = j - 1;
+      if (l.m.v === 0) continue;
+      let s = this.src(l, r);
+      if (clips.length) {
+        const G = this.G.ctx, C = this.C.ctx;
+        G.clearRect(r.x, r.y, r.w, r.h); blit(G, s, r);
+        for (const k of clips) {
+          C.clearRect(r.x, r.y, r.w, r.h); blit(C, this.src(k, r), r);
+          C.save(); C.beginPath(); C.rect(r.x, r.y, r.w, r.h); C.clip(); C.globalCompositeOperation = 'destination-in'; blit(C, this.G, r); C.restore();
+          G.globalAlpha = k.m.a; G.globalCompositeOperation = k.m.b; blit(G, this.C, r);
+          G.globalAlpha = 1; G.globalCompositeOperation = 'source-over';
+        }
+        s = this.G;
+      }
+      c.globalAlpha = l.m.a; c.globalCompositeOperation = l.m.b;
+      blit(c, s, r);
+      c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+    }
+  }
+  render() {
+    for (const a of this.active) this.dirty.join(a.s.flush());
+    if (this.dirty.empty) return false;
+    const r = this.dirty.int(this.w, this.h), c = this.comp.ctx;
+    this.dirty.reset();
+    if (r.w <= 0 || r.h <= 0) return false;
+    c.clearRect(r.x, r.y, r.w, r.h);
+    if (this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
+    this.paintStack(c, r);
+    return true;
+  }
+  flat(bg, skip) {
+    const c = mk(this.w, this.h);
+    if (bg) { c.ctx.fillStyle = bg; c.ctx.fillRect(0, 0, this.w, this.h); }
+    this.paintStack(c.ctx, { x: 0, y: 0, w: this.w, h: this.h }, skip);
+    return c;
+  }
+}
+
+/* ---------- 未信任資料檢查 ---------- */
+function cleanOp(o) {
+  if (!o || typeof o !== 'object' || typeof o.i !== 'string' || typeof o.l !== 'string' || o.i.length > 60 || !/^[\w-]{1,40}$/.test(o.l) || !isFinite(o.t)) return null;
+  if (o.c !== undefined && o.c !== '' && !isColor(o.c)) return null;
+  const q = Object.assign({}, o);
+  for (const k in q) if (k[0] === '_') delete q[k];
+  if (q.s && !okSel(q.s)) delete q.s;
+  try {
+    if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
+    else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
+    else if (!['f', 'clr', 'fl', 't', 'mg'].includes(q.k)) return null;
+  } catch { return null; }
+  return q;
+}
+const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
+function cleanMeta(m) {
+  m = m || {};
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) ? m.b : 'source-over', cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+}
+
+/* ---------- PSD 匯出（保留圖層） ---------- */
+function toPSD(doc) {
+  const parts = [], W = doc.w, H = doc.h;
+  const u8 = (...a) => Uint8Array.from(a), be = (v, n) => { const a = new Uint8Array(n); for (let i = n - 1; i >= 0; i--) { a[i] = v & 255; v = Math.floor(v / 256); } return a; };
+  const asc = s => Uint8Array.from(s, c => c.charCodeAt(0)), size = a => a.reduce((s, b) => s + b.length, 0);
+  const pack = (d, w, h, ch) => { // PackBits
+    const rows = [], lens = new Uint8Array(h * 2), row = new Uint8Array(w);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) row[x] = d[(y * w + x) * 4 + ch];
+      const o = [];
+      let i = 0;
+      while (i < w) {
+        let n = 1;
+        while (i + n < w && n < 128 && row[i + n] === row[i]) n++;
+        if (n > 2) { o.push(257 - n, row[i]); i += n; continue; }
+        const s = i;
+        while (i < w && i - s < 128 && !(i + 2 < w && row[i] === row[i + 1] && row[i] === row[i + 2])) i++;
+        o.push(i - s - 1);
+        for (let k = s; k < i; k++) o.push(row[k]);
+      }
+      lens[y * 2] = o.length >> 8; lens[y * 2 + 1] = o.length & 255;
+      rows.push(Uint8Array.from(o));
+    }
+    return { lens, rows };
+  };
+  parts.push(asc('8BPS'), be(1, 2), new Uint8Array(6), be(3, 2), be(H, 4), be(W, 4), be(8, 2), be(3, 2), be(0, 4), be(0, 4));
+  const layers = [];
+  if (doc.bg) { const c = mk(W, H); c.ctx.fillStyle = doc.bg; c.ctx.fillRect(0, 0, W, H); layers.push({ cv: c, m: cleanMeta({ n: '紙張' }) }); }
+  layers.push(...doc.order());
+  const recs = [], data = [];
+  for (const l of layers) {
+    const full = l.cv.ctx.getImageData(0, 0, W, H).data;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (full[(y * W + x) * 4 + 3]) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; y1 = y + 1; }
+    if (x1 <= x0) { x0 = y0 = 0; x1 = y1 = 1; }
+    const w = x1 - x0, h = y1 - y0, d = l.cv.ctx.getImageData(x0, y0, w, h).data, chs = [3, 0, 1, 2].map(c => pack(d, w, h, c));
+    const key = (BLENDS.find(b => b[0] === l.m.b) || BLENDS[0])[2], nm = [...l.m.n], luni = [be(l.m.n.length, 4)];
+    for (let i = 0; i < l.m.n.length; i++) luni.push(be(l.m.n.charCodeAt(i), 2));
+    if (l.m.n.length % 2) luni.push(be(0, 2));
+    const pas = asc(nm.map(c => c.charCodeAt(0) < 128 ? c : '_').join('').slice(0, 31)), pad = (4 - (pas.length + 1) % 4) % 4;
+    const extra = [be(0, 4), be(0, 4), u8(pas.length), pas, new Uint8Array(pad), asc('8BIMluni'), be(size(luni), 4), ...luni];
+    recs.push(be(y0, 4), be(x0, 4), be(y1, 4), be(x1, 4), be(4, 2));
+    chs.forEach((c, i) => recs.push(be([65535, 0, 1, 2][i], 2), be(2 + c.lens.length + size(c.rows), 4)));
+    recs.push(asc('8BIM' + key), u8(Math.round(l.m.a * 255), l.m.cl ? 1 : 0, (l.m.v ? 0 : 2) | (l.m.al ? 1 : 0), 0), be(size(extra), 4), ...extra);
+    for (const c of chs) data.push(be(1, 2), c.lens, ...c.rows);
+  }
+  const info = [be(layers.length, 2), ...recs, ...data];
+  let n = size(info);
+  if (n % 2) { info.push(u8(0)); n++; }
+  parts.push(be(n + 8, 4), be(n, 4), ...info, be(0, 4));
+  const m = doc.flat(doc.bg || '#ffffff').ctx.getImageData(0, 0, W, H).data, mc = [0, 1, 2].map(c => pack(m, W, H, c));
+  parts.push(be(1, 2), ...mc.map(c => c.lens), ...mc.flatMap(c => c.rows));
+  return new Blob(parts, { type: 'image/vnd.adobe.photoshop' });
+}

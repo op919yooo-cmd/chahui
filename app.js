@@ -1,0 +1,864 @@
+/* 工具、房間流程與輸入 */
+'use strict';
+
+/* ---------- 小工具 ---------- */
+const $ = s => document.querySelector(s);
+function h(tag, props, ...kids) {
+  const [t, ...cls] = tag.split('.'), e = document.createElement(t || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  for (const k in props || {}) {
+    if (k === 'style') Object.assign(e.style, props[k]);
+    else if (k === 'svg') e.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + props[k] + '"/></svg>';
+    else if (k in e) e[k] = props[k];
+    else e.setAttribute(k, props[k]);
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+const rid = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem('chahui.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('chahui.' + k, JSON.stringify(v)); } catch { /* 無痕模式 */ } }
+};
+function toast(msg, ms = 3200) { const d = h('div', null, msg); $('#toasts').append(d); setTimeout(() => d.remove(), ms); }
+const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
+const lum = c => { const [r, g, b] = hex2rgb(c); return r * .3 + g * .59 + b * .11; };
+
+/* ---------- 工具與輔助工具 ---------- */
+const br = (n, b, a = 1, st = 15) => ({ n, b, a, st });
+const TOOLS = [
+  { id: 'zoom', n: '放大鏡', k: 'z', ic: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21M8 10.5h5M10.5 8v5', subs: [{ n: '放大' }, { n: '縮小' }] },
+  { id: 'hand', n: '移動畫布', k: 'h', ic: 'M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 6.5-6 6.5S6.5 18 4 13.5c-.6-1.2 1-2.3 2-1.2L8 14.5', subs: [{ n: '手掌' }, { n: '旋轉畫布' }] },
+  { id: 'move', n: '圖層移動', k: 'k', ic: 'M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5', subs: [{ n: '移動圖層' }] },
+  { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }] },
+  { id: 'wand', n: '自動選取', k: 'w', ic: 'M4 20 14 10M16.5 3v4M14.5 5h4M19.5 9.5v3M18 11h3M9.5 4v2.5M8.3 5.2h2.5', subs: [{ n: '參照全部圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }] },
+  { id: 'eye', n: '吸管', k: 'i', ic: 'M4 20l1-4 8-8 3 3-8 8zM12 7l5 5M14.5 6.5l2-2a2 2 0 0 1 3 3l-2 2', subs: [{ n: '取得顯示顏色', rf: 'all' }, { n: '從圖層取得顏色', rf: 'cur' }] },
+  { id: 'pen', n: '沾水筆', k: 'p', ic: 'M12 21l-5-9 5-9 5 9zM12 21v-8M12 11.5a1.3 1.3 0 1 0 0 .1', subs: [
+    br('G筆', { k: 'pen', sz: 8, ps: 1 }, 1, 25), br('圓筆', { k: 'pen', sz: 4, ps: .75 }, 1, 25), br('美工沾水筆', { sz: 14, ps: .5, hd: 1, sp: .04, ro: .22, an: 40 }, 1, 20),
+    br('簽字筆', { k: 'pen', sz: 6, ps: 0 }, 1, 25), br('粗糙沾水筆', { tip: 'chalk', sz: 9, ps: .9, sp: .06, fl: .9, ra: 1 }), br('毛筆', { k: 'pen', sz: 26, ps: 1, ti: 26, to: 60 }, 1, 35)] },
+  { id: 'pencil', n: '鉛筆', k: 'n', ic: 'M4 20l1.2-4.5L16 4.7a1.5 1.5 0 0 1 2.2 0l1.1 1.1a1.5 1.5 0 0 1 0 2.2L8.5 18.8zM14 6.7l3.3 3.3', subs: [
+    br('寫實鉛筆', { sz: 7, hd: .5, fl: .55, ps: .5, po: .8, tx: 'grain', ta: .9 }, .95), br('設計鉛筆', { tip: 'chalk', sz: 10, fl: .5, ps: .3, po: .8, ra: 1, tx: 'grain', ta: .5 }),
+    br('色鉛筆', { sz: 12, hd: .4, fl: .35, sp: .12, ps: .3, po: .7, tx: 'canvas', ta: .8 }), br('蠟筆', { tip: 'chalk', sz: 30, fl: .5, ps: .2, po: .5, ra: 1, tx: 'grain', ta: 1 }), br('粉彩', { sz: 46, hd: .2, fl: .28, ps: .2, po: .6, tx: 'grain', ta: 1 }, .9)] },
+  { id: 'brush', n: '毛筆', k: 'b', ic: 'M20 4c-5 2-9 6-10.5 9.5l2 2C15 13.5 18.5 9.5 20 4M9 14c-2.5 0-3.5 1.5-3.5 3.5 0 1-.7 1.7-1.7 2.2 3 1 7-.2 7-3.7', subs: [
+    br('不透明水彩', { k: 'mix', sz: 34, hd: .75, fl: .75, sp: .07, ps: .5, po: .4, mx: .5, ln: .4 }), br('濃水彩', { k: 'mix', sz: 40, hd: .45, fl: .4, sp: .07, ps: .4, po: .6, mx: .6, ln: .5 }),
+    br('透明水彩', { sz: 46, hd: .3, fl: .32, sp: .07, ps: .45, po: .5, we: .85 }, .55), br('水彩紙紋', { sz: 60, hd: .25, fl: .3, sp: .07, ps: .4, po: .5, we: .7, tx: 'grain', ta: .55 }, .6),
+    br('油彩', { k: 'mix', tip: 'bristle', sz: 38, fl: .85, sp: .05, ps: .35, fa: 1, mx: .7, ln: .75 }), br('乾性水墨', { tip: 'bristle', sz: 34, fl: .7, sp: .04, ps: .8, po: .5, fa: 1, tx: 'grain', ta: .5 }), br('平塗筆', { sz: 30, hd: .9, sp: .06, ps: .25 })] },
+  { id: 'air', n: '噴槍', k: 'a', ic: 'M9 9h7v11H9zM10.5 9V6h4v3M6 5.5h.1M3.5 4h.1M3.5 7h.1M6 8.5h.1M9 5.5h1.5', subs: [
+    br('柔和', { sz: 130, hd: 0, fl: .1, sp: .06, ps: 0, po: .9 }, 1, 0), br('較強', { sz: 90, hd: .35, fl: .3, sp: .06, ps: .2, po: .8 }, 1, 0), br('飛沫', { sz: 110, hd: .9, fl: .8, sp: .12, ps: 0, sc: .5, ct: 8, pz: .04, jt: .7 }, 1, 0), br('網點噴槍', { sz: 160, hd: 0, fl: .06, sp: .05, ps: 0, po: 1, tx: 'tone', ta: 1 }, 1, 0)] },
+  { id: 'deco', n: '裝飾', k: 'd', ic: 'M12 4l2.3 5 5.2.5-4 3.6 1.2 5.4L12 15.7l-4.7 2.8L8.5 13l-4-3.5 5.2-.5z', subs: [
+    br('櫻花', { tip: 'sakura', sz: 90, sp: .28, ps: .2, sc: .6, pz: .3, jt: .6, ra: 1, cj: .12 }, 1, 0), br('星空', { tip: 'star', sz: 90, sp: .3, ps: .2, sc: .6, pz: .2, jt: .8, ra: 1, cj: .2 }, 1, 0), br('落葉', { tip: 'leaf', sz: 90, sp: .25, ps: .2, sc: .6, pz: .3, jt: .5, ra: 1, cj: .35 }, 1, 0),
+    br('愛心', { tip: 'heart', sz: 26, sp: 1.2, ps: .4, jt: .2 }, 1, 0), br('泡泡', { tip: 'bubble', sz: 100, sp: .3, ps: .2, sc: .6, pz: .35, jt: .8 }, 1, 0), br('網點', { sz: 60, sp: .08, ps: .3, tx: 'tone', ta: 1 }), br('虛線', { sz: 8, sp: 2.2, ps: 0 }, 1, 25)] },
+  { id: 'erase', n: '橡皮擦', k: 'e', ic: 'M8.5 20 4 15.5a1.5 1.5 0 0 1 0-2L13 4.5a1.5 1.5 0 0 1 2 0L19.500 9a1.5 1.5 0 0 1 0 2L10.5 20zM8.5 9l6.5 6.5M10 20h10', subs: [
+    br('較硬', { k: 'pen', sz: 24, ps: .7, er: 1 }), br('較軟', { sz: 60, hd: .1, fl: .35, sp: .07, ps: .3, po: .6, er: 1 }), br('軟橡皮', { sz: 40, hd: .2, fl: .12, sp: .07, ps: .2, po: .8, er: 1, tx: 'grain', ta: .4 })] },
+  { id: 'blend', n: '色彩混合', k: 'j', ic: 'M12 3.5c3.500 4.500 5.500 7.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-3 2-6 5.500-10.500M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5', subs: [
+    br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0)] },
+  { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
+  { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }] },
+  { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
+  { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '集中線尺（透視）', r: 'van' }] }
+];
+const TOOL = Object.fromEntries(TOOLS.map(t => [t.id, t]));
+const PRESET = JSON.stringify(TOOLS.map(t => t.subs));
+const isBrush = id => !!TOOL[id].subs[0].b;
+
+/* ---------- 狀態 ---------- */
+const SESS = rid(8);
+const MYCOL = ['#f2a65a', '#e87a90', '#8fc1e8', '#a3cf7c', '#c9a0e6', '#f0d264', '#7fd1c0', '#f29ac0'];
+const S = {
+  tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
+  lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
+  v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
+  me: { n: '', c: '' }, pens: false
+};
+let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
+let ovDirty = true, navDirty = true, viewW = 1, viewH = 1, opened = 0, T = null;
+
+function loadCfg() {
+  const c = ls.get('cfg', null);
+  S.me = ls.get('me', S.me);
+  if (!S.me.c) S.me.c = MYCOL[Math.floor(Math.random() * MYCOL.length)];
+  if (!c) return;
+  Object.assign(S.opt, c.opt);
+  if (Array.isArray(c.col) && c.col.length === 2 && c.col.every(isColor)) S.col = c.col;
+  if (TOOL[c.tool]) S.tool = c.tool;
+  for (const t of TOOLS) {
+    if (c.sub && t.subs[c.sub[t.id]]) S.sub[t.id] = c.sub[t.id];
+    const q = c.br && c.br[t.id];
+    if (q && isBrush(t.id)) t.subs.forEach((s, i) => { if (q[i]) { s.b = { ...s.b, ...q[i].b }; s.a = q[i].a; s.st = q[i].st; } });
+  }
+}
+const saveCfg = debounce(() => ls.set('cfg', {
+  tool: S.tool, sub: S.sub, col: S.col, opt: S.opt,
+  br: Object.fromEntries(TOOLS.filter(t => isBrush(t.id)).map(t => [t.id, t.subs.map(s => ({ b: s.b, a: s.a, st: s.st }))]))
+}), 500);
+const cur = () => TOOL[S.tool].subs[S.sub[S.tool] || 0];
+const color = () => S.ci === 2 ? '' : S.col[S.ci];
+const tick = () => S.clock = Math.max(Date.now(), S.clock + 1);
+const seen = t => { if (isFinite(t) && t < Date.now() + 864e5) S.clock = Math.max(S.clock, t); };
+const layerOf = id => { const l = doc.layers.get(id); return l && l.m && !l.m.del ? l : null; };
+
+/* ---------- 操作送出、復原 ---------- */
+function pushUndo(steps) { S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
+const opId = () => SESS + '.' + (++S.seq);
+function mkOp(k, o) {
+  const l = layerOf(S.lay), op = { i: opId(), t: tick(), l: S.lay, k, ...o };
+  if (S.sel) op.s = S.sel;
+  if (l && l.m.al && !['xf', 'fl', 'clr'].includes(k)) op.al = 1;
+  return op;
+}
+function commit(op, steps) {
+  doc.insert(op);
+  save(() => Store.putOps(code, [op]));
+  if (net) net.send({ t: 'o', o: bareOp(op) });
+  if (steps) steps.push({ op: op.i }); else pushUndo([{ op: op.i }]);
+  changed();
+}
+let storeWarned = false;
+function save(f) { f().catch(e => { console.warn(e); if (!storeWarned) { storeWarned = true; toast('本機儲存空間不足或無法寫入，請先匯出作品。', 8000); } }); }
+function setU(id, u) {
+  const op = doc.known.get(id);
+  if (!op) return;
+  const v = (op.v || 0) + 1;
+  doc.setUndo(id, u, v);
+  save(() => Store.putOps(code, [op]));
+  if (net) net.send({ t: 'u', i: id, u, v });
+}
+function putMeta(id, m) {
+  const r = [tick(), SESS], c = cleanMeta(m);
+  applyMeta(id, c, r);
+  save(() => Store.putMeta(code, 'layer/' + id, { m: c, r }));
+  if (net) net.send({ t: 'l', id, m: c, r });
+}
+function applyMeta(id, m, r) {
+  const l = doc.layer(id);
+  l.m = m; metaRev[id] = r; seen(r[0]);
+  if (l.pend && !m.del && !doc.loading) doc.build(l);
+  doc.touch(); layersUI(); navDirty = true;
+}
+function editMeta(id, patch, steps) {
+  const a = doc.layer(id).m, b = { ...a, ...patch }, key = Object.keys(patch).join();
+  putMeta(id, b);
+  if (steps) { steps.push({ l: id, a, b }); return; }
+  const last = S.undo[S.undo.length - 1]; // 連續拖曳滑桿合併成一步
+  if (last && last.key === key && last[0].l === id && Date.now() - last.at < 900) { last[0].b = b; last.at = Date.now(); return; }
+  const e = [{ l: id, a, b }]; e.key = key; e.at = Date.now();
+  pushUndo(e);
+}
+function hist(from, to, u) {
+  if (act) return;
+  if (T) { endTransform(false); return; }
+  const e = from.pop();
+  if (!e) return;
+  for (const s of u ? [...e].reverse() : e) {
+    if (s.op) setU(s.op, u);
+    else if (s.l) putMeta(s.l, u ? s.a : s.b);
+    else if ('sa' in s) { S.sel = u ? s.sa : s.sb; ovDirty = true; }
+  }
+  to.push(e); syncCmd(); changed();
+}
+const undo = () => hist(S.undo, S.redo, 1), redo = () => hist(S.redo, S.undo, 0);
+function setSel(polys) { const sb = polys && polys.length ? polys : null, sa = S.sel; S.sel = sb; pushUndo([{ sa, sb }]); ovDirty = true; }
+
+const changed = debounce(() => { // 房間清單縮圖
+  if (!doc) return;
+  const k = 160 / Math.max(doc.w, doc.h), c = mk(Math.max(1, Math.round(doc.w * k)), Math.max(1, Math.round(doc.h * k)));
+  c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(doc.comp, 0, 0, c.width, c.height);
+  save(() => Store.putRoom({ id: code, n: room.n, t: Date.now(), th: c.toDataURL('image/jpeg', .75) }));
+  thumbs();
+}, 1200);
+
+/* ---------- 房間 ---------- */
+const CODE = /^([a-z0-9]{6,20})-(\d{2,4})x(\d{2,4})$/;
+const okCode = s => { const m = CODE.exec(s || ''); return !!m && +m[2] >= 64 && +m[3] >= 64 && m[2] * m[3] <= 4.3e6; };
+const newCode = (w, hh) => `${rid(10)}-${w}x${hh}`;
+const link = () => location.origin + location.pathname + '#' + code;
+
+async function openRoom(id, init) {
+  if (!okCode(id)) return;
+  const my = ++opened;
+  if (net) { const n = net; net = null; await n.leave(); }
+  if (my !== opened) return;
+  T = null; act = null; $('#tbar').hidden = true;
+  code = id;
+  ls.set('last', id);
+  if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
+  const [, , w, hh] = CODE.exec(id);
+  doc = new Doc(+w, +hh, '#ffffff');
+  Object.assign(S, { sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
+  metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
+  room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
+  doc.layer('l1').m = cleanMeta({ n: '圖層 1', o: 1 });
+  $('#stage').replaceChildren(doc.comp);
+  Object.assign($('#stage').style, { width: w + 'px', height: hh + 'px' });
+  fit();
+  loading('讀取畫布…', 0);
+  const [ops, meta] = await Promise.all([Store.ops(id), Store.meta(id)]).catch(e => { console.warn(e); return [[], {}]; });
+  if (my !== opened) return;
+  for (const k in meta) {
+    if (k === 'room') room = meta[k];
+    else if (k.startsWith('layer/')) { const q = k.slice(6); doc.layer(q).m = cleanMeta(meta[k].m); metaRev[q] = meta[k].r; seen(meta[k].r[0]); }
+    else if (k.startsWith('chat/')) chat.set(k.slice(5), meta[k]);
+  }
+  doc.bg = room.bg;
+  if (init) setRoom(init);
+  await ingest(ops.map(cleanOp).filter(Boolean));
+  if (my !== opened) return;
+  loading();
+  pickTop(); chatUI(); layersUI(); roomUI(); syncCmd(); facesUI(); changed();
+  startNet(my);
+}
+function pickTop() { if (!layerOf(S.lay)) { const o = doc.order(); S.lay = o.length ? o[o.length - 1].id : 'l1'; } }
+async function ingest(ops) {
+  const d = doc;
+  for (const o of ops) seen(o.t);
+  await Promise.all(ops.filter(o => o.k === 'im').map(loadImg));
+  if (d !== doc) return;
+  if (ops.length > 25) {
+    if (act && act.cancel) act.cancel();
+    act = null;
+    await d.load(ops, (a, b) => { if (d === doc) loading('重播筆劃…', a / b); });
+    if (d === doc) loading();
+  } else ops.forEach(o => d.insert(o));
+  layersUI(); navDirty = true;
+}
+async function loadImg(op) {
+  if (op._im) return;
+  const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(op.d || '');
+  if (!m) return;
+  try { op._im = await createImageBitmap(new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: 'image/' + m[1] })); } catch (e) { console.warn('圖片無法讀取', e); }
+}
+function setRoom(p) {
+  room = { ...room, ...p, r: [tick(), SESS] };
+  doc.bg = room.bg; doc.touch();
+  save(() => Store.putMeta(code, 'room', room));
+  if (net) net.send({ t: 'r', m: room });
+  roomUI(); changed();
+}
+const okRev = r => Array.isArray(r) && isFinite(r[0]) && typeof r[1] === 'string';
+const newer = (a, b) => !b || a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+function takeRoom(m) {
+  if (!m || !okRev(m.r) || !newer(m.r, room.r)) return;
+  room = { n: String(m.n || '').slice(0, 60), bg: isColor(m.bg) ? m.bg : '', r: m.r };
+  seen(m.r[0]); doc.bg = room.bg; doc.touch();
+  save(() => Store.putMeta(code, 'room', room)); roomUI();
+}
+function takeLayer(id, m, r) {
+  if (!/^[\w-]{1,40}$/.test(id) || !okRev(r) || !newer(r, metaRev[id])) return;
+  if (!doc.layers.has(id) && doc.layers.size > 200) return;
+  const c = cleanMeta(m);
+  applyMeta(id, c, r); pickTop();
+  save(() => Store.putMeta(code, 'layer/' + id, { m: c, r }));
+}
+function takeChat(m, live) {
+  if (!m || typeof m.i !== 'string' || m.i.length > 60 || chat.has(m.i) || !isFinite(m.t)) return;
+  const q = { i: m.i, t: m.t, n: String(m.n || '訪客').slice(0, 24), c: isColor(m.c) ? m.c : '#cccccc', m: String(m.m || '').slice(0, 500) };
+  chat.set(q.i, q);
+  save(() => Store.putMeta(code, 'chat/' + q.i, q));
+  if (live) { chatUI(); if ($('#cpan').classList.contains('shut') || !$('#cpan').offsetParent) toast(q.n + '：' + q.m); }
+}
+
+/* ---------- 連線 ---------- */
+let queue = [], busy = false;
+function startNet(my) {
+  queue = []; busy = false;
+  conn('', '連線中…');
+  const n = net = new P2P(code, {
+    msg: (d, p) => { if (net === n) onMsg(d, p).catch(e => console.warn(e)); },
+    pres: (d, p) => { if (net === n && d) { peers.set(p, { ...peers.get(p), ...cleanPres(d) }); ovDirty = true; facesUI(); } },
+    join: p => { if (net !== n) return; peers.set(p, { n: '訪客', c: '#bbbbbb' }); sendPres(p); queue.push(p); pump(n); facesUI(); },
+    leave: p => {
+      if (net !== n) return;
+      const q = peers.get(p);
+      if (q && q.hi) sys(q.n + ' 離開了');
+      peers.delete(p); queue = queue.filter(x => x !== p);
+      for (const [i, l] of lives) if (l.p === p) dropLive(i);
+      facesUI(); ovDirty = true;
+    },
+    sync: have => share(have),
+    status: s => {
+      if (net !== n) return;
+      if (s === 'ready') conn('ok', '等待朋友加入');
+      else if (s === 'nat') { conn('bad', '有人連不上'); toast('有一位參加者的網路擋住了點對點連線。請對方換個網路（例如改用 Wi-Fi 或手機熱點）再試。', 9000); }
+      facesUI();
+    }
+  });
+  n.start().catch(e => { console.error(e); if (net === n && my === opened) { conn('bad', '離線'); toast('目前無法連線，作品仍會存在這台裝置。', 6000); } });
+}
+const cleanPres = d => ({ n: String(d.n || '訪客').slice(0, 24), c: isColor(d.c) ? d.c : '#bbbbbb', x: num(d.x, -1e5, 1e5, null), y: num(d.y, -1e5, 1e5, null), l: typeof d.l === 'string' ? d.l : '', k: num(d.k, 0, 1e7, 0), at: Date.now() });
+const haveList = () => ({ i: [...doc.known.values()].map(o => o.v ? o.i + ':' + o.v : o.i).join(','), l: metaRev, c: [...chat.keys()], r: room.r });
+async function pump(n) { // 一次向一位參加者補齊資料
+  if (busy || net !== n) return;
+  const p = queue.shift();
+  if (!p) return;
+  busy = true;
+  try {
+    const d = await n.ask(p, haveList());
+    if (net === n && d) {
+      takeRoom(d.room);
+      for (const [id, m, r] of d.layers || []) takeLayer(id, m, r);
+      for (const m of d.chat || []) takeChat(m);
+      chatUI();
+      const fresh = [], undone = [];
+      for (const o of (d.ops || []).map(cleanOp)) if (o) { if (doc.known.has(o.i)) { doc.setUndo(o.i, o.u, o.v || 0); undone.push(doc.known.get(o.i)); } else fresh.push(o); }
+      if (undone.length) save(() => Store.putOps(code, undone));
+      if (fresh.length) { await ingest(fresh); if (net === n) { save(() => Store.putOps(code, fresh)); changed(); } }
+    }
+  } catch (e) {
+    console.warn('補齊資料失敗', e);
+    setTimeout(() => { if (net === n && peers.has(p)) { queue.push(p); pump(n); } }, 4000);
+  }
+  if (net !== n) return;
+  busy = false;
+  pump(n);
+}
+function share(have) {
+  const H = have && typeof have === 'object' ? have : {}, hl = H.l || {}, hc = new Set(Array.isArray(H.c) ? H.c : []);
+  const m = new Map(String(H.i || '').split(',').filter(Boolean).map(s => { const [i, v] = s.split(':'); return [i, +v || 0]; }));
+  return {
+    ops: [...doc.known.values()].filter(o => !m.has(o.i) || (o.v || 0) > m.get(o.i)).map(bareOp),
+    layers: Object.keys(metaRev).filter(k => metaRev[k][0] && (!okRev(hl[k]) || newer(metaRev[k], hl[k]))).map(k => [k, doc.layer(k).m, metaRev[k]]),
+    chat: [...chat.values()].filter(c => !hc.has(c.i)).slice(-300),
+    room: room.r[0] ? room : null
+  };
+}
+async function onMsg(d, p) {
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'o') {
+    const o = cleanOp(d.o);
+    if (!o) return;
+    seen(o.t);
+    if (o.k === 'im') await loadImg(o);
+    dropLive(o.i);
+    if (doc.insert(o)) { save(() => Store.putOps(code, [o])); changed(); }
+  } else if (d.t === 'u') {
+    doc.setUndo(String(d.i), d.u ? 1 : 0, num(d.v, 0, 1e6, 0));
+    const o = doc.known.get(d.i); if (o) save(() => Store.putOps(code, [o]));
+    changed();
+  } else if (d.t === 's') {
+    if (!Array.isArray(d.p) || d.p.length > 24100 || typeof d.i !== 'string') return;
+    let l = lives.get(d.i);
+    if (!l && d.h) {
+      const o = { ...d.h, i: d.i, k: 'b', p: '' }, L = layerOf(o.l);
+      delete o._b; delete o._p;
+      if (!L || lives.size > 40 || doc.known.has(d.i)) return;
+      if (o.s && !okSel(o.s)) delete o.s;
+      const s = new Stroke(doc, o, L.cv);
+      lives.set(d.i, l = { p, a: { l: o.l, s } });
+      doc.active.add(l.a);
+    }
+    if (l && l.p === p) for (let i = 0; i + 2 < d.p.length; i += 3) l.a.s.add(num(d.p[i], -1e6, 1e6, 0) / 4, num(d.p[i + 1], -1e6, 1e6, 0) / 4, num(d.p[i + 2], 0, 255, 0) / 255);
+  } else if (d.t === 'x') dropLive(d.i);
+  else if (d.t === 'l') takeLayer(String(d.id), d.m, d.r);
+  else if (d.t === 'r') takeRoom(d.m);
+  else if (d.t === 'c') takeChat(d.m, true);
+}
+function dropLive(i) {
+  const l = lives.get(i);
+  if (!l) return;
+  lives.delete(i); doc.active.delete(l.a); l.a.s.flush();
+  if (!l.a.s.all.empty) doc.touch(l.a.s.all);
+  l.a.s.free();
+}
+let presAt = 0, pos = null;
+function sendPres(to) {
+  if (!net || !doc) return;
+  if (!to && performance.now() - presAt < 66) return;
+  presAt = performance.now();
+  net.pres({ n: S.me.n || '訪客', c: S.me.c, x: pos ? Math.round(pos[0]) : null, y: pos ? Math.round(pos[1]) : null, l: S.lay, k: doc.known.size }, to);
+}
+setInterval(() => { // 心跳；發現對方紀錄較多時重新補齊
+  if (!net || !doc) return;
+  presAt = 0; sendPres();
+  for (const [p, q] of peers) {
+    if (q.k > doc.known.size && !busy && !queue.includes(p)) { q.miss = (q.miss || 0) + 1; if (q.miss > 1) { q.miss = 0; queue.push(p); pump(net); } } else q.miss = 0;
+  }
+}, 5000);
+function conn(cls, t) { const c = $('#conn'); c.className = cls; c.textContent = t; }
+
+/* ---------- 視角 ---------- */
+const view = $('#view'), over = $('#over'), ov = over.getContext('2d');
+function toScreen(x, y) { const v = S.v, a = (x - v.x) * v.z * v.f, b = (y - v.y) * v.z, c = Math.cos(v.r), s = Math.sin(v.r); return [a * c - b * s + viewW / 2, a * s + b * c + viewH / 2]; }
+function toDoc(x, y) { const v = S.v, a = x - viewW / 2, b = y - viewH / 2, c = Math.cos(v.r), s = Math.sin(v.r); return [(a * c + b * s) / v.z * v.f + v.x, (-a * s + b * c) / v.z + v.y]; }
+const vmat = () => { const v = S.v, c = Math.cos(v.r), s = Math.sin(v.r); return [c * v.z * v.f, s * v.z * v.f, -s * v.z, c * v.z, ...toScreen(0, 0)]; };
+function setView(p) {
+  Object.assign(S.v, p);
+  const v = S.v;
+  v.z = clamp(v.z, .04, 32); v.r = ((v.r + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  if (doc) { v.x = clamp(v.x, -doc.w * .5, doc.w * 1.5); v.y = clamp(v.y, -doc.h * .5, doc.h * 1.5); }
+  $('#stage').style.transform = 'matrix(' + vmat().map(n => n.toFixed(5)).join() + ')';
+  $('#stage').classList.toggle('px', v.z > 2.5);
+  ovDirty = navDirty = true;
+  navUI();
+}
+function zoomAt(k, sx = viewW / 2, sy = viewH / 2) { const [x, y] = toDoc(sx, sy); setView({ z: S.v.z * k }); const [a, b] = toDoc(sx, sy); setView({ x: S.v.x + x - a, y: S.v.y + y - b }); }
+const rotAt = d => setView({ r: S.v.r + d });
+function fit() { if (doc) setView({ x: doc.w / 2, y: doc.h / 2, r: 0, z: Math.min(viewW / doc.w, viewH / doc.h) * .94 }); }
+new ResizeObserver(() => {
+  const first = viewW <= 1, r = view.getBoundingClientRect(), d = devicePixelRatio || 1;
+  viewW = r.width; viewH = r.height;
+  over.width = Math.round(viewW * d); over.height = Math.round(viewH * d);
+  if (first) fit(); else setView({});
+}).observe(view);
+
+/* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
+let hover = null, lasso = null;
+function drawOver(now) {
+  const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
+  if (S.ruler) {
+    inView();
+    const R = S.ruler, o = toScreen(R.x, R.y), L = 4000;
+    c.strokeStyle = '#b07be0'; c.lineWidth = 1.2; c.beginPath();
+    const ray = (a, b) => { const e = [Math.cos(a) * L, Math.sin(a) * L]; c.moveTo(...(b ? toScreen(R.x - e[0], R.y - e[1]) : o)); c.lineTo(...toScreen(R.x + e[0], R.y + e[1])); };
+    if (R.t === 'sym') for (let i = 0; i < R.c; i++) ray(Math.PI / 2 + i * Math.PI / R.c, true);
+    else if (R.t === 'rot') for (let i = 0; i < R.c; i++) ray(i * Math.PI * 2 / R.c - Math.PI / 2);
+    else if (R.t === 'par') ray(R.a, true);
+    else for (let i = 0; i < 24; i++) ray(i * Math.PI / 12);
+    c.stroke(); c.fillStyle = '#b07be0'; c.beginPath(); c.arc(...o, 5, 0, 7); c.fill();
+  }
+  const ants = (stroke, off) => { const u = 5 / S.v.z; c.lineWidth = 1.2 / S.v.z; c.strokeStyle = '#fff'; stroke(); c.setLineDash([u, u]); c.lineDashOffset = off; c.strokeStyle = '#111'; stroke(); c.setLineDash([]); };
+  if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
+  if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
+  inView();
+  if (T && T.box) {
+    const q = handles();
+    c.strokeStyle = '#5b8fe0'; c.lineWidth = 1.5; c.beginPath();
+    [0, 2, 4, 6].forEach((i, j) => j ? c.lineTo(...q[i]) : c.moveTo(...q[i])); c.closePath();
+    c.moveTo(...q[1]); c.lineTo(...q[8]); c.stroke();
+    q.forEach((p, i) => { c.fillStyle = i === 8 ? '#9dbb6a' : '#fff'; c.beginPath(); if (i === 8) c.arc(p[0], p[1], 7, 0, 7); else c.rect(p[0] - 5, p[1] - 5, 10, 10); c.fill(); c.stroke(); });
+  }
+  if (hover && isBrush(S.tool) && !space) {
+    const r = Math.max(1.5, cur().b.sz * S.v.z / 2);
+    c.lineWidth = 1;
+    for (const [d, s] of [[0, '#ffffffcc'], [1, '#000000aa']]) { c.beginPath(); c.arc(...hover, r + d, 0, 7); c.strokeStyle = s; c.stroke(); }
+  }
+  c.font = '600 12px "Noto Sans TC","Microsoft JhengHei UI",sans-serif'; c.textBaseline = 'middle';
+  for (const p of peers.values()) {
+    if (p.x === null || p.x === undefined || p.y === null) continue;
+    const [x, y] = toScreen(p.x, p.y), w = c.measureText(p.n).width + 10;
+    c.fillStyle = p.c; c.strokeStyle = '#17181a'; c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + 4, y + 14); c.lineTo(x + 8, y + 9); c.lineTo(x + 14, y + 9); c.closePath(); c.fill(); c.stroke();
+    c.fillRect(x + 12, y + 13, w, 18); c.fillStyle = lum(p.c) > 110 ? '#17181a' : '#fff'; c.fillText(p.n, x + 17, y + 22.5);
+  }
+}
+let navAt = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!doc) return;
+  if (doc.render()) navDirty = true;
+  if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
+  if (navDirty && now - navAt > 160) { navAt = now; navDirty = false; drawNav(); }
+}
+
+/* ---------- 指標輸入 ---------- */
+let act = null, space = false, gest = null;
+const touches = new Map();
+const ptr = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const pressure = e => e.pointerType === 'pen' ? Math.pow(clamp(e.pressure, 0, 1), S.opt.curve) : 1;
+function can() {
+  if (doc.loading) return null;
+  const l = layerOf(S.lay);
+  if (!l) { toast('請先選擇或新增圖層。'); return null; }
+  if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return null; }
+  if (l.m.v === 0) { toast('「' + l.m.n + '」是隱藏的，請先顯示圖層。'); return null; }
+  return l;
+}
+view.addEventListener('pointerdown', e => {
+  if (!doc || e.target.closest('#tbar,#load')) return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  document.querySelectorAll('.dock.show').forEach(d => d.classList.remove('show'));
+  try { view.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+  const p = ptr(e), d = toDoc(...p);
+  if (e.pointerType === 'pen') S.pens = true;
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, p);
+    if (act && act.pen) return; // 手掌誤觸
+    if (touches.size >= 2) { if (act && act.cancel) act.cancel(); act = null; startGest(); return; }
+  }
+  if (act) return;
+  if (e.button === 1 || space) act = e.shiftKey ? spin(p) : pan(p);
+  else if (T && T.box) act = dragTransform(p);
+  else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
+  else if (e.button === 2 || (e.altKey && isBrush(S.tool))) act = pick(d);
+  else if (e.ctrlKey && isBrush(S.tool)) act = moveLayer(d);
+  else act = (HAND[S.tool] || paint)(d, e, p);
+  if (act) { act.id = e.pointerId; act.pen = e.pointerType === 'pen'; }
+});
+view.addEventListener('pointermove', e => {
+  if (!doc) return;
+  const p = ptr(e);
+  hover = e.pointerType === 'touch' ? null : p;
+  pos = toDoc(...p); ovDirty = true; sendPres();
+  $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`;
+  if (touches.has(e.pointerId)) { touches.set(e.pointerId, p); if (gest) { moveGest(); return; } }
+  if (!act || act.id !== e.pointerId || !act.move) return;
+  const evs = act.fine && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const q of evs.length ? evs : [e]) { const s = ptr(q); act.move(toDoc(...s), q, s); }
+});
+function up(e) {
+  touches.delete(e.pointerId);
+  if (gest) { if (!touches.size) endGest(); return; }
+  if (!act || act.id !== e.pointerId) return;
+  const a = act; act = null;
+  if (e.type === 'pointercancel') { if (a.cancel) a.cancel(); } else if (a.end) a.end(toDoc(...ptr(e)), e);
+  ovDirty = true;
+}
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+view.addEventListener('pointerleave', () => { hover = null; ovDirty = true; });
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.shiftKey) rotAt((e.deltaY || e.deltaX) * .002);
+  else if (e.altKey && isBrush(S.tool)) sizeStep(e.deltaY < 0 ? 1 : -1);
+  else zoomAt(Math.exp(-clamp(e.deltaY, -120, 120) * (e.ctrlKey ? .008 : .0018)), ...ptr(e));
+}, { passive: false });
+
+function pair() { const [a, b] = [...touches.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; }
+function startGest() { gest = { n: Math.max(gest ? gest.n : 0, touches.size), t: gest ? gest.t : performance.now(), mv: gest ? gest.mv : 0, ...pair() }; }
+function moveGest() {
+  if (touches.size < 2) return;
+  const q = pair(), w = toDoc(...gest.m);
+  gest.mv += Math.abs(q.d - gest.d) + Math.hypot(q.m[0] - gest.m[0], q.m[1] - gest.m[1]);
+  if (gest.mv > 12) {
+    setView({ z: S.v.z * q.d / Math.max(1, gest.d), r: S.v.r + q.a - gest.a });
+    const u = toDoc(...q.m);
+    setView({ x: S.v.x + w[0] - u[0], y: S.v.y + w[1] - u[1] });
+  }
+  Object.assign(gest, q);
+}
+function endGest() { const g = gest; gest = null; if (g.mv < 12 && performance.now() - g.t < 350) { if (g.n === 2) undo(); else redo(); } }
+
+const pan = p => ({ move: (_, __, s) => { const a = toDoc(...p), b = toDoc(...s); p = s; setView({ x: S.v.x + a[0] - b[0], y: S.v.y + a[1] - b[1] }); } });
+const spin = p => { const an = q => Math.atan2(q[1] - viewH / 2, q[0] - viewW / 2); return { move: (_, __, s) => { rotAt(an(s) - an(p)); p = s; } }; };
+function pick(d) {
+  const f = q => {
+    const x = Math.floor(q[0]), y = Math.floor(q[1]), l = layerOf(S.lay);
+    if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return;
+    const c = (S.tool === 'eye' && cur().rf === 'cur' && l ? l.cv : doc.comp).ctx.getImageData(x, y, 1, 1).data;
+    if (c[3] > 8) setColor(rgb2hex(c[0], c[1], c[2]), true);
+  };
+  f(d);
+  return { move: f, end: () => histColor(color()) };
+}
+
+/* 尺規吸附 */
+function snapper(x0, y0) {
+  const R = S.ruler;
+  if (!R || (R.t !== 'par' && R.t !== 'van')) return null;
+  const a = R.t === 'par' ? R.a : Math.atan2(y0 - R.y, x0 - R.x), c = Math.cos(a), s = Math.sin(a);
+  return (x, y) => { const k = (x - x0) * c + (y - y0) * s; return [x0 + k * c, y0 + k * s]; };
+}
+const sym = () => { const R = S.ruler; return R && (R.t === 'sym' || R.t === 'rot') ? { y: { n: R.c, m: R.t === 'sym' ? 1 : 0, x: Math.round(R.x), y: Math.round(R.y) } } : {}; };
+const q4 = p => [Math.round(p[0] * 4), Math.round(p[1] * 4), Math.round(p[2] * 255)];
+let lastEnd = null;
+
+/* 筆刷類工具 */
+function paint(d, e) {
+  const l = can();
+  if (!l) return null;
+  const s = cur(), op = mkOp('b', { b: slimBrush(s.b), c: color(), a: s.a, ...sym() });
+  if (s.b.k === 'mix' && op.c === '') op.b = slimBrush({ ...s.b, k: 'stamp', er: 1 }); // 透明色 = 擦除
+  if (e.shiftKey && lastEnd && lastEnd.l === l.id) { // Shift：從上一點拉直線
+    const q = q4([...d, pressure(e)]);
+    op.sh = 1; op.p = enc([...lastEnd.p, ...q], 3); lastEnd.p = q;
+    commit(op); histColor(op.c);
+    return null;
+  }
+  const st = new Stroke(doc, op, l.cv), a = { l: l.id, s: st }, pts = [], snap = snapper(...d), k = 1 - s.st / 100 * .94;
+  let c = [d[0], d[1], pressure(e)], raw = c.slice(), sent = 0, at = 0, first = true, done = false;
+  doc.active.add(a);
+  const add = p => { const q = q4(p), n = pts.length; if (n && q[0] === pts[n - 3] && q[1] === pts[n - 2]) return; pts.push(...q); st.add(q[0] / 4, q[1] / 4, q[2] / 255); };
+  const flush = force => {
+    if (!net || !peers.size || (!force && performance.now() - at < 45) || pts.length === sent) return;
+    at = performance.now();
+    const m = { t: 's', i: op.i, p: pts.slice(sent) };
+    if (first) { m.h = bareOp(op); first = false; }
+    sent = pts.length; net.send(m);
+  };
+  add(c); flush(true);
+  const close = () => { done = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); st.free(); };
+  const finish = () => {
+    if (done) return;
+    if (s.st && pts.length > 3) for (let i = 1, o = c; i <= 4; i++) add(o.map((v, j) => v + (raw[j] - v) * i / 4)); // 手震修正的尾端補上
+    close();
+    op.p = enc(pts, 3); op._p = pts; op.t = tick(); delete op._b;
+    lastEnd = { l: l.id, p: pts.slice(-3) };
+    commit(op); histColor(op.c);
+  };
+  return {
+    fine: true,
+    move: (p, ev) => {
+      if (done) return;
+      if (snap) p = snap(...p);
+      raw = [p[0], p[1], pressure(ev) || c[2]];
+      c = [c[0] + (raw[0] - c[0]) * k, c[1] + (raw[1] - c[1]) * k, c[2] + (raw[2] - c[2]) * Math.max(k, .4)];
+      const n = pts.length;
+      if (Math.hypot(c[0] - pts[n - 3] / 4, c[1] - pts[n - 2] / 4) > Math.max(.5, .8 / S.v.z)) add(c);
+      flush();
+      if (pts.length > 24000) finish();
+    },
+    end: finish,
+    cancel: () => { if (done) return; close(); if (net) net.send({ t: 'x', i: op.i }); }
+  };
+}
+
+/* 預覽用：在暫存層套用操作後疊在圖層上 */
+let pvc = null;
+function preview(ops) {
+  const l = layerOf(ops[0].l);
+  if (!pvc || pvc.width !== doc.w || pvc.height !== doc.h) pvc = mk(doc.w, doc.h);
+  pvc.ctx.clearRect(0, 0, doc.w, doc.h);
+  for (const op of ops) { const o = { ...op }; delete o.al; doc.apply({ cv: pvc }, o); }
+  doc.over = { l: l.id, draw: (c, r) => { blit(c, l.cv, r); blit(c, pvc, r); } };
+  doc.touch();
+}
+const noPreview = () => { doc.over = null; doc.touch(); };
+
+const ellipse = (x, y, a, b) => { const n = clamp(Math.round((a + b) / 2), 24, 160); return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * Math.PI * 2; return [x + Math.cos(t) * a, y + Math.sin(t) * b]; }); };
+const ortho = (a, b) => { const r = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 12)) * Math.PI / 12, L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + Math.cos(r) * L, a[1] + Math.sin(r) * L]; };
+const square = (a, b) => { const w = b[0] - a[0], v = b[1] - a[1], m = Math.max(Math.abs(w), Math.abs(v)); return [a[0] + (w < 0 ? -m : m), a[1] + (v < 0 ? -m : m)]; };
+const boxPoly = (a, b, round) => round ? ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2) : [a, [b[0], a[1]], b, [a[0], b[1]], a];
+const encPoly = p => enc(p.flatMap(q => [Math.round(q[0] * 2), Math.round(q[1] * 2)]), 2);
+const pageRect = () => encPoly([[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h], [0, 0]]);
+const other = () => S.col[S.ci === 1 ? 0 : 1];
+
+const HAND = {
+  zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
+  hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
+  eye: d => pick(d),
+  move: d => moveLayer(d),
+  sel: (d, e) => {
+    const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
+    if (i === 2) return lassoTool(d, p => combine([encPoly(p)], mode));
+    let q = d;
+    return {
+      move: (p, v) => { q = v.shiftKey && mode !== 1 ? square(d, p) : p; lasso = boxPoly(d, q, i); ovDirty = true; },
+      end: () => { lasso = null; if (Math.abs(q[0] - d[0]) < 2 && Math.abs(q[1] - d[1]) < 2) { if (S.sel && !mode) setSel(null); } else combine([encPoly(boxPoly(d, q, i))], mode); },
+      cancel: () => { lasso = null; }
+    };
+  },
+  wand: (d, e) => { const m = region(d, cur().rf), f = m && trace(m, doc.w, doc.h); if (f && f.length) combine(f, e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode); return null; },
+  fill: d => {
+    if (!can()) return null;
+    const put = f => { commit(mkOp('f', { c: color(), f })); histColor(color()); };
+    if (cur().rf === 'lasso') return lassoTool(d, p => put([encPoly(p)]));
+    const m = region(d, cur().rf), f = m && trace(m, doc.w, doc.h);
+    if (!f || !f.length) return null;
+    if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { toast('這個區域太複雜，請提高容許誤差後再試。'); return null; }
+    put(f);
+    return null;
+  },
+  grad: d => {
+    if (!can()) return null;
+    const s = cur(), make = q => mkOp('g', { c: color() || S.col[0], g: [...d, ...q].map(v => Math.round(v * 10) / 10), ...(s.rad ? { rad: 1 } : {}), ...(s.tr ? {} : { c1: other() }) });
+    let q = d;
+    const off = () => { lasso = null; noPreview(); };
+    return { move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; lasso = [d, q]; preview([make(q)]); }, end: () => { off(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) > 1) commit(make(q)); }, cancel: off };
+  },
+  fig: d => {
+    if (!can()) return null;
+    const i = S.sub.fig || 0, pen = S.opt.fig, make = q => {
+      const poly = i ? boxPoly(d, q, i === 2) : [d, q], o = [];
+      if (i && S.opt.fm) o.push(mkOp('f', { c: S.opt.fm === 2 ? other() : color(), a: pen.a, f: [encPoly(poly)] }));
+      if (!i || S.opt.fm !== 1) o.push(mkOp('b', { b: slimBrush({ k: 'pen', sz: pen.sz, ps: 0 }), c: color(), a: pen.a, sh: 1, p: enc(poly.flatMap(p => q4([p[0], p[1], 1])), 3), ...sym() }));
+      return o;
+    };
+    let q = d;
+    return { move: (p, e) => { q = e.shiftKey ? (i ? square : ortho)(d, p) : p; preview(make(q)); }, end: () => { noPreview(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) < 1) return; const st = []; make(q).forEach(o => commit(o, st)); pushUndo(st); histColor(color()); }, cancel: noPreview };
+  },
+  text: d => { if (can()) setTimeout(() => textDlg(d)); return null; },
+  ruler: d => {
+    const s = cur();
+    S.ruler = { t: s.r, c: s.c, x: d[0], y: d[1], a: 0 };
+    syncCmd();
+    return { move: p => { if (s.r === 'par') S.ruler.a = Math.atan2(p[1] - d[1], p[0] - d[0]); else { S.ruler.x = p[0]; S.ruler.y = p[1]; } ovDirty = true; }, end: () => toast('尺規已放好，換成筆刷就能使用。') };
+  }
+};
+function lassoTool(d, done) {
+  lasso = [d];
+  return { fine: true, move: p => { const l = lasso[lasso.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 1.5 / S.v.z) lasso.push(p); ovDirty = true; }, end: () => { const l = lasso; lasso = null; if (l.length > 4) done(l); else if (S.tool === 'sel' && S.sel) setSel(null); }, cancel: () => { lasso = null; } };
+}
+function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
+  if (!mode || (!S.sel && mode === 1)) { setSel(f); return; }
+  if (!S.sel) return;
+  const a = selMask(S.sel, doc.w, doc.h), b = selMask(f, doc.w, doc.h);
+  for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
+  setSel(trace(a, doc.w, doc.h));
+}
+function region(d, rf) {
+  const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay), O = S.opt;
+  if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
+  if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
+  const c = rf === 'cur' ? l && l.cv : doc.flat(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.rf);
+  return c && flood(c.ctx.getImageData(0, 0, doc.w, doc.h), x, y, O.tol, O.gap, O.grow, O.cont);
+}
+
+/* ---------- 變形 ---------- */
+function bounds(c, sel) {
+  const w = doc.w, H = doc.h, t = mk(w, H);
+  if (sel) t.ctx.clip(selPath(sel), 'evenodd');
+  t.ctx.drawImage(c, 0, 0);
+  const d = new Uint32Array(t.ctx.getImageData(0, 0, w, H).data.buffer);
+  let x0 = w, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (d[y * w + x] >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, cut: t };
+}
+function startTransform(box) {
+  if (T) return false;
+  const l = can();
+  if (!l) return false;
+  const b = bounds(l.cv, S.sel);
+  if (!b) { toast('這個圖層（或選取範圍）沒有內容。'); return false; }
+  const base = mk(doc.w, doc.h), x = base.ctx;
+  if (S.sel) { x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
+  T = { l: l.id, b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
+  doc.over = { l: l.id, draw: (c, r) => { blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(b.cut, 0, 0); c.restore(); } };
+  const upd = p => { Object.assign(T, p); doc.touch(); ovDirty = true; };
+  upd({});
+  if (box) {
+    $('#tbar').hidden = false;
+    $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: () => upd({ sx: -T.sx }) }, '左右反轉'), h('button', { onclick: () => upd({ sy: -T.sy }) }, '上下反轉'), h('button', { onclick: () => upd({ r: T.r + Math.PI / 2 }) }, '旋轉 90°'));
+  }
+  return true;
+}
+function tmat() { const cx = T.b.x + T.b.w / 2, cy = T.b.y + T.b.h / 2, c = Math.cos(T.r), s = Math.sin(T.r), m = [c * T.sx, s * T.sx, -s * T.sy, c * T.sy]; return [...m, cx + T.tx - m[0] * cx - m[2] * cy, cy + T.ty - m[1] * cx - m[3] * cy]; }
+function handles() {
+  const { x, y, w, h: H } = T.b, m = tmat(), P = (a, b) => toScreen(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]);
+  const q = [[x, y], [x + w / 2, y], [x + w, y], [x + w, y + H / 2], [x + w, y + H], [x + w / 2, y + H], [x, y + H], [x, y + H / 2]].map(p => P(...p)), c = P(x + w / 2, y + H / 2), L = Math.hypot(q[1][0] - c[0], q[1][1] - c[1]) || 1;
+  q.push([q[1][0] + (q[1][0] - c[0]) / L * 30, q[1][1] + (q[1][1] - c[1]) / L * 30]);
+  return q;
+}
+function dragTransform(p) {
+  const i = handles().findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16), s0 = { ...T }, d0 = toDoc(...p), upd = () => { doc.touch(); ovDirty = true; };
+  if (i < 0) return { move: d => { T.tx = s0.tx + d[0] - d0[0]; T.ty = s0.ty + d[1] - d0[1]; upd(); } };
+  const C = [T.b.x + T.b.w / 2 + s0.tx, T.b.y + T.b.h / 2 + s0.ty];
+  if (i === 8) { const a0 = Math.atan2(d0[1] - C[1], d0[0] - C[0]); return { move: (d, e) => { T.r = s0.r + Math.atan2(d[1] - C[1], d[0] - C[0]) - a0; if (e.shiftKey) T.r = Math.round(T.r / (Math.PI / 12)) * Math.PI / 12; upd(); } }; }
+  const loc = d => { const x = d[0] - C[0], y = d[1] - C[1], c = Math.cos(s0.r), s = Math.sin(s0.r); return [x * c + y * s, -x * s + y * c]; }, l0 = loc(d0), ex = i !== 1 && i !== 5, ey = i !== 3 && i !== 7;
+  return { move: (d, e) => { // 角點等比縮放，按 Shift 可自由變形
+    const l = loc(d);
+    let kx = ex && Math.abs(l0[0]) > .5 ? l[0] / l0[0] : 1, ky = ey && Math.abs(l0[1]) > .5 ? l[1] / l0[1] : 1;
+    if (ex && ey && !e.shiftKey) kx = ky = (l[0] * l0[0] + l[1] * l0[1]) / (l0[0] ** 2 + l0[1] ** 2 || 1);
+    T.sx = s0.sx * kx || .001; T.sy = s0.sy * ky || .001; upd();
+  } };
+}
+function endTransform(ok) {
+  if (!T) return;
+  const id = T.l, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
+  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
+  if (!ok || same) return;
+  const op = mkOp('xf', { m }), st = [];
+  op.l = id;
+  commit(op, st);
+  if (S.sel) {
+    const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
+    st.push({ sa: S.sel, sb }); S.sel = sb;
+  }
+  pushUndo(st);
+}
+function moveLayer(d) {
+  if (!startTransform(false)) return null;
+  return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); doc.touch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
+}
+
+/* ---------- 編輯命令 ---------- */
+const clearLayer = () => { if (can()) commit(mkOp('clr', {})); };
+const fillAll = () => { if (can()) commit(mkOp('f', { c: color(), f: [pageRect()] })); };
+const allSel = () => setSel([pageRect()]);
+const deselect = () => { if (S.sel) setSel(null); };
+function invertSel() { if (!S.sel) return; const m = selMask(S.sel, doc.w, doc.h); setSel(trace(m.map(v => v ^ 1), doc.w, doc.h)); }
+function growSel(n) {
+  if (!S.sel) return;
+  let m = selMask(S.sel, doc.w, doc.h);
+  m = n < 0 ? dilate(m.map(v => v ^ 1), doc.w, doc.h, -n).map(v => v ^ 1) : dilate(m, doc.w, doc.h, n);
+  setSel(trace(m, doc.w, doc.h));
+}
+function layerSel() {
+  const l = layerOf(S.lay), d = l.cv.ctx.getImageData(0, 0, doc.w, doc.h).data, m = new Uint8Array(doc.w * doc.h);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 100 ? 1 : 0;
+  const f = trace(m, doc.w, doc.h);
+  if (f.length) setSel(f); else toast('這個圖層沒有內容。');
+}
+let clip = null;
+function copy(cut) {
+  const l = layerOf(S.lay), b = l && bounds(l.cv, S.sel);
+  if (!b) { toast('沒有可以複製的內容。'); return; }
+  const c = mk(b.w, b.h); c.ctx.drawImage(b.cut, -b.x, -b.y);
+  clip = { c, x: b.x, y: b.y };
+  if (cut) clearLayer(); else toast('已複製。');
+}
+async function paste(src) {
+  const q = src || clip;
+  if (!q) { toast('還沒有複製任何內容。'); return; }
+  const st = [], id = addLayer(q.n || '貼上', st), op = { i: opId(), t: tick(), l: id, k: 'im', r: [Math.round(q.x), Math.round(q.y), q.c.width, q.c.height], d: q.c.toDataURL(q.photo ? 'image/jpeg' : 'image/png', .9) };
+  await loadImg(op);
+  commit(op, st);
+  pushUndo(st);
+}
+async function importImage(file) {
+  if (!file || !/^image\//.test(file.type)) { toast('請選擇圖片檔（PNG、JPG、WebP）。'); return; }
+  let b;
+  try { b = await createImageBitmap(file); } catch { toast('無法讀取這張圖片。'); return; }
+  const k = Math.min(1, doc.w / b.width, doc.h / b.height), c = mk(Math.max(1, Math.round(b.width * k)), Math.max(1, Math.round(b.height * k)));
+  c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(b, 0, 0, c.width, c.height);
+  deselect();
+  await paste({ c, x: (doc.w - c.width) / 2, y: (doc.h - c.height) / 2, n: (file.name || '圖片').replace(/\.\w+$/, ''), photo: file.type === 'image/jpeg' });
+  setTool('move'); startTransform(true);
+}
+
+/* ---------- 圖層命令 ---------- */
+function addLayer(n, st) {
+  const o = doc.order(), i = o.findIndex(l => l.id === S.lay), a = i < 0 ? 0 : o[i].m.o, up = o[i + 1], id = 'L' + rid(9);
+  const m = cleanMeta({ n: n || '圖層 ' + (doc.layers.size + 1), o: up ? (a + up.m.o) / 2 : a + 1, cl: up && up.m.cl ? 1 : 0 });
+  putMeta(id, m);
+  const s = { l: id, a: { ...m, del: 1 }, b: m };
+  if (st) st.push(s); else pushUndo([s]);
+  S.lay = id; layersUI();
+  return id;
+}
+function delLayer() {
+  const l = layerOf(S.lay), o = doc.order(), i = o.indexOf(l);
+  if (o.length < 2) { toast('至少要保留一個圖層。'); return; }
+  S.lay = (o[i - 1] || o[i + 1]).id;
+  editMeta(l.id, { del: 1 });
+}
+function dupLayer() {
+  const l = layerOf(S.lay), st = [], src = l.ops.filter(o => !o.u), id = addLayer(l.m.n + ' 的複製', st), m = { ...l.m, n: l.m.n + ' 的複製', o: doc.layer(id).m.o };
+  putMeta(id, m); st[0].b = m; st[0].a = { ...m, del: 1 };
+  for (const o of src) { const q = bareOp(o); delete q.v; delete q.u; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
+  pushUndo(st);
+}
+function mergeDown() {
+  const o = doc.order(), i = o.findIndex(l => l.id === S.lay), a = o[i], b = o[i - 1], st = [];
+  if (i < 1) { toast('下方沒有可以合併的圖層。'); return; }
+  if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
+  if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
+  S.lay = b.id;
+  editMeta(a.id, { del: 1 }, st);
+  pushUndo(st);
+}
+function moveOrder(id, to) { // to：由上而下的插入位置
+  const r = doc.order().reverse().filter(k => k.id !== id), up = r[to - 1], dn = r[to];
+  if (up || dn) editMeta(id, { o: up && dn ? (up.m.o + dn.m.o) / 2 : up ? up.m.o - 1 : dn.m.o + 1 });
+}
+const togg = k => { const l = layerOf(S.lay); if (l) editMeta(l.id, { [k]: l.m[k] ? 0 : 1 }); };
+
+/* ---------- 匯出 ---------- */
+async function saveBlob(name, blob) {
+  if (window.ChahuiApp) { // Android App：由原生程式存到「下載」
+    const b = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(blob); });
+    toast(window.ChahuiApp.save(name, blob.type || 'application/octet-stream', b) ? '已存到「下載」資料夾：' + name : '儲存失敗，請確認儲存空間。');
+    return;
+  }
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const fname = () => (room.n || '茶繪').replace(/[\\/:*?"<>|]/g, '_');
+function exportAs(k) {
+  if (k === 'psd') { toast('正在產生 PSD…'); setTimeout(() => saveBlob(fname() + '.psd', toPSD(doc)), 50); return; }
+  const j = k === 'jpg', c = doc.flat(j ? doc.bg || '#ffffff' : k === 'png' ? doc.bg : '', l => !!l.m.dr);
+  c.toBlob(b => saveBlob(fname() + (j ? '.jpg' : '.png'), b), j ? 'image/jpeg' : 'image/png', .94);
+}
