@@ -831,6 +831,9 @@ class Doc {
           else { c.globalCompositeOperation = bl; c.drawImage(sv, 0, 0); }
           if (mt) this.release(mt);
         }
+      } else if (op.k === 'tn') { // 把網點寫入內容（合併圖層時）
+        const tn = cleanTone(op.tn);
+        if (tn) { const im = c.getImageData(0, 0, W, H); toneRect(im, 0, 0, tn); c.putImageData(im, 0, 0); }
       } else if (op.k === 'lc') { // 把圖層顏色寫入內容（合併圖層時）
         if (isColor(op.c)) { const t = this.tmp(), full = { x: 0, y: 0, w: W, h: H }; t.ctx.drawImage(this.tint(l.cv, op.c, full), 0, 0); c.clearRect(0, 0, W, H); c.drawImage(t, 0, 0); this.release(t); }
       } else if (op.k === 'am') { // 把蒙版套用到圖層；蒙版此後凍結
@@ -963,6 +966,12 @@ class Doc {
 
   /* 圖層內容 + 預覽中的筆劃 */
   /* 圖層顏色：依亮度把內容換成同一個顏色的深淺（黑 → 該色，白 → 白） */
+  tone(s, tn, r) {
+    const c = this.buf('n', r);
+    if (r.w > 0 && r.h > 0) { const im = s.ctx.getImageData(r.x, r.y, r.w, r.h); toneRect(im, r.x, r.y, tn); c.ctx.putImageData(im, r.x, r.y); }
+    return c;
+  }
+  look(l, q, r) { const s = l.m.tn ? this.tone(q, l.m.tn, r) : q; return l.m.lc ? this.tint(s, l.m.lc, r) : s; } // 網點與圖層顏色只影響顯示
   tint(s, col, r) {
     const c = this.buf('t', r), x = c.ctx;
     blit(x, s, r);
@@ -972,7 +981,7 @@ class Doc {
     return c;
   }
   src(l, r) {
-    const q = this.raw(l, r), s = l.m.lc ? this.tint(q, l.m.lc, r) : q, k = l.mask;
+    const s = this.look(l, this.raw(l, r), r), k = l.mask;
     if (!k || k.m.v === 0) return s;
     const c = this.buf('m', r);
     blit(c.ctx, s, r); this.cutMask(c, k, r);
@@ -1105,9 +1114,38 @@ function cleanOp(o) {
     else if (q.k === 'pf') {
       const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);
       if (!ok(q.r, 4) || !(q.r[2] > 0 && q.r[3] > 0) || !ok(q.q, 8)) return null;
-    } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc'].includes(q.k)) return null;
+    } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc', 'tn'].includes(q.k)) return null;
   } catch { return null; }
   return q;
+}
+/* ---------- 網點：依濃度（越黑、越不透明越濃）把內容換成黑色網點。tn = [間距, 角度] ---------- */
+const cleanTone = v => Array.isArray(v) && v.length === 2 && v.every(k => typeof k === 'number' && isFinite(k)) ? [clamp(Math.round(v[0] * 2) / 2, 3, 60), clamp(Math.round(v[1]), 0, 90)] : null;
+let toneT = null;
+function toneTable() { // 各位置要多濃才會上墨；依面積排序，所以濃度 30% 的地方剛好約有 30% 是黑的
+  if (toneT) return toneT;
+  const N = 256, n = 1024, c = new Float64Array(n + 1), g = new Float64Array(N);
+  for (let i = 0; i < N; i++) g[i] = toneWave((i + .5) / N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) c[Math.round((g[x] + g[y] + 2) / 4 * n)]++;
+  toneT = new Float32Array(n + 1);
+  for (let i = n, s = 0; i >= 0; i--) { toneT[i] = (s + c[i] / 2) / (N * N); s += c[i]; }
+  return toneT;
+}
+function toneWave(f) { f = f - Math.floor(f); if (f > .5) f = 1 - f; return f <= .25 ? 1 - 8 * f * f : 8 * (.5 - f) * (.5 - f) - 1; } // 只用四則運算的近似餘弦波
+function toneRect(im, ox, oy, tn) {
+  const d = im.data, w = im.width, h = im.height, T = toneTable(), [p, deg] = tn, rad = deg * Math.PI / 180, ca = Math.round(Math.cos(rad) * 1e6) / 1e6 / p, sa = Math.round(Math.sin(rad) * 1e6) / 1e6 / p, k = Math.max(1.4, p * .45);
+  for (let y = 0, q = 0; y < h; y++) for (let x = 0; x < w; x++, q += 4) {
+    const al = d[q + 3];
+    if (!al) continue;
+    const D = al * (255 - (d[q] * 299 + d[q + 1] * 587 + d[q + 2] * 114) / 1000) / 65025;
+    let v = 0;
+    if (D >= .996) v = 1;
+    else if (D > .004) {
+      const X = ox + x + .5, Y = oy + y + .5;
+      v = clamp((D - T[Math.round((toneWave(X * ca + Y * sa) + toneWave(Y * ca - X * sa) + 2) * 256)]) * k + .5, 0, 1);
+      v *= Math.min(1, D * k * 2); v = 1 - (1 - v) * Math.min(1, (1 - D) * k * 2);
+    }
+    d[q] = d[q + 1] = d[q + 2] = 0; d[q + 3] = Math.round(v * 255);
+  }
 }
 function tintOn(x, col, r, again) {
   x.globalCompositeOperation = 'saturation'; x.fillStyle = '#000'; x.fillRect(r.x, r.y, r.w, r.h); // 去色
@@ -1128,7 +1166,7 @@ function fixOp(o) {
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 function cleanMeta(m) {
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : { ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
@@ -1159,7 +1197,7 @@ function toPSD(doc) {
   parts.push(asc('8BPS'), be(1, 2), new Uint8Array(6), be(3, 2), be(H, 4), be(W, 4), be(8, 2), be(3, 2), be(0, 4), be(0, 4));
   const layers = [];
   if (doc.bg) { const c = mk(W, H); c.ctx.fillStyle = doc.bg; c.ctx.fillRect(0, 0, W, H); layers.push({ cv: c, m: cleanMeta({ n: '紙張' }) }); }
-  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else if (l.m.lc) { const c = mk(W, H); c.ctx.drawImage(doc.tint(l.cv, l.m.lc, { x: 0, y: 0, w: W, h: H }), 0, 0); layers.push({ cv: c, m: l.m, mask: l.mask }); } else layers.push(l); } };
+  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else if (l.m.lc || l.m.tn) { const c = mk(W, H); c.ctx.drawImage(doc.look(l, l.cv, { x: 0, y: 0, w: W, h: H }), 0, 0); layers.push({ cv: c, m: l.m, mask: l.mask }); } else layers.push(l); } };
   walk('');
   const recs = [], data = [];
   for (const l of layers) {
