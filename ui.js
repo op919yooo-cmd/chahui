@@ -109,7 +109,7 @@ function textDlg(d) {
   let ok = false;
   ta.oninput = upd;
   dlg(ve ? '直書文字' : '橫書文字', [ta, h('label', null, '字型', pick1([['sans', '黑體'], ['serif', '明體'], ['hand', '楷書'], ['round', '圓體']], O.ff, v => { O.ff = v; upd(); })), slider('大小', 8, 400, O.fz, v => { O.fz = v; upd(); }, { log: 1 }), check('粗體', O.bo, v => { O.bo = v; upd(); })],
-    [['取消'], ['放到圖層', () => { if (!ta.value.trim()) return false; ok = true; }, 1]], { side: true, close: () => { noPreview(); if (ok) { commit(make()); propsUI(); } } });
+    [['取消'], ['放到圖層', () => { if (!ta.value.trim()) return false; ok = true; }, 1]], { side: true, close: () => { noPreview(); if (ok) { const st = [], l = layerOf(S.lay); if (l && l.m.bl) makeLayer({ n: '文字' }, st); commit(make(), st); pushUndo(st); propsUI(); } } });
 }
 async function roomsDlg() {
   const list = await Store.rooms().catch(() => []), name = h('input', { type: 'text', placeholder: '例如：週五茶繪', maxLength: 40 }), join = h('input', { type: 'text', placeholder: '貼上邀請連結或房間代碼' });
@@ -257,7 +257,7 @@ function setTool(id, sub) {
   if (sub !== undefined) S.sub[id] = sub;
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === id));
   view.style.cursor = { hand: 'grab', move: 'move', text: 'text', zoom: 'zoom-in' }[id] || 'crosshair';
-  subsUI(); propsUI(); saveCfg(); ovDirty = true;
+  subsUI(); showSub(); propsUI(); saveCfg(); ovDirty = true;
 }
 const strokePrev = new Map();
 let prevDoc = null;
@@ -377,7 +377,16 @@ function propsUI() {
   if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
-  if (t === 'fig' && S.sub.fig > 4) {
+  if (t === 'fig' && S.sub.fig > 6) {
+    const B = O.bl;
+    if (S.sub.fig === 7) out.push(seg(['橢圓', '圓角', '爆炸', '雲朵'], B.s, sv(v => { B.s = v; })));
+    else {
+      out.push(seg(['尖尾巴', '泡泡'], B.t, sv(v => { B.t = v; propsUI(); })), slider('尾巴粗細', 8, 160, B.w, sv(v => { B.w = v; })));
+      if (!B.t) out.push(slider('彎曲', -100, 100, B.c, sv(v => { B.c = v; })));
+    }
+    out.push(slider('框線粗細', 0, 30, B.b, sv(v => { B.b = v; })));
+    out.push(note(S.sub.fig === 7 ? '拖曳出對話框，會放在新的圖層。接著用「文字」工具輸入，文字也會自動放在新的圖層。' : '從對話框裡面拖曳到說話的人，就會接上尾巴。'));
+  } else if (t === 'fig' && S.sub.fig > 4) {
     const P = O.pn;
     out.push(slider('框線粗細', 0, 40, P.b, sv(v => { P.b = v; })));
     if (S.sub.fig === 6) out.push(slider('格子間隔', 0, 120, P.g, sv(v => { P.g = v; })));

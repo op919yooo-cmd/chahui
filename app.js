@@ -54,7 +54,7 @@ const TOOLS = [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
-  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -820,7 +820,78 @@ function splitPanel(d, q) {
 }
 function movePanels(ids, map, st) { // 整格一起變形時，記住的外框也跟著變
   if (S.sel) return;
+  for (const id of ids) { const l = layerOf(id); if (l && l.m.bl) editMeta(id, { bl: l.m.bl.map(s => encPoly(closed(polyOf(s).map(map)))) }, st); }
   for (const l of panels()) if (l.mask && ids.includes(l.mask.id)) editMeta(l.id, { fr: encPoly(closed(polyOf(l.m.fr).map(map))) }, st);
+}
+/* 對話框：獨立圖層，記住本體與尾巴的外形；加尾巴時把每塊重新填白，接縫的線就會消失 */
+function balloonPoly(d, q, seed) {
+  const s = S.opt.bl.s, x = (d[0] + q[0]) / 2, y = (d[1] + q[1]) / 2, a = Math.abs(q[0] - d[0]) / 2, b = Math.abs(q[1] - d[1]) / 2, rnd = rng(seed), o = [];
+  const at = (t, k) => o.push([x + Math.cos(t) * a * k, y + Math.sin(t) * b * k]);
+  if (s === 1) { const r = Math.min(a, b) * .5; [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([u, v], i) => { for (let j = 0; j <= 10; j++) { const t = (i + j / 10) * Math.PI / 2; o.push([x + u * (a - r) + Math.cos(t) * r, y + v * (b - r) + Math.sin(t) * r]); } }); return o; }
+  if (s === 2) { const n = clamp(Math.round((a + b) / 18), 12, 36); for (let i = 0; i < n * 2; i++) at((i + (rnd() - .5) * .5) / n * Math.PI, i % 2 ? .7 + rnd() * .08 : 1 - rnd() * .12); return o; }
+  if (s === 3) { const n = clamp(Math.round((a + b) / 30), 8, 16); for (let i = 0; i < n * 10; i++) at(i / n / 10 * Math.PI * 2, .84 + .16 * Math.sqrt(Math.sin(i % 10 / 10 * Math.PI))); return o; }
+  return ellipse(x, y, a, b).slice(0, -1);
+}
+function balloonTail(body, d, q) {
+  const O = S.opt.bl, L = Math.hypot(q[0] - d[0], q[1] - d[1]) || 1, nx = -(q[1] - d[1]) / L, ny = (q[0] - d[0]) / L;
+  if (O.t) { // 泡泡：從本體邊緣排到游標
+    let e = 0;
+    for (let i = 0; i <= 200; i++) if (inPoly(body, d[0] + (q[0] - d[0]) * i / 200, d[1] + (q[1] - d[1]) * i / 200)) e = i / 200;
+    const r = [.5, .34, .2].map(k => O.w * k), g = r[0] + O.b * 2 + 3, ux = (q[0] - d[0]) / L, uy = (q[1] - d[1]) / L;
+    let s = e * L + r[0];
+    for (let i = 0; i < 80 && ellipse(d[0] + ux * s, d[1] + uy * s, g * 1.15, g).some(p => inPoly(body, ...p)); i++) s += 4; // 第一顆不能碰到本體
+    return r.map((k, i) => { const t = (s + Math.max(0, L - s) * i / 2) / L; return ellipse(d[0] + (q[0] - d[0]) * t, d[1] + (q[1] - d[1]) * t, k * 1.15, k).slice(0, -1); });
+  }
+  const c = [0, 1].map(i => body.reduce((s, p) => s + p[i], 0) / body.length), h = O.w / 2;
+  let b = d;
+  for (let i = 0; i <= 20; i++) { b = [d[0] + (c[0] - d[0]) * i / 20, d[1] + (c[1] - d[1]) * i / 20]; if (inPoly(body, b[0] + nx * h, b[1] + ny * h) && inPoly(body, b[0] - nx * h, b[1] - ny * h)) break; } // 尾巴根部要藏在本體裡
+  const m = [(b[0] + q[0]) / 2 + nx * L * O.c / 200, (b[1] + q[1]) / 2 + ny * L * O.c / 200], l = [], r = [];
+  for (let i = 0; i < 16; i++) { const t = i / 16, u = 1 - t, x = u * u * b[0] + 2 * u * t * m[0] + t * t * q[0], y = u * u * b[1] + 2 * u * t * m[1] + t * t * q[1]; l.push([x + nx * h * u, y + ny * h * u]); r.unshift([x - nx * h * u, y - ny * h * u]); }
+  return [[...l, q, ...r]];
+}
+const balloonOps = (l, old, add) => [
+  ...(S.opt.bl.b > 0 ? add.map(p => ({ k: 'b', b: slimBrush({ k: 'pen', sz: S.opt.bl.b * 2, ps: 0 }), c: '#000000', a: 1, sh: 1, p: enc(closed(p).flatMap(q => q4([q[0], q[1], 1])), 3) })) : []),
+  ...[...old, ...add.map(p => encPoly(closed(p)))].map(f => ({ k: 'f', c: '#ffffff', f: [f] }))
+].map(o => ({ i: opId(), t: tick(), l, ...o }));
+function balloonAt(d) {
+  const x = clamp(Math.floor(d[0]), 0, doc.w - 1), y = clamp(Math.floor(d[1]), 0, doc.h - 1), seen = l => { for (; l; l = l.up) if (!l.m.v) return false; return true; };
+  const hit = l => l.m.bl && seen(l) && l.m.bl.some(s => inPoly(polyOf(s), ...d)) && l.cv.ctx.getImageData(x, y, 1, 1).data[3] > 0, c = layerOf(S.lay);
+  return c && hit(c) ? c : doc.order().reverse().find(hit);
+}
+function balloonTool(d) {
+  const seed = Math.floor(Math.random() * 1e9);
+  let q = d;
+  return {
+    move: (p, e) => { q = e.shiftKey ? square(d, p) : p; lasso = closed(balloonPoly(d, q, seed)); ovDirty = true; },
+    end: () => {
+      lasso = null; ovDirty = true;
+      if (Math.abs(q[0] - d[0]) < 20 || Math.abs(q[1] - d[1]) < 20) { toast('拖曳出對話框的大小。'); return; }
+      const st = [], p = balloonPoly(d, q, seed), id = makeLayer({ n: '對話框', bl: [encPoly(closed(p))] }, st);
+      balloonOps(id, [], [p]).forEach(o => commit(o, st));
+      pushUndo(st);
+    },
+    cancel: () => { lasso = null; ovDirty = true; }
+  };
+}
+function tailTool(d) {
+  const l = balloonAt(d);
+  if (!l) { toast('請從對話框裡面往外拖曳。'); return null; }
+  if (lockedIn([l])) return null;
+  const body = polyOf(l.m.bl[0]), far = q => Math.hypot(q[0] - d[0], q[1] - d[1]) > 8;
+  let q = d;
+  return {
+    move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; if (far(q)) preview(balloonOps(l.id, l.m.bl, balloonTail(body, d, q))); },
+    end: () => {
+      noPreview();
+      if (!far(q)) return;
+      const add = balloonTail(body, d, q), st = [];
+      if (l.m.bl.length + add.length > 24) { toast('這個對話框的尾巴太多了。'); return; }
+      balloonOps(l.id, l.m.bl, add).forEach(o => commit(o, st));
+      editMeta(l.id, { bl: [...l.m.bl, ...add.map(p => encPoly(closed(p)))] }, st);
+      pushUndo(st); layersUI();
+    },
+    cancel: noPreview
+  };
 }
 function panelTool(d, split) {
   let q = d;
@@ -893,6 +964,7 @@ const HAND = {
     return { move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; lasso = [d, q]; preview([make(q)]); }, end: () => { off(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) > 1) commit(make(q)); }, cancel: off };
   },
   fig: d => {
+    if (S.sub.fig > 6) return (S.sub.fig === 7 ? balloonTool : tailTool)(d);
     if (S.sub.fig > 4) return panelTool(d, S.sub.fig === 6);
     if (!can()) return null;
     const i = S.sub.fig || 0, pen = S.opt.fig, seed = Math.floor(Math.random() * 1e9), make = q => {
@@ -1299,6 +1371,7 @@ async function mergeDown() {
   if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
   for (const l of [a, b]) if (l.m.tn) { commit({ i: opId(), t: tick(), l: l.id, k: 'tn', tn: l.m.tn }, st); editMeta(l.id, { tn: null }, st); }
   for (const l of [a, b]) if (l.m.lc) { commit({ i: opId(), t: tick(), l: l.id, k: 'lc', c: l.m.lc }, st); editMeta(l.id, { lc: '' }, st); }
+  if (b.m.bl) editMeta(b.id, { bl: null }, st); // 合併後就是一般圖層，不再重新填白
   if (b.mask) bakeMask(b, st);
   if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, ...(a.mask && a.mask.m.v ? { ma: a.mask.id } : {}), a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
   S.mk = false; S.lay = b.id;

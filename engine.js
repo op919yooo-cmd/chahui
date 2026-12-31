@@ -1246,10 +1246,10 @@ function fixOp(o) {
   return o;
 }
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
-const okPoly = s => { try { return typeof s === 'string' && s.length < 600 && dec(s, 2).length >= 6; } catch { return false; } };
-function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分格裡的框線圖層
+const okPoly = (s, n = 600) => { try { return typeof s === 'string' && s.length < n && dec(s, 2).length >= 6; } catch { return false; } };
+function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分格裡的框線圖層；bl：對話框的本體與尾巴
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(m.fb ? { fb: 1 } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
