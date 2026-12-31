@@ -49,6 +49,16 @@ function filterDlg(k) {
   dlg(F.n, F.p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; cancelAnimationFrame(q); q = requestAnimationFrame(run); })), [['取消'], ['套用', () => { ok = true; }, 1]],
     { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (ok) { op.t = tick(); commit(op); } } });
 }
+function borderDlg() {
+  if (!S.sel) { toast('請先建立選擇範圍。'); return; }
+  if (!can() || T) return;
+  const O = S.opt;
+  let op = null, ok = false, q = 0;
+  const run = () => { op = borderOp(O.bdw, O.bdp); if (op) preview([op]); else noPreview(); }, later = () => { saveCfg(); cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  run();
+  dlg('選擇範圍加框', [slider('線條寬度', 1, 100, O.bdw, v => { O.bdw = Math.round(v); later(); }, { log: 1 }), seg(['外側', '置中', '內側'], O.bdp, v => { O.bdp = v; later(); }), note('使用目前的描繪色。')],
+    [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (!ok) return; op = borderOp(O.bdw, O.bdp); if (op) { commit(op); histColor(color()); } else toast('沒有可以加框的地方。'); } });
+}
 function textDlg(d) {
   const ve = cur().ve, ta = h('textarea', { rows: 3, placeholder: '輸入文字' }), O = S.opt;
   const make = () => mkOp('t', { x: ta.value, px: Math.round(d[0]), py: Math.round(d[1]), z: O.fz, ff: O.ff, c: color() || S.col[0], ...(O.bo ? { bo: 1 } : {}), ...(ve ? { ve: 1 } : {}) });
@@ -132,7 +142,7 @@ const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], 0, ...['hsl', 'bc', 'lv', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length ? '…' : ''), () => filterDlg(k), { hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
-  '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel]],
+  '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
@@ -318,7 +328,8 @@ function propsUI() {
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
   }
   if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
-  if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
+  if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
+  else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
   if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字。'));
   if (t === 'ruler') out.push(note('在畫布上點一下放置尺規，拖曳調整位置或角度。'), h('button', { onclick: noRuler }, '移除尺規'));
@@ -333,7 +344,7 @@ function sizesUI() {
   $('#zpan').hidden = !s.b;
   if (s.b) $('#zpan .sizes').replaceChildren(...SIZES.map(z => { const d = clamp(z / 2, 2, 22) + 'px'; return h('button' + (Math.abs(s.b.sz - z) < .3 ? '.on' : ''), { onclick: () => { s.b.sz = z; propsUI(); saveCfg(); ovDirty = true; } }, h('i', { style: { width: d, height: d } }), String(z)); }));
 }
-function sizeStep(d) { const s = cur(); if (!s.b) return; const z = s.b.sz; s.b.sz = clamp(Math.round((d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)) * 10) / 10, 1, 800); propsUI(); saveCfg(); ovDirty = true; }
+function sizeStep(d) { const s = cur(), z = tipSize(); if (!z) return; const v = clamp(Math.round((d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)) * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt.spz = v; propsUI(); saveCfg(); ovDirty = true; }
 
 /* ---------- 顏色 ---------- */
 let hsv = [0, 0, 0], hc = [];

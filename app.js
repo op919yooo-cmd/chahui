@@ -30,7 +30,7 @@ const TOOLS = [
   { id: 'zoom', n: '放大鏡', k: 'z', ic: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21M8 10.5h5M10.5 8v5', subs: [{ n: '放大' }, { n: '縮小' }] },
   { id: 'hand', n: '移動畫布', k: 'h', ic: 'M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 6.5-6 6.5S6.5 18 4 13.5c-.6-1.2 1-2.3 2-1.2L8 14.5', subs: [{ n: '手掌' }, { n: '旋轉畫布' }] },
   { id: 'move', n: '圖層移動', k: 'k', ic: 'M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5', subs: [{ n: '移動圖層' }] },
-  { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }] },
+  { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }, { n: '選取筆', pen: 1 }, { n: '消去選取筆', pen: 2 }] },
   { id: 'wand', n: '自動選取', k: 'w', ic: 'M4 20 14 10M16.5 3v4M14.5 5h4M19.5 9.5v3M18 11h3M9.5 4v2.5M8.3 5.2h2.5', subs: [{ n: '參照全部圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }] },
   { id: 'eye', n: '吸管', k: 'i', ic: 'M4 20l1-4 8-8 3 3-8 8zM12 7l5 5M14.5 6.5l2-2a2 2 0 0 1 3 3l-2 2', subs: [{ n: '取得顯示顏色', rf: 'all' }, { n: '從圖層取得顏色', rf: 'cur' }] },
   { id: 'pen', n: '沾水筆', k: 'p', ic: 'M12 21l-5-9 5-9 5 9zM12 21v-8M12 11.5a1.3 1.3 0 1 0 0 .1', subs: [
@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, spz: 60, spp: 0, bdw: 6, bdp: 0, fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -418,7 +418,8 @@ new ResizeObserver(() => {
 }).observe(view);
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
-let hover = null, lasso = null, tail = null;
+let hover = null, lasso = null, tail = null, selInk = null;
+const tipSize = () => isBrush(S.tool) ? cur().b.sz : S.tool === 'sel' && cur().pen ? S.opt.spz : 0; // 游標圓圈的大小
 function drawOver(now) {
   const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
@@ -437,6 +438,7 @@ function drawOver(now) {
   launchUI();
   if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
   if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
+  if (selInk) { inDoc(); c.globalAlpha = .45; c.drawImage(selInk, 0, 0); c.globalAlpha = 1; }
   if (tail) { inDoc(); tail(); }
   inView();
   if (T && T.box) {
@@ -446,8 +448,8 @@ function drawOver(now) {
     c.moveTo(...q[1]); c.lineTo(...q[8]); c.stroke();
     q.forEach((p, i) => { c.fillStyle = i === 8 ? '#9dbb6a' : '#fff'; c.beginPath(); if (i === 8) c.arc(p[0], p[1], 7, 0, 7); else c.rect(p[0] - 5, p[1] - 5, 10, 10); c.fill(); c.stroke(); });
   }
-  if (hover && isBrush(S.tool) && !space) {
-    const r = Math.max(1.5, cur().b.sz * S.v.z / 2);
+  if (hover && tipSize() && !space) {
+    const r = Math.max(1.5, tipSize() * S.v.z / 2);
     c.lineWidth = 1;
     for (const [d, s] of [[0, '#ffffffcc'], [1, '#000000aa']]) { c.beginPath(); c.arc(...hover, r + d, 0, 7); c.strokeStyle = s; c.stroke(); }
   }
@@ -534,7 +536,7 @@ view.addEventListener('contextmenu', e => e.preventDefault());
 view.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.shiftKey) rotAt((e.deltaY || e.deltaX) * .002);
-  else if (e.altKey && isBrush(S.tool)) sizeStep(e.deltaY < 0 ? 1 : -1);
+  else if (e.altKey && tipSize()) sizeStep(e.deltaY < 0 ? 1 : -1);
   else zoomAt(Math.exp(-clamp(e.deltaY, -120, 120) * (e.ctrlKey ? .008 : .0018)), ...ptr(e));
 }, { passive: false });
 
@@ -674,6 +676,7 @@ const HAND = {
   move: d => moveLayer(d),
   sel: (d, e) => {
     const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
+    if (cur().pen) return selPen(d, e, (cur().pen === 2) !== e.altKey);
     if (i === 2) return lassoTool(d, p => combine([encPoly(p)], mode));
     let q = d;
     return {
@@ -722,6 +725,38 @@ const HAND = {
 function lassoTool(d, done) {
   lasso = [d];
   return { fine: true, move: p => { const l = lasso[lasso.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 1.5 / S.v.z) lasso.push(p); ovDirty = true; }, end: () => { const l = lasso; lasso = null; if (l.length > 4) done(l); else if (S.tool === 'sel' && S.sel) setSel(null); }, cancel: () => { lasso = null; } };
+}
+function selPen(d, e, del) { // 選取筆：畫過的地方加入（或移出）選擇範圍；綠色＝加入，紅色＝移出
+  const k = mk(doc.w, doc.h), x = k.ctx, w = e => Math.max(1, S.opt.spz * (S.opt.spp ? .15 + .85 * pressure(e) : 1));
+  let p = d, lw = w(e);
+  x.fillStyle = x.strokeStyle = del ? '#e0483e' : '#2fae5b'; x.lineCap = 'round';
+  x.beginPath(); x.arc(d[0], d[1], lw / 2, 0, 7); x.fill();
+  selInk = k; ovDirty = true;
+  return {
+    fine: true,
+    move: (q, e) => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; lw += (w(e) - lw) * .5; x.lineWidth = lw; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
+    end: () => {
+      selInk = null; ovDirty = true;
+      if (del && !S.sel) return;
+      const N = doc.w * doc.h, m = S.sel ? selMask(S.sel, doc.w, doc.h) : new Uint8Array(N), a = x.getImageData(0, 0, doc.w, doc.h).data;
+      let ch = false;
+      for (let i = 0; i < N; i++) if (a[i * 4 + 3] > 127 && m[i] === (del ? 1 : 0)) { m[i] = del ? 0 : 1; ch = true; }
+      if (ch) setSel(trace(m, doc.w, doc.h));
+    },
+    cancel: () => { selInk = null; ovDirty = true; }
+  };
+}
+/* 選擇範圍加框：pos 0 外側 1 置中 2 內側 */
+function borderOp(w, pos) {
+  const W = doc.w, H = doc.h, k = mk(W, H), x = k.ctx, o = new Uint8Array(W * H), m = pos === 1 ? null : selMask(S.sel, W, H);
+  x.lineWidth = pos === 1 ? w : w * 2; x.lineJoin = 'miter'; x.miterLimit = 3; x.stroke(selPath(S.sel));
+  const a = x.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < o.length; i++) if (a[i * 4 + 3] > 127 && (!m || m[i] === (pos ? 1 : 0))) o[i] = 1;
+  const f = trace(o, W, H);
+  if (!f.length) return null;
+  const op = mkOp('f', { c: color(), f });
+  delete op.s; // 框線可以在選擇範圍之外
+  return op;
 }
 function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   if (!mode || (!S.sel && mode === 1)) { setSel(f); return; }
