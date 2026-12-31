@@ -151,7 +151,7 @@ function renameDlg(id) {
   n.select();
 }
 function keysDlg() {
-  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
+  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
@@ -564,24 +564,39 @@ function build() {
 /* ---------- 快速鍵 ---------- */
 const typing = e => e.target.closest && e.target.closest('input[type=text],input[type=number],textarea,select,.dlg');
 const KEYS = { m: () => filterDlg('curve'), z: undo, y: redo, a: allSel, d: deselect, i: () => filterDlg('inv'), t: () => startTransform(true), e: mergeDown, u: () => filterDlg('hsl'), s: () => exportAs('png'), o: roomsDlg, c: () => copy(), x: () => copy(true), 0: fit, 1: () => setView({ z: 1 }), '=': () => zoomAt(1.25), '+': () => zoomAt(1.25), '-': () => zoomAt(.8), Z: redo, I: invertSel, N: () => addLayer() };
+/* 按住工具快速鍵：暫時換工具，放開就換回；輕點一下則是直接切換 */
+let hold = null;
+function holdTool(id, k) {
+  if (id === S.tool && !hold) return;
+  const from = hold ? hold.from : S.tool;
+  if (id !== S.tool) setTool(id);
+  hold = { k, id, from, at: performance.now(), used: false, up: false };
+}
+function holdUp() { // 筆劃還沒畫完時，等畫完（frame）再換回
+  if (!hold) return;
+  if (hold.used || performance.now() - hold.at > 400) hold.up = true; else hold = null;
+}
+function holdBack() { const q = hold; hold = null; if (S.tool === q.id && q.from !== q.id) setTool(q.from); }
+const keyOf = e => { const k = e.key.toLowerCase(), m = /^Key([A-Z])$/.exec(e.code || ''); return m && !/^[a-z]$/.test(k) ? m[1].toLowerCase() : k; }; // 注音等輸入法開著時也能用
 addEventListener('keydown', e => {
   if (typing(e) || !doc) return;
-  const k = e.key.toLowerCase();
+  const k = keyOf(e);
   let hit = true;
   if (T && T.box && (k === 'enter' || k === 'escape')) endTransform(k === 'enter');
   else if (e.ctrlKey || e.metaKey) { const f = KEYS[e.shiftKey && k.length === 1 && k >= 'a' ? k.toUpperCase() : k]; if (f) f(); else hit = false; }
   else if (k === ' ') { space = true; view.style.cursor = 'grab'; ovDirty = true; }
   else if (k === '[' || k === ']') sizeStep(k === ']' ? 1 : -1);
+  else if (e.repeat && k.length === 1 && k >= 'a' && k <= 'z') hit = true;
   else if (k === 'x') useColor(S.ci === 1 ? 0 : 1);
   else if (k === 'c') useColor(S.ci === 2 ? 0 : 2);
   else if (k === 'delete' || k === 'backspace') { if (e.altKey) fillAll(); else clearLayer(); }
   else if (k === 'tab') document.body.classList.toggle('zen');
   else if (k === 'escape') { closePop(); if (act && act.cancel) act.cancel(); act = null; }
-  else { const t = TOOLS.find(q => q.k === k); if (t && !e.altKey) setTool(t.id); else hit = k === 'alt'; }
+  else { const t = TOOLS.find(q => q.k === k); if (t && !e.altKey) holdTool(t.id, k); else hit = k === 'alt'; }
   if (hit) e.preventDefault();
 });
-addEventListener('keyup', e => { if (e.key === ' ' && space) { space = false; setTool(S.tool); } if (e.key === 'Alt') e.preventDefault(); });
-addEventListener('blur', () => { space = false; });
+addEventListener('keyup', e => { if (e.key === ' ' && space) { space = false; setTool(S.tool); } if (e.key === 'Alt') e.preventDefault(); if (hold && !hold.up && keyOf(e) === hold.k) holdUp(); });
+addEventListener('blur', () => { space = false; holdUp(); });
 addEventListener('paste', e => {
   if (typing(e)) return;
   const f = [...e.clipboardData.files].find(x => x.type.startsWith('image/'));

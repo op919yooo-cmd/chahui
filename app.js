@@ -429,7 +429,7 @@ new ResizeObserver(() => {
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
 let hover = null, lasso = null, tail = null, selInk = null;
-const tipSize = () => isBrush(S.tool) ? cur().b.sz : S.tool === 'sel' && cur().pen ? S.opt.spz : 0; // 游標圓圈的大小
+const tipSize = () => act && act.er ? TOOL.erase.subs[S.sub.erase || 0].b.sz : isBrush(S.tool) ? cur().b.sz : S.tool === 'sel' && cur().pen ? S.opt.spz : 0; // 游標圓圈的大小
 function drawOver(now) {
   const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
@@ -476,6 +476,7 @@ let navAt = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (!doc) return;
+  if (hold && hold.up && !act) holdBack();
   doc.focus = S.lay;
   if (doc.render()) navDirty = true;
   if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
@@ -515,10 +516,15 @@ view.addEventListener('pointerdown', e => {
   if (act) return;
   if (e.button === 1 || space) act = e.shiftKey ? spin(p) : pan(p);
   else if (T && T.box) act = dragTransform(p);
-  else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
+  else if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) { // 筆尾橡皮擦：不切換面板，下筆才不會變慢
+    const t = S.tool; S.tool = 'erase';
+    try { act = paint(d, e); } finally { S.tool = t; }
+    if (act) act.er = true;
+  } else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
   else if (e.button === 2 || (e.altKey && isBrush(S.tool))) act = pick(d);
   else if (e.ctrlKey && isBrush(S.tool)) act = moveLayer(d);
   else act = (HAND[S.tool] || paint)(d, e, p);
+  if (hold) hold.used = true; // 按住快速鍵畫過，放開就換回原本的工具
   if (act) { act.id = e.pointerId; act.pen = e.pointerType === 'pen'; }
 });
 view.addEventListener('pointermove', e => {
