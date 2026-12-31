@@ -54,7 +54,7 @@ const TOOLS = [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
-  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -750,6 +750,27 @@ const encPoly = p => enc(p.flatMap(q => [Math.round(q[0] * 2), Math.round(q[1] *
 const pageRect = () => encPoly([[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h], [0, 0]]);
 const other = () => S.col[S.ci === 1 ? 0 : 1];
 
+/* 漫畫效果線：尖細的多邊形，角度（或間隔）分格取亂數，彼此不會重疊 */
+function focusLines(c, q, seed) { // 集中線：c 為中心，拖曳距離決定中間留白的大小
+  const O = S.opt.ln, n = Math.round(O.n), J = O.j / 100, rnd = rng(seed), rx = Math.max(4, Math.abs(q[0] - c[0])), ry = Math.max(4, Math.abs(q[1] - c[1])), out = [], st = Math.PI * 2 / n;
+  const R = Math.max(...[[0, 0], [doc.w, 0], [0, doc.h], [doc.w, doc.h]].map(p => Math.hypot(p[0] - c[0], p[1] - c[1]))) * 1.03 + 20;
+  for (let i = 0; i < n; i++) {
+    const s = (rnd() - .5) * .7 * J, a = (i + .5 + s) * st, h = Math.min((.48 - Math.abs(s)) * st, O.w / 2 / R * (1 - J * .75 * rnd())), k = 1 + J * .7 * rnd(), ca = Math.cos(a), sa = Math.sin(a);
+    const r = k * rx * ry / Math.hypot(ry * ca, rx * sa);
+    if (r < R - 8) out.push(encPoly([[c[0] + ca * r, c[1] + sa * r], ...[-h, h].map(v => [c[0] + Math.cos(a + v) * R, c[1] + Math.sin(a + v) * R]), [c[0] + ca * r, c[1] + sa * r]]));
+  }
+  return out;
+}
+function flowLines(p, q, seed) { // 流線：拖曳的方向與長度就是線的方向與長度，垂直方向鋪滿整頁
+  const O = S.opt.ln, n = Math.round(O.n), J = O.j / 100, rnd = rng(seed), L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L, out = [];
+  const vs = [[0, 0], [doc.w, 0], [0, doc.h], [doc.w, doc.h]].map(k => (k[1] - p[1]) * ux - (k[0] - p[0]) * uy), lo = Math.min(...vs), st = (Math.max(...vs) - lo) / n, at = (t, v) => [p[0] + ux * t - uy * v, p[1] + uy * t + ux * v];
+  for (let i = 0; i < n; i++) {
+    const s = (rnd() - .5) * .7 * J, v = lo + (i + .5 + s) * st, h = Math.min((.48 - Math.abs(s)) * st, O.w / 2 * (1 - J * .75 * rnd())), a = L * J * .3 * rnd(), b = L * (1 - J * .6 * rnd()), m = a + (b - a) * .12;
+    out.push(encPoly([at(a, v), at(m, v - h), at(b, v), at(m, v + h), at(a, v)]));
+  }
+  return out;
+}
+
 const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
@@ -806,14 +827,15 @@ const HAND = {
   },
   fig: d => {
     if (!can()) return null;
-    const i = S.sub.fig || 0, pen = S.opt.fig, make = q => {
+    const i = S.sub.fig || 0, pen = S.opt.fig, seed = Math.floor(Math.random() * 1e9), make = q => {
+      if (i > 2) return [mkOp('f', { c: color(), a: pen.a, f: (i === 3 ? focusLines : flowLines)(d, q, seed) })];
       const poly = i ? boxPoly(d, q, i === 2) : [d, q], o = [];
       if (i && S.opt.fm) o.push(mkOp('f', { c: S.opt.fm === 2 ? other() : color(), a: pen.a, f: [encPoly(poly)] }));
       if (!i || S.opt.fm !== 1) o.push(mkOp('b', { b: slimBrush({ k: 'pen', sz: pen.sz, ps: 0 }), c: color(), a: pen.a, sh: 1, p: enc(poly.flatMap(p => q4([p[0], p[1], 1])), 3), ...sym() }));
       return o;
     };
     let q = d;
-    return { move: (p, e) => { q = e.shiftKey ? (i ? square : ortho)(d, p) : p; preview(make(q)); }, end: () => { noPreview(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) < 1) return; const st = []; make(q).forEach(o => commit(o, st)); pushUndo(st); histColor(color()); }, cancel: noPreview };
+    return { move: (p, e) => { const sn = !i && snapper(...d); q = e.shiftKey ? (i && i < 4 ? square : ortho)(d, p) : sn ? sn(...p) : p; preview(make(q)); }, end: () => { noPreview(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) < 1) return; const st = []; make(q).forEach(o => commit(o, st)); pushUndo(st); histColor(color()); }, cancel: noPreview };
   },
   text: d => { if (can()) setTimeout(() => textDlg(d)); return null; },
   ruler: d => {

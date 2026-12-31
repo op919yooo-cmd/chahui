@@ -377,7 +377,11 @@ function propsUI() {
   if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
-  if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
+  if (t === 'fig' && S.sub.fig > 2) {
+    const L = O.ln;
+    out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
+    out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
+  } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字。'));
   if (t === 'ruler') {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
