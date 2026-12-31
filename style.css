@@ -63,7 +63,7 @@ input[type=range]::-moz-range-track{height:8px;background:var(--b0)}input[type=r
 .lprop{display:grid;gap:4px;padding:5px 6px}.lprop .r{display:flex;gap:4px;align-items:center}.lprop select{flex:1;padding:3px}
 .lbt{display:flex;gap:2px;flex-wrap:wrap}.lbt button{padding:3px 4px}.lbt svg{width:18px;height:18px}
 #layers{flex:1;overflow-y:auto;background:var(--b0);min-height:0}
-.lay{display:grid;grid-template-columns:28px 40px 1fr auto;align-items:center;gap:6px;height:42px;padding-right:6px;background:var(--b2);border-bottom:1px solid var(--ln);cursor:pointer;touch-action:pan-y}.lay.on{background:var(--ac)}.lay.clip{border-left:4px solid #d9738a}.lay.drop{box-shadow:inset 0 2px 0 var(--tea)}
+.lay{display:grid;grid-template-columns:26px 18px 40px 1fr auto;align-items:center;gap:4px;height:42px;padding-right:6px;background:var(--b2);border-bottom:1px solid var(--ln);cursor:pointer;touch-action:pan-y}.lay.on{background:var(--ac)}.lay.clip{border-left:4px solid #d9738a}.lay.drop{box-shadow:inset 0 2px 0 var(--tea)}
 .lay>button{background:none;border:0;padding:8px 4px;height:100%}.lay>button.off{opacity:.25}.lay canvas{width:40px;height:32px;background:#fff;border:1px solid var(--ln);touch-action:none;cursor:grab}
 .lay div{overflow:hidden;line-height:1.25}.lay b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lay small{color:#c6cad2;font-size:11px;white-space:nowrap}.lay .who{display:flex;gap:2px}.lay .who i{width:9px;height:9px;border-radius:50%}
 #cpan{flex:1 1 150px;min-height:120px}#cpan>div{display:flex;flex-direction:column;flex:1;min-height:0}
@@ -111,10 +111,12 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 .det h3{margin:8px 0 0;font-size:12px;font-weight:600;color:var(--dim);border-bottom:1px solid #ffffff1a;padding-bottom:3px}
 .pv{background:var(--b0);border-radius:4px;padding:6px;text-align:center}.pv canvas{width:208px;height:52px}
 /* 圖層蒙版 */
-.lay.hm{grid-template-columns:28px 40px 40px 1fr auto}
+.lay.hm{grid-template-columns:26px 18px 40px 40px 1fr auto}
 .lay canvas.mc{cursor:pointer;touch-action:auto}.lay canvas.mc.on{outline:2px solid #ffd36b;outline-offset:0}.lay canvas.mc.off{opacity:.35}
 /* 色調曲線 */
 .cved{width:100%;max-width:276px;height:auto;display:block;margin:0 auto;touch-action:none;cursor:crosshair}
 /* 圖層顏色 */
 .lbt .lcc{appearance:none;width:100%;height:12px;padding:0;border:1px solid #0006;border-radius:3px;background:none;cursor:pointer}.lbt .lcc::-webkit-color-swatch-wrapper{padding:0}.lbt .lcc::-webkit-color-swatch{border:0;border-radius:2px}
 @media(pointer:coarse){.lbt .lcc{height:22px}}
+/* 圖層多選 */
+.lay.ms{background:#46618f}.lay>button.ck{padding:0;width:18px;display:grid;place-items:center}.lay .ck i{width:11px;height:11px;border:1px solid #8b909a;border-radius:2px}.lay .ck.on i{background:var(--tea);border-color:var(--tea)}

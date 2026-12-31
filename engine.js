@@ -897,7 +897,7 @@ class Doc {
   cutMask(c, k, r) { const s = this.raw(k, r); c.ctx.globalCompositeOperation = 'destination-out'; blit(c.ctx, s, r); c.ctx.globalCompositeOperation = 'source-over'; }
   raw(l, r) {
     if (l.pend && !l.m.del && !l.ops.length) return l.cv;
-    const ov = this.over && (this.over.l === l.id ? this.over : this.over.also && this.over.also.l === l.id ? this.over.also : null);
+    const ov = this.ovOf(l.id);
     if (ov) { const x = this.L.ctx; x.clearRect(r.x, r.y, r.w, r.h); ov.draw(x, r); return this.L; }
     let hit = null;
     for (const a of this.active) if (a.l === l.id) {
@@ -922,9 +922,10 @@ class Doc {
     }
     return out;
   }
+  ovOf(id) { const o = this.over; return !o ? null : o.l === id ? o : (o.also && o.also.find(q => q.l === id)) || null; } // 預覽中的圖層；also 是一起變形的其他圖層
   /* 圖層在 r 之內有內容的範圍；null 表示沒有 */
   part(l, r) {
-    if (l.m.fo || !l.box || (this.over && (this.over.l === l.id || (this.over.also && this.over.also.l === l.id)))) return r;
+    if (l.m.fo || !l.box || this.ovOf(l.id)) return r;
     for (const a of this.active) if (a.l === l.id) return r;
     if (l.box.empty) return null;
     const b = l.box.int(this.w, this.h), x = Math.max(r.x, b.x), y = Math.max(r.y, b.y), w = Math.min(r.x + r.w, b.x + b.w) - x, h = Math.min(r.y + r.h, b.y + b.h) - y;
@@ -966,7 +967,7 @@ class Doc {
     if (n < 3) { this.sig = null; return 0; }
     const sig = [this.bg], busy = new Set([...this.active].map(a => a.l));
     let live = false;
-    if (this.over) { busy.add(this.over.l); if (this.over.also) busy.add(this.over.also.l); }
+    if (this.over) { busy.add(this.over.l); if (this.over.also) this.over.also.forEach(q => busy.add(q.l)); }
     const add = l => { sig.push(l, l.rev, l.m); if (busy.has(l.id)) live = true; if (l.mask) { sig.push(l.mask, l.mask.rev, l.mask.m); if (busy.has(l.mask.id)) live = true; } if (l.m.fo) (T.get(l.id) || []).forEach(add); };
     for (let i = 0; i < n; i++) { add(steps[i].l); steps[i].clips.forEach(add); }
     const old = this.sig, keep = !live && old && old.length === sig.length && sig.every((v, i) => v === old[i]);

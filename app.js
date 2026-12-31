@@ -202,7 +202,7 @@ async function openRoom(id, init) {
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
   const [, , w, hh] = CODE.exec(id);
   doc = new Doc(+w, +hh, '#ffffff');
-  Object.assign(S, { mk: false, sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
+  Object.assign(S, { mk: false, ms: null, sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
   metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
   room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
   doc.layer('l1').m = cleanMeta({ n: '圖層 1', o: 1 });
@@ -824,26 +824,59 @@ function bounds(c, sel) {
   for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (d[y * w + x] >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
   return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, cut: t };
 }
+/* 圖層多選：目前圖層以外另外勾選的圖層。只在目前圖層沒換掉時有效 */
+const multi = () => S.ms && S.msOf === S.lay ? [...S.ms].filter(id => id !== S.lay && layerOf(id)) : [];
+function setMulti(ids) { S.ms = new Set(ids); S.msOf = S.lay; layersUI(); }
+function pickMulti(id, range) { // range：畫面上由上而下的圖層，Shift 點選時選取整段
+  const ms = multi();
+  S.mk = false;
+  if (range) { const i = range.indexOf(S.lay), j = range.indexOf(id); setMulti(i < 0 || j < 0 ? [id] : range.slice(Math.min(i, j), Math.max(i, j) + 1)); }
+  else if (id !== S.lay) setMulti(ms.includes(id) ? ms.filter(k => k !== id) : [...ms, id]);
+  else if (ms.length) { S.lay = ms[0]; setMulti(ms.slice(1)); }
+}
+function picked() { // 選到的圖層，由下到上；上層資料夾也被選到的就不重複列出
+  const ids = new Set([S.lay, ...multi()]);
+  doc.tree();
+  return doc.order().filter(l => { if (!ids.has(l.id)) return false; for (let p = l.up; p; p = p.up) if (ids.has(p.id)) return false; return true; });
+}
+function lockedIn(ls) {
+  for (const l of ls) for (let p = l; p; p = p.up) if (p.m.lk) { toast('「' + p.m.n + '」已鎖定。'); return true; }
+  return false;
+}
+function xfTargets() { // 要一起變形的圖層與蒙版
+  if (editMask() || (!multi().length && !layerOf(S.lay).m.fo)) { const l = can(); return l && (l.mask && !l.m.mo ? [l, l.mask] : [l]); }
+  const ls = picked().flatMap(l => l.m.fo ? [l, ...inside(l.id)] : [l]);
+  return doc.loading || lockedIn(ls) ? null : ls.flatMap(l => [l.m.fo ? null : l, l.mask]).filter(Boolean);
+}
 function startTransform(box) {
   if (T) return false;
-  const l = can();
-  if (!l) return false;
-  const b = bounds(l.cv, S.sel);
-  if (!b) { toast('這個圖層（或選取範圍）沒有內容。'); return false; }
-  const part = (l, b) => { // 不動的部分 + 變形中的部分
-    const base = mk(doc.w, doc.h), x = base.ctx;
-    if (S.sel) { x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
-    return { l: l.id, draw: (c, r) => { blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(b.cut, 0, 0); c.restore(); } };
-  }, mb = l.mask && !l.m.mo ? bounds(l.mask.cv, S.sel) : null; // 圖層與蒙版連動
-  T = { l: l.id, k: mb ? l.mask.id : null, b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
-  doc.over = { ...part(l, b), also: mb ? part(l.mask, mb) : null };
-  const upd = p => { Object.assign(T, p); doc.touch(); ovDirty = true; };
-  upd({});
+  const ls = xfTargets();
+  if (!ls) return false;
+  const ps = ls.map(l => ({ l, b: bounds(l.cv, S.sel) })).filter(p => p.b), main = ps.filter(p => !p.l.m.mo || ls.length === 1);
+  if (!main.length) { toast(ls.length > 2 ? '選到的圖層沒有內容。' : '這個圖層（或選取範圍）沒有內容。'); return false; }
+  const parts = ps.map(({ l, b }) => { // 不動的部分 + 變形中的部分
+    let base = null;
+    if (S.sel) { base = mk(doc.w, doc.h); const x = base.ctx; x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
+    const cut = S.sel ? b.cut : l.cv; // 沒有選取範圍就直接用原圖層，圖層多時才不會佔用大量記憶體
+    b.cut = null;
+    return { l: l.id, draw: (c, r) => { if (base) blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
+  });
+  const x = Math.min(...main.map(p => p.b.x)), y = Math.min(...main.map(p => p.b.y)), b = { x, y, w: Math.max(...main.map(p => p.b.x + p.b.w)) - x, h: Math.max(...main.map(p => p.b.y + p.b.h)) - y };
+  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
+  doc.over = { ...parts[0], also: parts.slice(1) };
+  const upd = p => { Object.assign(T, p); xfTouch(); };
+  doc.touch(); xfTouch();
   if (box) {
     $('#tbar').hidden = false;
     $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: () => upd({ sx: -T.sx }) }, '左右反轉'), h('button', { onclick: () => upd({ sy: -T.sy }) }, '上下反轉'), h('button', { onclick: () => upd({ r: T.r + Math.PI / 2 }) }, '旋轉 90°'));
   }
   return true;
+}
+function xfTouch() { // 變形預覽：只重畫內容原本與現在所在的範圍
+  const { x, y, w, h: H } = T.b, m = tmat(), q = new Rect();
+  for (const [a, b] of [[x, y], [x + w, y], [x, y + H], [x + w, y + H]]) q.add(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5], 3);
+  if (T.at) doc.touch(T.at);
+  doc.touch(q); T.at = q; ovDirty = true;
 }
 function tmat() { const cx = T.b.x + T.b.w / 2, cy = T.b.y + T.b.h / 2, c = Math.cos(T.r), s = Math.sin(T.r), m = [c * T.sx, s * T.sx, -s * T.sy, c * T.sy]; return [...m, cx + T.tx - m[0] * cx - m[2] * cy, cy + T.ty - m[1] * cx - m[3] * cy]; }
 function handles() {
@@ -853,7 +886,7 @@ function handles() {
   return q;
 }
 function dragTransform(p) {
-  const i = handles().findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16), s0 = { ...T }, d0 = toDoc(...p), upd = () => { doc.touch(); ovDirty = true; };
+  const i = handles().findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16), s0 = { ...T }, d0 = toDoc(...p), upd = xfTouch;
   if (i < 0) return { move: d => { T.tx = s0.tx + d[0] - d0[0]; T.ty = s0.ty + d[1] - d0[1]; upd(); } };
   const C = [T.b.x + T.b.w / 2 + s0.tx, T.b.y + T.b.h / 2 + s0.ty];
   if (i === 8) { const a0 = Math.atan2(d0[1] - C[1], d0[0] - C[0]); return { move: (d, e) => { T.r = s0.r + Math.atan2(d[1] - C[1], d[0] - C[0]) - a0; if (e.shiftKey) T.r = Math.round(T.r / (Math.PI / 12)) * Math.PI / 12; upd(); } }; }
@@ -867,13 +900,11 @@ function dragTransform(p) {
 }
 function endTransform(ok) {
   if (!T) return;
-  const id = T.l, kid = T.k, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
+  const ids = T.ids, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
   T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
   if (!ok || same) return;
   const op = mkOp('xf', { m }), st = [];
-  op.l = id;
-  commit(op, st);
-  if (kid) commit({ ...op, i: opId(), t: tick(), l: kid }, st);
+  ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
     st.push({ sa: S.sel, sb }); S.sel = sb;
@@ -882,7 +913,7 @@ function endTransform(ok) {
 }
 function moveLayer(d) {
   if (!startTransform(false)) return null;
-  return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); doc.touch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
+  return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); xfTouch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
 }
 
 /* ---------- 編輯命令 ---------- */
@@ -956,12 +987,21 @@ function makeLayer(meta, st) { // 加在目前圖層上方；目前是資料夾�
 }
 const addLayer = (n, st) => makeLayer({ n: n || '圖層 ' + (doc.layers.size + 1) }, st);
 function addFolder(wrap) {
+  if (wrap && multi().length) {
+    const ls = picked(), st = [], n = [...doc.layers.values()].filter(l => l.m && l.m.fo).length + 1;
+    if (lockedIn(ls)) return null;
+    S.lay = ls[ls.length - 1].id;
+    const id = makeLayer({ n: '資料夾 ' + n, fo: 1, b: 'pass' }, st);
+    ls.forEach((l, i) => editMeta(l.id, { pa: id, o: i + 1, ...(i ? {} : { cl: 0 }) }, st));
+    pushUndo(st); layersUI();
+    return id;
+  }
   const c = layerOf(S.lay), st = [], n = [...doc.layers.values()].filter(l => l.m && l.m.fo).length + 1, id = makeLayer({ n: '資料夾 ' + n, fo: 1, b: 'pass', ...(wrap ? { cl: c.m.cl } : {}) }, st);
   if (wrap) { editMeta(c.id, { pa: id, cl: 0 }, st); S.lay = c.id; }
   pushUndo(st); layersUI();
 }
 function delLayer() {
-  const l = layerOf(S.lay), gone = [l, ...(l.m.fo ? inside(l.id) : [])], o = doc.order(), i = o.indexOf(l), left = o.filter(k => !gone.includes(k)), st = [];
+  const l = layerOf(S.lay), ps = picked(), gone = ps.flatMap(k => [k, ...(k.m.fo ? inside(k.id) : [])]), o = doc.order(), i = o.indexOf(l), left = o.filter(k => !gone.includes(k)), st = [];
   if (!left.some(k => !k.m.fo)) { toast('至少要保留一個圖層。'); return; }
   S.mk = false; S.lay = (o.slice(0, i).reverse().find(k => left.includes(k)) || left[0]).id;
   gone.forEach(k => editMeta(k.id, { del: 1 }, st));
@@ -979,7 +1019,18 @@ function dupLayer() {
   copyInto(l, id);
   S.mk = false; S.lay = id; pushUndo(st); layersUI();
 }
+async function mergePicked() { // 合併選到的圖層：先放進同一個資料夾再合成，整個過程算一步復原
+  const ls = picked(), n = S.undo.length, d = doc, name = ls[ls.length - 1].m.n;
+  if (lockedIn(ls.flatMap(l => [l, ...(l.m.fo ? inside(l.id) : [])]))) return;
+  const id = addFolder(true);
+  if (!id) return;
+  editMeta(id, { n: name, b: 'source-over' });
+  await mergeFolder(doc.layer(id));
+  if (doc !== d) return;
+  S.undo.push(S.undo.splice(n).flat()); syncCmd();
+}
 async function mergeDown() {
+  if (multi().length) { await mergePicked(); return; }
   const a = layerOf(S.lay), st = [];
   if (a.m.fo) { await mergeFolder(a); return; }
   const o = kidsOf((doc.tree(), a.up) ? a.up.id : ''), b = o[o.indexOf(a) - 1];
@@ -1042,7 +1093,7 @@ function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖�
   editMeta(id, { pa, o: lo && hi ? (lo.m.o + hi.m.o) / 2 : lo ? lo.m.o + 1 : hi ? hi.m.o - 1 : 1 }, null);
 }
 function toggleTint() { const l = layerOf(S.lay); if (!l) return; if (l.m.fo) { toast('資料夾不能設定圖層顏色，請選擇裡面的圖層。'); return; } editMeta(l.id, { lc: l.m.lc ? '' : S.opt.lc }); }
-const togg = k => { const l = layerOf(S.lay); if (l) editMeta(l.id, { [k]: l.m[k] ? 0 : 1 }); };
+const togg = k => { const l = layerOf(S.lay), ms = multi(); if (!l) return; const v = l.m[k] ? 0 : 1; if (!ms.length) { editMeta(l.id, { [k]: v }); return; } const st = []; [l.id, ...ms].forEach(id => editMeta(id, { [k]: v }, st)); pushUndo(st); };
 
 /* ---------- 匯出 ---------- */
 async function saveBlob(name, blob) {
