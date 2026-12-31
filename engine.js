@@ -205,6 +205,79 @@ function selPath(sel) {
 }
 const okSel = s => Array.isArray(s) && s.length && s.every(q => typeof q === 'string') ? s : null;
 
+/* ---------- 自由變形：把矩形 r=[x,y,w,h] 對應到四邊形 q=[左上,右上,右下,左下] ---------- */
+function quadMat(r, q) { // 3x3 矩陣（來源→目的）；四邊形凹陷、交叉或過小時傳回 null
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = q, X = [x0, x1, x2, x3], Y = [y0, y1, y2, y3];
+  let sg = 0;
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4, k = (i + 2) % 4, v = (X[j] - X[i]) * (Y[k] - Y[j]) - (Y[j] - Y[i]) * (X[k] - X[j]);
+    if (!(Math.abs(v) > 4) || (sg && v > 0 !== sg > 0)) return null;
+    sg = v;
+  }
+  const dx = x0 - x1 + x2 - x3, dy = y0 - y1 + y2 - y3, a1 = x1 - x2, b1 = x3 - x2, a2 = y1 - y2, b2 = y3 - y2, d = a1 * b2 - b1 * a2;
+  const g = (dx * b2 - b1 * dy) / d, h = (a1 * dy - dx * a2) / d, [rx, ry, rw, rh] = r;
+  const a = (x1 - x0 + g * x1) / rw, b = (x3 - x0 + h * x3) / rh, e = (y1 - y0 + g * y1) / rw, f = (y3 - y0 + h * y3) / rh, G = g / rw, H = h / rh;
+  return [a, b, x0 - a * rx - b * ry, e, f, y0 - e * rx - f * ry, G, H, 1 - G * rx - H * ry];
+}
+const matPt = (m, x, y) => { const w = m[6] * x + m[7] * y + m[8]; return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w, w]; };
+function matInv(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = a * A + b * B + c * C;
+  return [A / D, (c * h - b * i) / D, (b * f - c * e) / D, B / D, (a * i - c * g) / D, (c * d - a * f) / D, C / D, (b * g - a * h) / D, (a * e - b * d) / D];
+}
+/* 讀出一次來源像素，之後可以重複變形。只用四則運算逐點取樣，每台裝置結果相同 */
+function warpSrc(cv) {
+  const w = cv.width, h = cv.height, d = cv.ctx.getImageData(0, 0, w, h).data, u = new Uint32Array(d.buffer);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0, o = y * w; x < w; x++) if (u[o + x] >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  return { d, w, h, x0, y0, x1, y1 };
+}
+/* 畫到 out（整張大小的畫布）；half：拖曳中用一半解析度，傳回畫到的範圍 */
+function warpTo(out, S, r, q, half) {
+  const m = quadMat(r, q);
+  if (!m || S.x1 < 0) return null;
+  const v = matInv(m), sg = v[6] * q[0] + v[7] * q[1] + v[8] > 0 ? 1 : -1, W = out.width, H = out.height, all = new Rect();
+  if (S.x0 >= r[0] - 1 && S.y0 >= r[1] - 1 && S.x1 < r[0] + r[2] + 1 && S.y1 < r[1] + r[3] + 1) { // 內容都在框內，只算四邊形附近
+    for (const [x, y] of [[-1, -1], [r[2] + 1, -1], [-1, r[3] + 1], [r[2] + 1, r[3] + 1]]) { const p = matPt(m, r[0] + x, r[1] + y); if (p[2] > 0) all.add(p[0], p[1], 2); else all.join(Rect.full(W, H)); }
+  } else all.join(Rect.full(W, H));
+  const b = all.int(W, H), st = half ? 2 : 1, bw = Math.ceil(b.w / st), bh = Math.ceil(b.h / st);
+  if (bw < 1 || bh < 1) return null;
+  const im = new ImageData(bw, bh), o = im.data, d = S.d, sw = S.w, a = v.map(k => k * sg), xa = S.x0 - 1, xb = S.x1 + 1, ya = S.y0 - 1, yb = S.y1 + 1;
+  const [a0, a1, a2, a3, a4, a5, a6, a7, a8] = a, sh = S.h;
+  for (let y = 0; y < bh; y++) {
+    const Y = b.y + (y + .5) * st;
+    for (let x = 0; x < bw; x++) {
+      const X = b.x + (x + .5) * st, w = a6 * X + a7 * Y + a8;
+      if (!(w > 1e-9)) continue;
+      const u0 = (a0 * X + a1 * Y + a2) / w, t0 = (a3 * X + a4 * Y + a5) / w;
+      // 這一點對應到來源的大小；縮小的地方多取幾點，線條才不會斷裂
+      const e = Math.max(Math.abs(a0 - a6 * u0) + Math.abs(a1 - a7 * u0), Math.abs(a3 - a6 * t0) + Math.abs(a4 - a7 * t0)) / w * st;
+      if (u0 < xa - e || u0 > xb + 1 + e || t0 < ya - e || t0 > yb + 1 + e) continue;
+      const n = half || e <= 1.5 ? 1 : e < 5 ? Math.ceil(e) : 5;
+      let R = 0, G = 0, B = 0, A = 0;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { // 雙線性取樣（以透明度加權）
+        let u = u0, t = t0;
+        if (n > 1) {
+          const P = b.x + x + (i + .5) / n, Q = b.y + y + (j + .5) / n, k = a6 * P + a7 * Q + a8;
+          if (!(k > 1e-9)) continue;
+          u = (a0 * P + a1 * Q + a2) / k; t = (a3 * P + a4 * Q + a5) / k;
+        }
+        u -= .5; t -= .5;
+        const sx = Math.floor(u), sy = Math.floor(t);
+        if (!(sx >= xa && sx <= xb && sy >= ya && sy <= yb)) continue;
+        const fx = u - sx, fy = t - sy, p = (sy * sw + sx) * 4, l = sx >= 0, r1 = sx + 1 < sw, up = sy >= 0, dn = sy + 1 < sh, q2 = p + sw * 4;
+        const k0 = l && up ? d[p + 3] * (1 - fx) * (1 - fy) : 0, k1 = r1 && up ? d[p + 7] * fx * (1 - fy) : 0, k2 = l && dn ? d[q2 + 3] * (1 - fx) * fy : 0, k3 = r1 && dn ? d[q2 + 7] * fx * fy : 0;
+        if (k0 > 0) { R += d[p] * k0; G += d[p + 1] * k0; B += d[p + 2] * k0; A += k0; }
+        if (k1 > 0) { R += d[p + 4] * k1; G += d[p + 5] * k1; B += d[p + 6] * k1; A += k1; }
+        if (k2 > 0) { R += d[q2] * k2; G += d[q2 + 1] * k2; B += d[q2 + 2] * k2; A += k2; }
+        if (k3 > 0) { R += d[q2 + 4] * k3; G += d[q2 + 5] * k3; B += d[q2 + 6] * k3; A += k3; }
+      }
+      if (A > 0) { const p = (y * bw + x) * 4; o[p] = R / A + .5; o[p + 1] = G / A + .5; o[p + 2] = B / A + .5; o[p + 3] = A / (n * n) + .5; }
+    }
+  }
+  if (half) { const t = mk(bw, bh); t.ctx.putImageData(im, 0, 0); out.ctx.drawImage(t, b.x, b.y, bw * 2, bh * 2); } else out.ctx.putImageData(im, b.x, b.y);
+  return b;
+}
+
 /* ---------- 對稱 ---------- */
 function symMats(y) {
   if (!y || typeof y !== 'object') return null;
@@ -716,6 +789,17 @@ class Doc {
         c.setTransform(...op.m.map(v => num(v, -1e5, 1e5, 0)));
         c.drawImage(t, 0, 0);
         this.release(t);
+      } else if (op.k === 'pf') {
+        const t = this.tmp(), x = t.ctx;
+        x.save(); if (op.s) x.clip(selPath(op.s), 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore();
+        const sr = warpSrc(t);
+        x.clearRect(0, 0, W, H);
+        if (quadMat(op.r, op.q)) {
+          warpTo(t, sr, op.r, op.q);
+          if (op.s) { c.globalCompositeOperation = 'destination-out'; c.fill(selPath(op.s), 'evenodd'); c.globalCompositeOperation = 'source-over'; } else c.clearRect(0, 0, W, H);
+          c.drawImage(t, 0, 0);
+        }
+        this.release(t);
       } else if (op.k === 'fl' && FILTERS[op.n]) {
         const im = c.getImageData(0, 0, W, H);
         runFilter(im, op.n, op.n === 'curve' ? op.fv : FILTERS[op.n].p.map((q, i) => num((op.fv || [])[i], q[1], q[2], q[3])), hash(op.i));
@@ -1018,7 +1102,10 @@ function cleanOp(o) {
   try {
     if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
     else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
-    else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc'].includes(q.k)) return null;
+    else if (q.k === 'pf') {
+      const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);
+      if (!ok(q.r, 4) || !(q.r[2] > 0 && q.r[3] > 0) || !ok(q.q, 8)) return null;
+    } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc'].includes(q.k)) return null;
   } catch { return null; }
   return q;
 }

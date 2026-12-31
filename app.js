@@ -120,7 +120,7 @@ function mkOp(k, o) {
     else if (k === 'f' || k === 't') op.c = op.c === '' ? hide : '';
     return op;
   }
-  if (l && l.m.al && !['xf', 'fl', 'clr'].includes(k)) op.al = 1;
+  if (l && l.m.al && !['xf', 'pf', 'fl', 'clr'].includes(k)) op.al = 1;
   return op;
 }
 function commit(op, steps) {
@@ -515,7 +515,7 @@ view.addEventListener('pointerdown', e => {
   }
   if (act) return;
   if (e.button === 1 || space) act = e.shiftKey ? spin(p) : pan(p);
-  else if (T && T.box) act = dragTransform(p);
+  else if (T && T.box) act = dragTransform(p, e);
   else if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) { // 筆尾橡皮擦：不切換面板，下筆才不會變慢
     const t = S.tool; S.tool = 'erase';
     try { act = paint(d, e); } finally { S.tool = t; }
@@ -859,34 +859,75 @@ function startTransform(box) {
     if (S.sel) { base = mk(doc.w, doc.h); const x = base.ctx; x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
     const cut = S.sel ? b.cut : l.cv; // 沒有選取範圍就直接用原圖層，圖層多時才不會佔用大量記憶體
     b.cut = null;
-    return { l: l.id, draw: (c, r) => { if (base) blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
+    let src = null, wc = null, wv = -1; // 自由變形的預覽：形狀改變時才重算
+    return { l: l.id, draw: (c, r) => {
+      if (base) blit(c, base, r);
+      if (T.q) {
+        if (wv !== T.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); warpTo(wc, src, rectOf(T.b), T.q, T.fast); wv = T.ver; }
+        blit(c, wc, r); return;
+      }
+      c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
   });
   const x = Math.min(...main.map(p => p.b.x)), y = Math.min(...main.map(p => p.b.y)), b = { x, y, w: Math.max(...main.map(p => p.b.x + p.b.w)) - x, h: Math.max(...main.map(p => p.b.y + p.b.h)) - y };
-  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
+  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0, q: null, ver: 0, fast: false };
   doc.over = { ...parts[0], also: parts.slice(1) };
   const upd = p => { Object.assign(T, p); xfTouch(); };
   doc.touch(); xfTouch();
   if (box) {
     $('#tbar').hidden = false;
-    $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: () => upd({ sx: -T.sx }) }, '左右反轉'), h('button', { onclick: () => upd({ sy: -T.sy }) }, '上下反轉'), h('button', { onclick: () => upd({ r: T.r + Math.PI / 2 }) }, '旋轉 90°'));
+    $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: () => T.q ? quadSet([2, 3, 0, 1, 6, 7, 4, 5].map(i => T.q[i])) : upd({ sx: -T.sx }) }, '左右反轉'), h('button', { onclick: () => T.q ? quadSet([6, 7, 4, 5, 2, 3, 0, 1].map(i => T.q[i])) : upd({ sy: -T.sy }) }, '上下反轉'), h('button', { onclick: () => T.q ? quadSet(quadTurn(T.q, Math.PI / 2)) : upd({ r: T.r + Math.PI / 2 }) }, '旋轉 90°'),
+      h('button.fq', { title: '個別拖曳四個角，做出透視效果', onclick: () => freeQuad(!T.q) }, '自由變形'));
+    if (box === 'free') freeQuad(true);
   }
   return true;
 }
+/* 自由變形：T.q 為四個角（左上、右上、右下、左下）的座標 */
+const rectOf = b => [b.x, b.y, b.w, b.h];
+const quadMid = q => [(q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4];
+function quadTurn(q, a) { const [x, y] = quadMid(q), c = Math.cos(a), s = Math.sin(a), o = []; for (let i = 0; i < 8; i += 2) o.push(x + (q[i] - x) * c - (q[i + 1] - y) * s, y + (q[i] - x) * s + (q[i + 1] - y) * c); return o; }
+function quadSet(q) { // 凹陷或交叉的形狀無法變形，維持前一個形狀
+  q = q.map(v => Math.round(clamp(v, -9e4, 9e4) * 100) / 100);
+  if (!quadMat(rectOf(T.b), q)) return;
+  T.q = q; xfTouch();
+}
+function freeQuad(on) {
+  if (on) { const { x, y, w, h: H } = T.b, m = tmat(); quadSet([[x, y], [x + w, y], [x + w, y + H], [x, y + H]].flatMap(([a, b]) => [m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]])); }
+  else { T.q = null; doc.touch(); xfTouch(); }
+  $('#tbar .fq').classList.toggle('on', !!T.q);
+}
 function xfTouch() { // 變形預覽：只重畫內容原本與現在所在的範圍
   const { x, y, w, h: H } = T.b, m = tmat(), q = new Rect();
-  for (const [a, b] of [[x, y], [x + w, y], [x, y + H], [x + w, y + H]]) q.add(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5], 3);
+  T.ver++;
+  if (T.q) for (let i = 0; i < 8; i += 2) q.add(T.q[i], T.q[i + 1], 6);
+  else for (const [a, b] of [[x, y], [x + w, y], [x, y + H], [x + w, y + H]]) q.add(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5], 3);
   if (T.at) doc.touch(T.at);
   doc.touch(q); T.at = q; ovDirty = true;
 }
 function tmat() { const cx = T.b.x + T.b.w / 2, cy = T.b.y + T.b.h / 2, c = Math.cos(T.r), s = Math.sin(T.r), m = [c * T.sx, s * T.sx, -s * T.sy, c * T.sy]; return [...m, cx + T.tx - m[0] * cx - m[2] * cy, cy + T.ty - m[1] * cx - m[3] * cy]; }
 function handles() {
   const { x, y, w, h: H } = T.b, m = tmat(), P = (a, b) => toScreen(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]);
-  const q = [[x, y], [x + w / 2, y], [x + w, y], [x + w, y + H / 2], [x + w, y + H], [x + w / 2, y + H], [x, y + H], [x, y + H / 2]].map(p => P(...p)), c = P(x + w / 2, y + H / 2), L = Math.hypot(q[1][0] - c[0], q[1][1] - c[1]) || 1;
+  const q = [[x, y], [x + w / 2, y], [x + w, y], [x + w, y + H / 2], [x + w, y + H], [x + w / 2, y + H], [x, y + H], [x, y + H / 2]].map(p => P(...p)), c = T.q ? toScreen(...quadMid(T.q)) : P(x + w / 2, y + H / 2);
+  if (T.q) for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, a = T.q; q[i * 2] = toScreen(a[i * 2], a[i * 2 + 1]); q[i * 2 + 1] = toScreen((a[i * 2] + a[j * 2]) / 2, (a[i * 2 + 1] + a[j * 2 + 1]) / 2); }
+  const L = Math.hypot(q[1][0] - c[0], q[1][1] - c[1]) || 1;
   q.push([q[1][0] + (q[1][0] - c[0]) / L * 30, q[1][1] + (q[1][1] - c[1]) / L * 30]);
   return q;
 }
-function dragTransform(p) {
+function dragQuad(i, d0) {
+  const q0 = T.q, C = quadMid(q0), a0 = Math.atan2(d0[1] - C[1], d0[0] - C[0]), fin = () => { if (T) { T.fast = false; xfTouch(); } };
+  const on = i < 0 ? [0, 1, 2, 3] : i % 2 ? [(i - 1) / 2, (i + 1) / 2 % 4] : [i / 2];
+  T.fast = T.b.w * T.b.h * T.ids.length > 2e5; // 內容較大時拖曳中先用一半解析度，放開再畫清楚
+  return { end: fin, cancel: fin, move: (d, e) => {
+    if (!T) return;
+    if (i === 8) { let a = Math.atan2(d[1] - C[1], d[0] - C[0]) - a0; if (e.shiftKey) a = Math.round(a / (Math.PI / 12)) * Math.PI / 12; quadSet(quadTurn(q0, a)); return; }
+    let x = d[0] - d0[0], y = d[1] - d0[1];
+    if (e.shiftKey) { if (Math.abs(x) > Math.abs(y)) y = 0; else x = 0; } // Shift：只沿水平或垂直移動
+    quadSet(q0.map((v, k) => on.includes(k >> 1) ? v + (k & 1 ? y : x) : v));
+  } };
+}
+function dragTransform(p, e) {
   const i = handles().findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16), s0 = { ...T }, d0 = toDoc(...p), upd = xfTouch;
+  if (!T.q && e && (e.ctrlKey || e.metaKey) && i >= 0 && i < 8) freeQuad(true); // Ctrl＋拖曳控制點：直接改成自由變形
+  if (T.q) return dragQuad(i, d0);
   if (i < 0) return { move: d => { T.tx = s0.tx + d[0] - d0[0]; T.ty = s0.ty + d[1] - d0[1]; upd(); } };
   const C = [T.b.x + T.b.w / 2 + s0.tx, T.b.y + T.b.h / 2 + s0.ty];
   if (i === 8) { const a0 = Math.atan2(d0[1] - C[1], d0[0] - C[0]); return { move: (d, e) => { T.r = s0.r + Math.atan2(d[1] - C[1], d[0] - C[0]) - a0; if (e.shiftKey) T.r = Math.round(T.r / (Math.PI / 12)) * Math.PI / 12; upd(); } }; }
@@ -898,8 +939,22 @@ function dragTransform(p) {
     T.sx = s0.sx * kx || .001; T.sy = s0.sy * ky || .001; upd();
   } };
 }
+function endQuad(ok) {
+  const { ids, q } = T, r = rectOf(T.b), same = [r[0], r[1], r[0] + r[2], r[1], r[0] + r[2], r[1] + r[3], r[0], r[1] + r[3]].every((v, i) => Math.abs(v - q[i]) < .02);
+  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
+  if (!ok || same) return;
+  const op = mkOp('pf', { r, q }), st = [], m = quadMat(r, q);
+  ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
+  if (S.sel) { // 選取範圍跟著變形；超出透視能表示的範圍就取消選取
+    let far = false;
+    const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) { const p = matPt(m, a[i] / 2, a[i + 1] / 2); if (!(p[2] > .02) || Math.abs(p[0]) > 2e4 || Math.abs(p[1]) > 2e4) { far = true; break; } o.push(Math.round(p[0] * 2), Math.round(p[1] * 2)); } return enc(o, 2); });
+    st.push({ sa: S.sel, sb: far ? null : sb }); S.sel = far ? null : sb; syncCmd();
+  }
+  pushUndo(st);
+}
 function endTransform(ok) {
   if (!T) return;
+  if (T.q) { endQuad(ok); return; }
   const ids = T.ids, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
   T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
   if (!ok || same) return;
