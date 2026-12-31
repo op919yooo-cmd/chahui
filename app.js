@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -106,6 +106,15 @@ const seen = t => { if (isFinite(t) && t < Date.now() + 864e5) S.clock = Math.ma
 const layerOf = id => { const l = doc.layers.get(id); return l && l.m && !l.m.del ? l : null; };
 
 /* ---------- 操作送出、復原 ---------- */
+function editPicked(patch) { // 多選時一起改；連續拖曳滑桿合併成一步
+  const ms = multi();
+  if (!ms.length) { editMeta(S.lay, patch); return; }
+  const ids = [S.lay, ...ms].filter(id => patch.b !== 'pass' || layerOf(id).m.fo), key = Object.keys(patch).join() + ':' + ids.join(), st = [], last = S.undo[S.undo.length - 1];
+  ids.forEach(id => editMeta(id, patch, st));
+  if (last && last.key === key && Date.now() - last.at < 900) { st.forEach((s, i) => { last[i].b = s.b; }); last.at = Date.now(); return; }
+  st.key = key; st.at = Date.now();
+  pushUndo(st);
+}
 function pushUndo(steps) { S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
 const opId = () => SESS + '.' + (++S.seq);
 const editMask = () => { if (!S.mk) return null; const l = layerOf(S.lay); doc.tree(); return l && l.mask; }; // 正在編輯的蒙版
@@ -522,6 +531,7 @@ view.addEventListener('pointerdown', e => {
     if (act) act.er = true;
   } else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
   else if (e.button === 2 || (e.altKey && isBrush(S.tool))) act = pick(d);
+  else if (e.ctrlKey && e.shiftKey) act = pickLayer(d);
   else if (e.ctrlKey && isBrush(S.tool)) act = moveLayer(d);
   else act = (HAND[S.tool] || paint)(d, e, p);
   if (hold) hold.used = true; // 按住快速鍵畫過，放開就換回原本的工具
@@ -689,7 +699,7 @@ const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
   eye: d => pick(d),
-  move: d => moveLayer(d),
+  move: (d, e, p) => S.opt.auto ? grabLayer(d, p) : moveLayer(d),
   sel: (d, e) => {
     const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
     if (cur().pen) return selPen(d, e, (cur().pen === 2) !== e.altKey);
@@ -966,6 +976,37 @@ function endTransform(ok) {
   }
   pushUndo(st);
 }
+function layerAt(d) { // 畫面上這個位置看得到的最上面的圖層；線條很細，所以附近幾點都算
+  const r = clamp(Math.ceil(4 / S.v.z), 1, 12), x = Math.max(0, Math.floor(d[0]) - r), y = Math.max(0, Math.floor(d[1]) - r), w = Math.min(doc.w, Math.floor(d[0]) + r + 1) - x, H = Math.min(doc.h, Math.floor(d[1]) + r + 1) - y;
+  if (w < 1 || H < 1) return null;
+  doc.tree();
+  const px = l => { if (l.pend) doc.build(l); return l.cv.ctx.getImageData(x, y, w, H).data; }, shown = l => { for (let p = l; p; p = p.up) if (p.m.v === 0 || !p.m.a) return false; return true; };
+  for (const l of doc.order().reverse()) {
+    if (l.m.fo || !shown(l)) continue;
+    const need = [px(l)], hide = []; // 剪裁圖層要在底下的圖層範圍內才看得到，蒙版遮住的不算
+    if (l.m.cl) { const o = kidsOf(l.up ? l.up.id : ''); let i = o.indexOf(l); while (i > 0 && o[i].m.cl) i--; const b = o[i]; if (b !== l && !b.m.cl) { if (!shown(b)) continue; if (!b.m.fo) need.push(px(b)); if (b.mask && b.mask.m.v) hide.push(px(b.mask)); } }
+    for (let p = l; p; p = p.up) if (p.mask && p.mask.m.v) hide.push(px(p.mask));
+    for (let i = 3; i < need[0].length; i += 4) if (need.every(q => q[i] > 24) && hide.every(q => q[i] < 230)) return l;
+  }
+  return null;
+}
+function selectLayer(l) {
+  S.mk = false; S.ms = null; S.lay = l.id; presAt = 0; sendPres(); showLayer(l);
+}
+function pickLayer(d) { // Ctrl＋Shift＋點畫面：選取點到的圖層
+  const l = layerAt(d);
+  if (l) { selectLayer(l); toast('已選取「' + l.m.n + '」', 1400); } else toast('這裡沒有圖層內容。', 1400);
+  return { move() {} };
+}
+function grabLayer(d, p) { // 圖層移動工具：點到哪個圖層就選取並移動它
+  const l = layerAt(d);
+  if (!l) return null;
+  let on = false;
+  for (let k = l; k; k = k.up) if (picked().includes(k)) on = true;
+  if (!on) selectLayer(l);
+  let mv = null, dead = false;
+  return { move: (q, e, s) => { if (!mv && !dead && Math.hypot(s[0] - p[0], s[1] - p[1]) > 4) { mv = moveLayer(d); dead = !mv; } if (mv) mv.move(q); }, end: () => { if (mv) mv.end(); }, cancel: () => { if (mv) mv.cancel(); } };
+}
 function moveLayer(d) {
   if (!startTransform(false)) return null;
   return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); xfTouch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
@@ -1068,11 +1109,17 @@ function dupLayer() {
     for (const o of src.ops.filter(o => !o.u)) { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
     for (const k of src.m.fo ? kidsOf(src.id).slice() : []) { const n = 'L' + rid(9), m = { ...k.m, pa: id }; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
   };
-  if (l.pend) doc.build(l);
-  const o = kidsOf((doc.tree(), l.up) ? l.up.id : ''), up = o[o.indexOf(l) + 1], id = 'L' + rid(9), m = { ...l.m, n: l.m.n + ' 的複製', o: up ? (l.m.o + up.m.o) / 2 : l.m.o + 1 };
-  putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
-  copyInto(l, id);
-  S.mk = false; S.lay = id; pushUndo(st); layersUI();
+  const many = multi().length > 0, ls = picked(), top = many ? ls[ls.length - 1] : l, pa = (doc.tree(), top.up) ? top.up.id : '', o = kidsOf(pa);
+  let at = o.indexOf(top);
+  if (many && ls.some(k => !k.m.cl)) while (o[at + 1] && o[at + 1].m.cl) at++; // 不要插進別人的剪裁群組中間
+  const lo = o[at].m.o, up = o[at + 1], gap = up ? (up.m.o - lo) / (ls.length + 1) : 1, ids = ls.map((k, i) => {
+    if (k.pend) doc.build(k);
+    const id = 'L' + rid(9), m = { ...k.m, n: k.m.n + ' 的複製', pa, o: lo + gap * (i + 1) };
+    putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
+    copyInto(k, id);
+    return id;
+  });
+  S.mk = false; S.lay = ids.pop(); pushUndo(st); setMulti(ids);
 }
 async function mergePicked() { // 合併選到的圖層：先放進同一個資料夾再合成，整個過程算一步復原
   const ls = picked(), n = S.undo.length, d = doc, name = ls[ls.length - 1].m.n;

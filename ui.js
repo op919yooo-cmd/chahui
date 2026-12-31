@@ -151,7 +151,7 @@ function renameDlg(id) {
   n.select();
 }
 function keysDlg() {
-  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
+  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
@@ -378,7 +378,8 @@ function propsUI() {
   if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字。'));
   if (t === 'ruler') out.push(note('在畫布上點一下放置尺規，拖曳調整位置或角度。'), h('button', { onclick: noRuler }, '移除尺規'));
-  const tip = { hand: '拖曳移動或旋轉畫布。', zoom: '點擊或左右拖曳來縮放。', move: '拖曳移動目前圖層或選取範圍。', eye: '點畫布取得顏色。', grad: '在畫布上拖曳漸層方向。', fill: '沿著要填滿的區域圈一圈。' }[t];
+  if (t === 'move') out.push(check('點畫面選取圖層', O.auto, sv(v => { O.auto = v; })), note('拖曳移動目前圖層或選取範圍。勾選後，點到哪個圖層就選取並移動它。'));
+  const tip = { hand: '拖曳移動或旋轉畫布。', zoom: '點擊或左右拖曳來縮放。', eye: '點畫布取得顏色。', grad: '在畫布上拖曳漸層方向。', fill: '沿著要填滿的區域圈一圈。' }[t];
   if (!out.length && tip) out.push(note(tip));
   $('#ppan .props').replaceChildren(...out);
   sizesUI();
@@ -426,6 +427,12 @@ const EYE = 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.500 12 18.500 2.5 12 2.5
 const LB = [['cl', '用下一圖層剪裁', 'M9 4h11v9H9zM4 9v11h11v-4M4 9h2'], ['al', '鎖定透明像素', 'M4 4h8v8H4zM12 12h8v8h-8zM12 4h8v8M4 12v8h8'], ['rf', '設為參照圖層（填充用）', 'M12 3l2 6h6l-5 4 2 7-5-4-5 4 2-7-5-4h6z'], ['dr', '設為底稿（不匯出）', 'M5 19l3-1L18.5 7.5l-2-2L6 16zM4 21.500h16'], ['lk', '鎖定圖層', 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3']];
 let layTimer = 0, layDrag = false;
 function layersUI() { if (!layTimer) layTimer = requestAnimationFrame(() => { layTimer = 0; drawLayers(); }); }
+function showLayer(l) { // 展開所在的資料夾並捲到看得見的地方
+  doc.tree();
+  for (let p = l.up; p; p = p.up) folded.delete(p.id);
+  layersUI();
+  requestAnimationFrame(() => { const r = [...document.querySelectorAll('#layers .lay')].find(k => k.dataset.id === l.id); if (r) r.scrollIntoView({ block: 'nearest' }); });
+}
 function drawLayers() {
   if (!doc || layDrag) return;
   pickTop();
@@ -434,8 +441,8 @@ function drawLayers() {
   if (P.dataset.l !== S.lay || !P.contains(document.activeElement)) {
     P.dataset.l = S.lay;
     P.replaceChildren(
-      h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editMeta(S.lay, { b: v }); } }, (l.m.fo ? [['pass', '通過'], ...BLENDS] : BLENDS).map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
-      slider('不透明度', 0, 100, Math.round(l.m.a * 100), v => editMeta(S.lay, { a: v / 100 })),
+      h('div.r', null, h('select', { 'aria-label': '合成模式', onchange: e => { const v = e.target.value; e.target.blur(); editPicked({ b: v }); } }, (l.m.fo ? [['pass', '通過'], ...BLENDS] : BLENDS).map(b => h('option', { value: b[0], selected: l.m.b === b[0] }, b[1])))),
+      slider('不透明度', 0, 100, Math.round(l.m.a * 100), v => editPicked({ a: v / 100 })),
       h('div.lbt', null, LB.filter(b => !l.m.fo || b[0] !== 'al').map(([k, n, ic]) => h('button' + (l.m[k] ? '.on' : ''), { title: n, 'aria-label': n, svg: ic, onclick: e => { e.currentTarget.blur(); togg(k); } })),
         l.m.fo ? null : [h('button' + (l.m.lc ? '.on' : ''), { title: '圖層顏色（草稿變色，不改變原圖）', 'aria-label': '圖層顏色', svg: 'M4 4h16v16H4zM4 14l10-10M4 20 20 4M10 20 20 10', onclick: e => { e.currentTarget.blur(); toggleTint(); } }),
           l.m.lc ? h('input.lcc', { type: 'color', value: l.m.lc, title: '選擇圖層顏色', 'aria-label': '選擇圖層顏色', oninput: e => { S.opt.lc = e.target.value; saveCfg(); editMeta(l.id, { lc: e.target.value }); } }) : null]));
