@@ -439,8 +439,10 @@ function propsUI() {
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
   }
   if (s.b && s.b.k === 'liq') out.push(note(['拖曳來推動線條和顏色，只影響目前圖層。', '畫過的地方會往外撐大。', '畫過的地方會往內縮小。'][s.b.lq || 0]));
-  if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
-  if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
+  if (t === 'fill' && s.rf === 'gap') out.push(slider('筆刷尺寸', 1, 800, O.gsz, sv(v => { O.gsz = v; ovDirty = true; }), { log: 1 }), slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), note('在漏塗的小空隙上塗過去，只會補上空隙，不會塗到其他地方。'));
+  else if (t === 'fill' && s.rf === 'enc') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只看參照圖層的線稿', O.encr, sv(v => { O.encr = v; })), note('把要上色的部分整個圈起來，裡面線條封閉的區域會一次填滿，已經上色的地方不變。'));
+  else if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
+  if (t === 'fill' && ['all', 'cur', 'ref'].includes(s.rf) && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
   if (t === 'fig' && S.sub.fig > 6) {
@@ -482,7 +484,7 @@ function sizesUI() {
   $('#zpan').hidden = !s.b;
   if (s.b) $('#zpan .sizes').replaceChildren(...SIZES.map(z => { const d = clamp(z / 2, 2, 22) + 'px'; return h('button' + (Math.abs(s.b.sz - z) < .3 ? '.on' : ''), { onclick: () => { s.b.sz = z; propsUI(); saveCfg(); ovDirty = true; } }, h('i', { style: { width: d, height: d } }), String(z)); }));
 }
-function sizeStep(d) { const s = cur(), z = tipSize(); if (!z) return; const v = clamp(Math.round((d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)) * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt.spz = v; propsUI(); saveCfg(); ovDirty = true; }
+function sizeStep(d) { const s = cur(), z = tipSize(); if (!z) return; const v = clamp(Math.round((d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)) * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt[penKey()] = v; propsUI(); saveCfg(); ovDirty = true; }
 
 /* ---------- 顏色 ---------- */
 let hsv = [0, 0, 0], hc = [];

@@ -52,7 +52,7 @@ const TOOLS = [
     br('較硬', { k: 'pen', sz: 24, ps: .7, er: 1 }), br('較軟', { sz: 60, hd: .1, fl: .35, sp: .07, ps: .3, po: .6, er: 1 }), br('軟橡皮', { sz: 40, hd: .2, fl: .12, sp: .07, ps: .2, po: .8, er: 1, tx: 'grain', ta: .4 })] },
   { id: 'blend', n: '色彩混合', k: 'j', ic: 'M12 3.5c3.500 4.500 5.500 7.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-3 2-6 5.500-10.500M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5', subs: [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
-  { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
+  { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }, { n: '圍起來填色', rf: 'enc' }, { n: '漏塗補色', rf: 'gap' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
   { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -439,7 +439,8 @@ new ResizeObserver(() => {
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
 let hover = null, lasso = null, tail = null, selInk = null;
-const tipSize = () => act && act.er ? TOOL.erase.subs[S.sub.erase || 0].b.sz : isBrush(S.tool) ? cur().b.sz : S.tool === 'sel' && cur().pen ? S.opt.spz : 0; // 游標圓圈的大小
+const penKey = () => S.tool === 'sel' && cur().pen ? 'spz' : S.tool === 'fill' && cur().rf === 'gap' ? 'gsz' : ''; // 不是筆刷、但有筆尖大小的工具
+const tipSize = () => act && act.er ? TOOL.erase.subs[S.sub.erase || 0].b.sz : isBrush(S.tool) ? cur().b.sz : penKey() ? S.opt[penKey()] : 0; // 游標圓圈的大小
 function drawOver(now) {
   const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
@@ -932,6 +933,8 @@ const HAND = {
     if (!can()) return null;
     const put = f => { commit(mkOp('f', { c: color(), f })); histColor(color()); };
     if (cur().rf === 'lasso') return lassoTool(d, p => put([encPoly(p)]));
+    if (cur().rf === 'enc') return lassoTool(d, p => encFill(p, put));
+    if (cur().rf === 'gap') return gapPen(d, put);
     const im = refImage(d, cur().rf);
     if (!im) return null;
     // 按住拖曳可以連續填滿：只填和起點同色的區域，經過線稿不會把線塗掉
@@ -1105,6 +1108,87 @@ function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   const a = selMask(S.sel, doc.w, doc.h), b = selMask(f, doc.w, doc.h);
   for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
   setSel(trace(a, doc.w, doc.h));
+}
+/* 圍起來填色、漏塗補色：從範圍的邊緣往內流，流不到的地方就是封閉的區域 */
+function closedIn(M, open, W, H, gap, grow) { // M 範圍、open 可以流動的像素；傳回封閉區域的遮罩。只計算範圍附近
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) { const r = y * W, a = M.indexOf(1, r); if (a < 0) break; if (a >= r + W) { y = Math.floor(a / W) - 1; continue; } const b = M.lastIndexOf(1, r + W - 1) - r; if (y < y0) y0 = y; y1 = y; x0 = Math.min(x0, a - r); x1 = Math.max(x1, b); }
+  if (y1 < 0) return null;
+  const p = gap * 2 + grow + 2;
+  x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(W, x1 + 1 + p); y1 = Math.min(H, y1 + 1 + p);
+  const w = x1 - x0, h = y1 - y0, cut = m => { const o = new Uint8Array(w * h); for (let y = 0; y < h; y++) o.set(m.subarray((y + y0) * W + x0, (y + y0) * W + x1), y * w); return o; }, c = closedBox(cut(M), cut(open), w, h, gap, grow);
+  if (!c) return null;
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < h; y++) out.set(c.subarray(y * w, y * w + w), (y + y0) * W + x0);
+  return out;
+}
+function closedBox(M, open, W, H, gap, grow) {
+  const N = W * H, seeds = [];
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (M[i] && ((x && !M[i - 1]) || (x < W - 1 && !M[i + 1]) || (y && !M[i - W]) || (y < H - 1 && !M[i + W]))) seeds.push(i);
+  if (!seeds.length) for (let i = 0; i < N; i++) if (i < W || i >= N - W || i % W === 0 || i % W === W - 1) seeds.push(i); // 圈住整張畫布：從畫布邊緣流入
+  const flow = ok => {
+    const o = new Uint8Array(N), st = [];
+    const add = i => { if (ok[i] && !o[i]) { o[i] = 1; st.push(i); } };
+    seeds.forEach(add);
+    while (st.length) { const i = st.pop(), x = i % W; if (x) add(i - 1); if (x < W - 1) add(i + 1); if (i >= W) add(i - W); if (i < N - W) add(i + W); }
+    return o;
+  };
+  const a = flow(open), out = new Uint8Array(N);
+  let any = false;
+  if (gap) { // 有小縫隙的區域：把線加粗後再流一次，流不到的中心再長回去
+    const bar = new Uint8Array(N), deep = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (M[i] && !open[i]) bar[i] = 1;
+    const wall = dilate(bar, W, H, gap);
+    for (let i = 0; i < N; i++) if (open[i] && !wall[i]) deep[i] = 1;
+    const b = flow(deep), c = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (deep[i] && !b[i]) c[i] = 1;
+    const far = dilate(b, W, H, gap), near = dilate(c, W, H, gap);
+    for (let i = 0; i < N; i++) if (open[i] && (!a[i] || (near[i] && !far[i]))) { out[i] = 1; any = true; }
+  } else for (let i = 0; i < N; i++) if (open[i] && !a[i]) { out[i] = 1; any = true; }
+  return any ? dilate(out, W, H, grow) : null;
+}
+function commonest(u, idx) { // 出現最多次的顏色
+  const n = new Map();
+  let c = 0, best = 0;
+  for (const i of idx) { const k = (n.get(u[i]) || 0) + 1; n.set(u[i], k); if (k > best) { best = k; c = u[i]; } }
+  return [c & 255, c >>> 8 & 255, c >>> 16 & 255, c >>> 24];
+}
+const likeAt = (D, c, t) => i => Math.abs(D[i] - c[0]) <= t && Math.abs(D[i + 1] - c[1]) <= t && Math.abs(D[i + 2] - c[2]) <= t && Math.abs(D[i + 3] - c[3]) <= t;
+function putClosed(m, put, none) {
+  const f = m ? trace(m, doc.w, doc.h) : [];
+  if (!f.length) { toast(none, 2200); return; }
+  if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { toast('這個區域太複雜，請提高容許誤差後再試。'); return; }
+  put(f);
+}
+function encFill(p, put) {
+  const O = S.opt, W = doc.w, H = doc.h, ref = O.encr;
+  if (ref && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return; }
+  const M = selMask([encPoly(p)], W, H), D = doc.flat(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k)).ctx.getImageData(0, 0, W, H).data, edge = [], open = new Uint8Array(W * H);
+  closed(p).forEach((q, i, a) => { if (!i) return; const r = a[i - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - r[0], q[1] - r[1]))); for (let j = 0; j < n; j++) { const x = Math.floor(r[0] + (q[0] - r[0]) * j / n), y = Math.floor(r[1] + (q[1] - r[1]) * j / n); if (x >= 0 && y >= 0 && x < W && y < H) edge.push(y * W + x); } });
+  if (!edge.length) for (let x = 0; x < W; x++) edge.push(x);
+  const like = likeAt(D, commonest(new Uint32Array(D.buffer), edge), O.tol * 2.55); // 圈線經過最多的顏色就是還沒塗的底色
+  for (let i = 0; i < open.length; i++) if (M[i] && like(i * 4)) open[i] = 1;
+  putClosed(closedIn(M, open, W, H, O.gap, O.grow), put, '圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
+}
+function gapPen(d, put) { // 塗過的地方裡，把完全包在裡面的漏塗處補滿
+  const k = mk(doc.w, doc.h), x = k.ctx, z = S.opt.gsz, l = can();
+  let p = d;
+  x.fillStyle = x.strokeStyle = isColor(color()) ? color() : '#2fae5b'; x.lineCap = 'round'; x.lineWidth = z;
+  x.beginPath(); x.arc(d[0], d[1], z / 2, 0, 7); x.fill();
+  selInk = k; ovDirty = true;
+  const off = () => { selInk = null; ovDirty = true; };
+  return {
+    fine: true, cancel: off,
+    move: q => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
+    end: () => {
+      off();
+      const O = S.opt, W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = doc.flat(doc.bg, q => q === l).ctx.getImageData(0, 0, W, H).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, M = new Uint8Array(W * H), open = new Uint8Array(W * H), idx = [];
+      for (let i = 0; i < W * H; i += 37) idx.push(i);
+      const like = likeAt(D, commonest(new Uint32Array(D.buffer), idx), O.tol * 2.55); // 其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
+      for (let i = 0; i < M.length; i++) if (a[i * 4 + 3] > 127) { M[i] = 1; if (A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1; }
+      putClosed(closedIn(M, open, W, H, 0, O.grow), put, '塗過的地方沒有漏塗處。漏塗處要整塊都塗到才會補上。');
+    }
+  };
 }
 const inRef = k => { for (; k; k = k.up) if (k.m.rf) return true; return false; };
 function region(d, rf) {
