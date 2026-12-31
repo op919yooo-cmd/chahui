@@ -54,7 +54,7 @@ const TOOLS = [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
-  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -771,6 +771,73 @@ function flowLines(p, q, seed) { // 流線：拖曳的方向與長度就是線�
   return out;
 }
 
+/* 漫畫分格：每格是一個有蒙版的資料夾，裡面有白底、圖層和框線 */
+const polyOf = s => { const a = dec(s, 2), o = []; for (let i = 0; i + 1 < a.length; i += 2) o.push([a[i] / 2, a[i + 1] / 2]); if (o.length > 3 && o[0][0] === o[o.length - 1][0] && o[0][1] === o[o.length - 1][1]) o.pop(); return o; };
+const closed = p => [...p, p[0]];
+const polyArea = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+const inPoly = (p, x, y) => { let r = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) r = !r; return r; };
+function cutPoly(p, d, n, off) { // 留下 (點 - d)·n >= off 的部分
+  const f = q => (q[0] - d[0]) * n[0] + (q[1] - d[1]) * n[1] - off, o = [];
+  p.forEach((a, i) => { const b = p[(i + 1) % p.length], u = f(a), v = f(b); if (u >= 0) o.push(a); if ((u >= 0) !== (v >= 0)) { const t = u / (u - v); o.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } });
+  return o;
+}
+const putOp = (l, k, o, st) => commit({ i: opId(), t: tick(), l, k, ...o }, st);
+const hideOut = (id, p, st) => putOp(id, 'f', { c: '#000000', f: [pageRect(), encPoly(closed(p))] }, st);
+const drawFrame = (id, p, st) => putOp(id, 'b', { b: slimBrush({ k: 'pen', sz: S.opt.pn.b * 2, ps: 0 }), c: '#000000', a: 1, sh: 1, p: enc(closed(p).flatMap(q => q4([q[0], q[1], 1])), 3) }, st); // 外側一半被蒙版遮住
+const panels = () => doc.order().filter(l => l.m.fo && l.m.fr);
+function makePanel(p, st) {
+  let c = layerOf(S.lay);
+  doc.tree();
+  for (let q = c; q; q = q.up) if (q.m.fr) c = q; // 放在目前這格的外面，不會變成格中格
+  const o = kidsOf(c.up ? c.up.id : '');
+  let i = o.indexOf(c);
+  while (o[i + 1] && o[i + 1].m.cl) i++;
+  S.lay = o[i].id;
+  const F = makeLayer({ n: '第 ' + (panels().length + 1) + ' 格', fo: 1, b: 'source-over', cl: 0, fr: encPoly(closed(p)) }, st), M = 'M' + rid(9), m = cleanMeta({ n: '蒙版', mo: F });
+  putMeta(M, m); st.push({ l: M, a: { ...m, del: 1 }, b: m });
+  hideOut(M, p, st);
+  putOp(makeLayer({ n: '白底' }, st), 'f', { c: '#ffffff', f: [encPoly(closed(p))] }, st);
+  const draw = makeLayer({ n: '圖層' }, st);
+  if (S.opt.pn.b > 0) drawFrame(makeLayer({ n: '框線', fb: 1 }, st), p, st);
+  S.mk = false; S.ms = null; S.lay = draw; layersUI();
+  return F;
+}
+function splitPanel(d, q) {
+  const L = Math.hypot(q[0] - d[0], q[1] - d[1]);
+  if (L < 5) return;
+  const mid = [(d[0] + q[0]) / 2, (d[1] + q[1]) / 2], n = [-(q[1] - d[1]) / L, (q[0] - d[0]) / L], F = panels().reverse().find(l => l.m.v && inPoly(polyOf(l.m.fr), ...mid));
+  if (!F) { toast(panels().length ? '請讓線的中間經過要分割的格子。' : '還沒有分格，請先用「漫畫分格」拖曳出一格。'); return; }
+  if (lockedIn([F, ...inside(F.id)])) return;
+  const p = polyOf(F.m.fr), g = S.opt.pn.g / 2, parts = [cutPoly(p, d, n, g), cutPoly(p, d, n.map(v => -v), g)].sort((a, b) => polyArea(b) - polyArea(a)), keep = S.lay, st = [];
+  if (parts[1].length < 3 || polyArea(parts[1]) < 400) { toast('分割後的格子太小了。'); return; }
+  S.lay = F.id; makePanel(parts[1], st);
+  if (F.mask) hideOut(F.mask.id, parts[0], st); // 原本的內容留在較大的那一格
+  editMeta(F.id, { fr: encPoly(closed(parts[0])) }, st);
+  const b = kidsOf(F.id).find(l => l.m.fb);
+  if (b) { putOp(b.id, 'clr', {}, st); if (S.opt.pn.b > 0) drawFrame(b.id, parts[0], st); }
+  if (layerOf(keep)) S.lay = keep;
+  pushUndo(st); layersUI();
+}
+function movePanels(ids, map, st) { // 整格一起變形時，記住的外框也跟著變
+  if (S.sel) return;
+  for (const l of panels()) if (l.mask && ids.includes(l.mask.id)) editMeta(l.id, { fr: encPoly(closed(polyOf(l.m.fr).map(map))) }, st);
+}
+function panelTool(d, split) {
+  let q = d;
+  return {
+    move: (p, e) => { q = e.shiftKey ? (split ? ortho : square)(d, p) : p; lasso = split ? [d, q] : boxPoly(d, q); ovDirty = true; },
+    end: () => {
+      lasso = null; ovDirty = true;
+      if (split) { splitPanel(d, q); return; }
+      if (Math.abs(q[0] - d[0]) < 20 || Math.abs(q[1] - d[1]) < 20) { toast('拖曳出一格的範圍。'); return; }
+      const st = [], x = [d[0], q[0]].sort((a, b) => a - b), y = [d[1], q[1]].sort((a, b) => a - b);
+      makePanel([[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]].map(k => k.map(Math.round)), st);
+      pushUndo(st);
+    },
+    cancel: () => { lasso = null; ovDirty = true; }
+  };
+}
+
 const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
@@ -826,6 +893,7 @@ const HAND = {
     return { move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; lasso = [d, q]; preview([make(q)]); }, end: () => { off(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) > 1) commit(make(q)); }, cancel: off };
   },
   fig: d => {
+    if (S.sub.fig > 4) return panelTool(d, S.sub.fig === 6);
     if (!can()) return null;
     const i = S.sub.fig || 0, pen = S.opt.fig, seed = Math.floor(Math.random() * 1e9), make = q => {
       if (i > 2) return [mkOp('f', { c: color(), a: pen.a, f: (i === 3 ? focusLines : flowLines)(d, q, seed) })];
@@ -1044,6 +1112,7 @@ function endQuad(ok) {
   if (!ok || same) return;
   const op = mkOp('pf', { r, q }), st = [], m = quadMat(r, q);
   ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
+  movePanels(ids, p => matPt(m, ...p).slice(0, 2), st);
   if (S.sel) { // 選取範圍跟著變形；超出透視能表示的範圍就取消選取
     let far = false;
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) { const p = matPt(m, a[i] / 2, a[i + 1] / 2); if (!(p[2] > .02) || Math.abs(p[0]) > 2e4 || Math.abs(p[1]) > 2e4) { far = true; break; } o.push(Math.round(p[0] * 2), Math.round(p[1] * 2)); } return enc(o, 2); });
@@ -1059,6 +1128,7 @@ function endTransform(ok) {
   if (!ok || same) return;
   const op = mkOp('xf', { m }), st = [];
   ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
+  movePanels(ids, p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]], st);
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
     st.push({ sa: S.sel, sb }); S.sel = sb;

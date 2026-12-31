@@ -377,7 +377,12 @@ function propsUI() {
   if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
-  if (t === 'fig' && S.sub.fig > 2) {
+  if (t === 'fig' && S.sub.fig > 4) {
+    const P = O.pn;
+    out.push(slider('框線粗細', 0, 40, P.b, sv(v => { P.b = v; })));
+    if (S.sub.fig === 6) out.push(slider('格子間隔', 0, 120, P.g, sv(v => { P.g = v; })));
+    out.push(note(S.sub.fig === 5 ? '拖曳出一格。畫在格子的圖層裡，超出框線的部分會自動隱藏。' : '在格子上拖曳一條線，就會切成兩格。按住 Shift 可以切得水平或垂直，原本的內容留在較大的那格。'));
+  } else if (t === 'fig' && S.sub.fig > 2) {
     const L = O.ln;
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));

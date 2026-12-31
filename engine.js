@@ -185,6 +185,7 @@ class Rect {
   }
   static full(w, h) { const r = new Rect(); r.a = r.b = 0; r.c = w; r.d = h; return r; }
 }
+const meet = (a, b) => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y; return w > 0 && h > 0 ? { x, y, w, h } : null; };
 const blit = (ctx, src, r) => { if (r.w > 0 && r.h > 0) ctx.drawImage(src, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h); };
 
 /* ---------- 選取範圍：多邊形陣列（半像素整數座標，差分編碼） ---------- */
@@ -1069,16 +1070,45 @@ class Doc {
   }
   ovOf(id) { const o = this.over; return !o ? null : o.l === id ? o : (o.also && o.also.find(q => q.l === id)) || null; } // 預覽中的圖層；also 是一起變形的其他圖層
   /* 圖層在 r 之內有內容的範圍；null 表示沒有 */
-  part(l, r) {
-    if (l.m.fo || !l.box || this.ovOf(l.id)) return r;
+  part(l, r, T = this.tree()) {
+    if (l.mask && l.mask.m.v !== 0 && !(r = this.seen(l.mask, r))) return null;
+    if (l.m.fo) { // 資料夾：裡面各圖層範圍的聯集，都碰不到就不必合成
+      let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+      for (const k of T.get(l.id) || []) {
+        const q = k.m.v === 0 ? null : this.part(k, r, T);
+        if (q) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x + q.w); y1 = Math.max(y1, q.y + q.h); }
+      }
+      return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+    }
+    if (!l.box || this.ovOf(l.id)) return r;
     for (const a of this.active) if (a.l === l.id) return r;
     if (l.box.empty) return null;
-    const b = l.box.int(this.w, this.h), x = Math.max(r.x, b.x), y = Math.max(r.y, b.y), w = Math.min(r.x + r.w, b.x + b.w) - x, h = Math.min(r.y + r.h, b.y + b.h) - y;
-    return w > 0 && h > 0 ? { x, y, w, h } : null;
+    return meet(r, l.box.int(this.w, this.h));
+  }
+  /* 蒙版沒有完全遮住的範圍（內容改變時才重新掃描） */
+  seen(k, r) {
+    if (k.pend || this.ovOf(k.id)) return r;
+    for (const a of this.active) if (a.l === k.id) return r;
+    if (!k.vis || k.vis.rev !== k.rev) {
+      const W = this.w, H = this.h, d = new Uint32Array(k.cv.ctx.getImageData(0, 0, W, H).data.buffer);
+      let x0 = W, y0 = -1, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) {
+        const o = y * W;
+        let i = 0;
+        while (i < W && d[o + i] >>> 24 === 255) i++;
+        if (i === W) continue;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+        if (i < x0) x0 = i;
+        for (i = W - 1; i > x1; i--) if (d[o + i] >>> 24 !== 255) { x1 = i; break; }
+      }
+      k.vis = { rev: k.rev, box: x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } };
+    }
+    return k.vis.box && meet(r, k.vis.box);
   }
   paintGroup(c, r, skip, T, id, d) { for (const s of this.steps(T, id, skip)) this.paintStep(c, r, skip, T, s, d); }
   paintStep(c, r0, skip, T, { l, clips }, d) {
-    const r = this.part(l, r0);
+    const r = this.part(l, r0, T);
     if (!r) return;
     const src = (k, r) => {
       if (!k.m.fo) return this.src(k, r);
@@ -1092,7 +1122,7 @@ class Doc {
       const gc = this.buf('g' + d, r), G = gc.ctx;
       blit(G, s, r);
       for (const k of clips) {
-        const q = this.part(k, r);
+        const q = this.part(k, r, T);
         if (!q) continue;
         const ks = src(k, q), cc = this.buf('c' + d, q), C = cc.ctx;
         blit(C, ks, q);
@@ -1216,9 +1246,10 @@ function fixOp(o) {
   return o;
 }
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
-function cleanMeta(m) {
+const okPoly = s => { try { return typeof s === 'string' && s.length < 600 && dec(s, 2).length >= 6; } catch { return false; } };
+function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分格裡的框線圖層
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : { ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(m.fb ? { fb: 1 } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
