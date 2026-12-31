@@ -132,3 +132,5 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 #tbar button.on{background:var(--ac)}
 .lprop .lbt button{padding:3px 2px;flex:1 1 24px;max-width:34px;display:grid;place-items:center}.lbt button[aria-label=網點] svg{stroke-width:3.4}
 .subs:not(:has(canvas)){grid-template-columns:1fr 1fr}
+.dlg.side.lf{place-items:start;padding:80px 0 0 250px}
+@media(max-width:860px){.dlg.side.lf{padding:60px 0 0 48px}}

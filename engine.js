@@ -863,13 +863,7 @@ class Doc {
         this.release(t);
       } else if (op.k === 't') {
         paint();
-        const z = num(op.z, 4, 800, 40), fam = { sans: '"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif', serif: '"Noto Serif TC","PMingLiU","Songti TC",serif', hand: '"DFKai-SB","BiauKai","Kaiti TC",cursive', round: '"Yuanti TC","Arial Rounded MT Bold","Microsoft JhengHei",sans-serif' }[op.ff] || 'sans-serif';
-        c.font = `${op.bo ? '700 ' : ''}${z}px ${fam}`;
-        c.textBaseline = 'top';
-        c.fillStyle = isColor(op.c) ? op.c : '#000';
-        const lines = String(op.x).slice(0, 2000).split('\n'), X = num(op.px, -1e4, 1e4, 0), Y = num(op.py, -1e4, 1e4, 0);
-        if (op.ve) { c.textAlign = 'center'; lines.forEach((s, i) => [...s].forEach((ch, j) => c.fillText(ch, X - i * z * 1.3 - z / 2, Y + j * z * 1.08))); }
-        else lines.forEach((s, i) => c.fillText(s, X, Y + i * z * 1.3));
+        drawText(c, op);
       } else if (op.k === 'im') { if (op._im) { paint(); const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)); c.imageSmoothingQuality = 'high'; c.drawImage(op._im, x, y, w, h); } }
       else if (op.k === 'mg') { // 向下合併：來源圖層此後凍結
         const s = this.layers.get(op.fr);
@@ -1180,6 +1174,36 @@ class Doc {
     this.paintStack(c.ctx, { x: 0, y: 0, w: this.w, h: this.h }, skip);
     return c;
   }
+}
+
+/* ---------- 文字。an：0 靠前、1 置中（點的位置就是正中央）、2 靠後；lh 行距；ol 邊緣 [粗細, 顏色]；vf 直書時轉正括號與長音 ---------- */
+const TURN = /[ー～〜—–―…‥（）()「」『』【】《》〈〉〔〕［］\[\]{}｛｝<>＜＞=＝~|｜\-]/;
+function textLay(c, op) { // 設定字型並算出每段文字的位置與整體範圍
+  const z = num(op.z, 4, 800, 40), fam = { sans: '"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif', serif: '"Noto Serif TC","PMingLiU","Songti TC",serif', hand: '"DFKai-SB","BiauKai","Kaiti TC",cursive', round: '"Yuanti TC","Arial Rounded MT Bold","Microsoft JhengHei",sans-serif' }[op.ff] || 'sans-serif';
+  c.font = `${op.bo ? '700 ' : ''}${z}px ${fam}`;
+  c.textBaseline = 'top';
+  const lines = String(op.x).slice(0, 2000).split('\n'), X = num(op.px, -1e4, 1e4, 0), Y = num(op.py, -1e4, 1e4, 0), lh = num(op.lh, .8, 3, 1.3), an = op.an === 1 || op.an === 2 ? op.an : 0, all = (lines.length - 1) * z * lh + z, it = [];
+  if (op.ve) {
+    const x0 = an === 1 ? X + all / 2 : X, cs = lines.map(s => [...s]), H = Math.max(...cs.map(s => s.length)) * z * 1.08, top = n => Y - (an === 1 ? H / 2 : an ? n * z * 1.08 : 0); // 置中時各行上緣對齊
+    c.textAlign = 'center';
+    cs.forEach((s, i) => s.forEach((ch, j) => it.push([ch, x0 - i * z * lh - z / 2, top(s.length) + j * z * 1.08, op.vf && TURN.test(ch)])));
+    return { z, it, box: [x0 - all, Y - H * an / 2, all, H] };
+  }
+  const W = Math.max(...lines.map(s => c.measureText(s).width)), y0 = an === 1 ? Y - all / 2 : Y;
+  c.textAlign = ['left', 'center', 'right'][an];
+  lines.forEach((s, i) => it.push([s, X, y0 + i * z * lh]));
+  return { z, it, box: [X - W * an / 2, y0, W, all] };
+}
+function drawText(c, op) {
+  const { z, it } = textLay(c, op), put = f => {
+    for (const [s, x, y, turn] of it) {
+      if (!turn) { c[f](s, x, y); continue; }
+      c.save(); c.translate(x, y + z / 2); c.rotate(Math.PI / 2); c.textBaseline = 'middle'; c[f](s, 0, 0); c.restore();
+    }
+  };
+  if (op.c !== '' && Array.isArray(op.ol) && isColor(op.ol[1]) && op.ol[0] > 0) { c.strokeStyle = op.ol[1]; c.lineWidth = num(op.ol[0], 0, 100, 0) * 2; c.lineJoin = 'round'; put('strokeText'); }
+  c.fillStyle = isColor(op.c) ? op.c : '#000';
+  put('fillText');
 }
 
 /* ---------- 未信任資料檢查 ---------- */

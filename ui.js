@@ -102,14 +102,42 @@ function borderDlg() {
   dlg('選擇範圍加框', [slider('線條寬度', 1, 100, O.bdw, v => { O.bdw = Math.round(v); later(); }, { log: 1 }), seg(['外側', '置中', '內側'], O.bdp, v => { O.bdp = v; later(); }), note('使用目前的描繪色。')],
     [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (!ok) return; op = borderOp(O.bdw, O.bdp); if (op) { commit(op); histColor(color()); } else toast('沒有可以加框的地方。'); } });
 }
-function textDlg(d) {
-  const ve = cur().ve, ta = h('textarea', { rows: 3, placeholder: '輸入文字' }), O = S.opt;
-  const make = () => mkOp('t', { x: ta.value, px: Math.round(d[0]), py: Math.round(d[1]), z: O.fz, ff: O.ff, c: color() || S.col[0], ...(O.bo ? { bo: 1 } : {}), ...(ve ? { ve: 1 } : {}) });
-  const upd = () => { saveCfg(); preview([make()]); };
-  let ok = false;
-  ta.oninput = upd;
-  dlg(ve ? '直書文字' : '橫書文字', [ta, h('label', null, '字型', pick1([['sans', '黑體'], ['serif', '明體'], ['hand', '楷書'], ['round', '圓體']], O.ff, v => { O.ff = v; upd(); })), slider('大小', 8, 400, O.fz, v => { O.fz = v; upd(); }, { log: 1 }), check('粗體', O.bo, v => { O.bo = v; upd(); })],
-    [['取消'], ['放到圖層', () => { if (!ta.value.trim()) return false; ok = true; }, 1]], { side: true, close: () => { noPreview(); if (ok) { const st = [], l = layerOf(S.lay); if (l && l.m.bl) makeLayer({ n: '文字' }, st); commit(make(), st); pushUndo(st); propsUI(); } } });
+function textDlg(d, h0) { // h0：重新編輯已放好的文字
+  const O = S.opt, D = doc, old = h0 && h0.op, bal = !old && balloonAt(d), ve = old ? old.ve : cur().ve, ta = h('textarea', { rows: 3, placeholder: '輸入文字' });
+  if (bal) { const b = polyOf(bal.m.bl[0]), x = b.map(p => p[0]), y = b.map(p => p[1]); d = [(Math.min(...x) + Math.max(...x)) / 2, (Math.min(...y) + Math.max(...y)) / 2]; } // 點在對話框裡：放在正中央
+  const f = old ? { x: old.x, z: old.z, ff: old.ff, bo: !!old.bo, an: old.an || 0, lh: old.lh || 1.3, ol: old.ol ? old.ol[0] : 0, oc: old.ol ? old.ol[1] : O.oc, px: old.px, py: old.py } : { x: '', z: O.fz, ff: O.ff, bo: O.bo, an: bal ? 1 : O.ta, lh: O.lh, ol: O.ol, oc: O.oc, px: Math.round(d[0]), py: Math.round(d[1]) };
+  let ok = false, now = false, t = layerOf(S.lay);
+  while (t && t.m.fo) t = kidsOf(t.id).filter(l => l.m.v).pop();
+  const tr = old && textTrial(h0.l, old), form = o => {
+    const q = { ...o, x: ta.value, px: f.px, py: f.py, z: f.z, ff: f.ff };
+    for (const k of ['bo', 've', 'an', 'lh', 'ol']) delete q[k];
+    return Object.assign(q, f.bo ? { bo: 1 } : {}, ve ? { ve: 1, vf: 1 } : {}, f.an ? { an: f.an } : {}, f.lh !== 1.3 ? { lh: f.lh } : {}, f.ol ? { ol: [f.ol, f.oc] } : {});
+  };
+  const make = () => old ? form(now ? { ...old, c: old.c === '' ? '' : color() || S.col[0] } : old) : mkOp('t', form({ c: color() || S.col[0] }));
+  const upd = () => { if (doc !== D) return; if (tr) tr.show(make()); else if (editMask()) preview([make()]); else if (t) preview([{ ...make(), l: t.id }]); };
+  const set = (k, o) => v => { f[k] = v; if (!old && !(k === 'an' && bal)) { O[o] = v; saveCfg(); } upd(); };
+  ta.value = f.x; ta.oninput = upd;
+  textMove = p => { if (old) { const a = matPt(h0.M, f.px, f.py), q = matPt(matInv(h0.M), p[0], p[1]); if (a) { f.px = Math.round(q[0] * 10) / 10; f.py = Math.round(q[1] * 10) / 10; } } else { f.px = Math.round(p[0]); f.py = Math.round(p[1]); } upd(); };
+  dlg(old ? '編輯文字' : ve ? '直書文字' : '橫書文字', [ta,
+    h('label', null, '字型', pick1([['sans', '黑體'], ['serif', '明體'], ['hand', '楷書'], ['round', '圓體']], f.ff, set('ff', 'ff'))),
+    slider('大小', 8, 400, f.z, set('z', 'fz'), { log: 1 }), slider('行距 %', 80, 300, f.lh * 100, v => set('lh', 'lh')(v / 100)),
+    seg(ve ? ['靠上', '置中', '靠下'] : ['靠左', '置中', '靠右'], f.an, set('an', 'ta')),
+    slider('邊緣', 0, 40, f.ol, set('ol', 'ol')), h('label', null, '邊緣顏色', pick1([['#ffffff', '白色'], ['#000000', '黑色'], ...(['#ffffff', '#000000'].includes(f.oc) ? [] : [[f.oc, '原本的顏色']]), ['sub', '目前的輔助顏色']], f.oc, v => set('oc', 'oc')(v === 'sub' ? S.col[1] : v))),
+    check('粗體', f.bo, set('bo', 'bo')), old ? check('換成目前的主要顏色', false, v => { now = v; upd(); }) : null,
+    note(old ? '點一下畫布可以換位置。把文字清空再更新，就會刪除這段文字。' : '點一下畫布可以換位置。')],
+    [['取消'], [old ? '更新' : '放上文字', () => { if (!old && !ta.value.trim()) return false; ok = true; }, 1]], { side: true, close: () => {
+      textMove = null;
+      if (doc !== D) return;
+      if (tr) tr.off(); else noPreview();
+      if (!ok) return;
+      if (old) { textSwap(h0, make()); return; }
+      const st = [];
+      if (!editMask()) makeLayer({ n: textName(ta.value) }, st);
+      commit(make(), st); pushUndo(st); propsUI();
+    } });
+  const at = old ? matPt(h0.M, f.px, f.py) : d;
+  if (toScreen(at[0], at[1])[0] > view.clientWidth / 2) ta.closest('.dlg').classList.add('lf'); // 視窗放在文字的另一側，不要擋住
+  if (old) ta.select();
 }
 async function roomsDlg() {
   const list = await Store.rooms().catch(() => []), name = h('input', { type: 'text', placeholder: '例如：週五茶繪', maxLength: 40 }), join = h('input', { type: 'text', placeholder: '貼上邀請連結或房間代碼' });
@@ -396,7 +424,7 @@ function propsUI() {
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
   } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
-  if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字。'));
+  if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字，會放在新的圖層。點放好的文字可以重新編輯，拖曳可以移動。'));
   if (t === 'ruler') {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
     if (V.length > 1) out.push(slider('消失點距離', 20, 1000, Math.round((V[1][0] - V[0][0]) / 2 / doc.w * 100), re(v => { const m = (R.v[0][0] + R.v[1][0]) / 2, w = doc.w * v / 100; R.v[0][0] = m - w; R.v[1][0] = m + w; }), { log: 1 }));

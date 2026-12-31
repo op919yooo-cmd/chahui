@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -177,6 +177,7 @@ function hist(from, to, u) {
   if (!e) return;
   for (const s of u ? [...e].reverse() : e) {
     if (s.op) setU(s.op, u);
+    else if (s.un) setU(s.un, u ? 0 : 1);
     else if (s.l) putMeta(s.l, u ? s.a : s.b);
     else if ('sa' in s) { S.sel = u ? s.sa : s.sb; ovDirty = true; }
   }
@@ -977,7 +978,20 @@ const HAND = {
     let q = d;
     return { move: (p, e) => { const sn = !i && snapper(...d); q = e.shiftKey ? (i && i < 4 ? square : ortho)(d, p) : sn ? sn(...p) : p; preview(make(q)); }, end: () => { noPreview(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) < 1) return; const st = []; make(q).forEach(o => commit(o, st)); pushUndo(st); histColor(color()); }, cancel: noPreview };
   },
-  text: d => { if (can()) setTimeout(() => textDlg(d)); return null; },
+  text: (d, e, p) => {
+    if (textMove) { textMove(d); return null; } // 輸入中：點畫布換位置
+    const h = textAt(d);
+    if (!h) { if (editMask() ? can() : !lockedIn([layerOf(S.lay)].filter(Boolean))) setTimeout(() => textDlg(d)); return null; }
+    if (lockedIn([h.l])) return null;
+    if (S.lay !== h.l.id) selectLayer(h.l);
+    let tr = null, op = null;
+    const off = () => { if (tr) tr.off(); };
+    return {
+      move: (q, _, s) => { if (!tr && Math.hypot(s[0] - p[0], s[1] - p[1]) < 5) return; tr = tr || textTrial(h.l, h.op); op = { ...h.op, ...textTo(h, [q[0] - d[0], q[1] - d[1]]) }; tr.show(op); },
+      end: () => { off(); if (op) textSwap(h, op); else setTimeout(() => textDlg(null, h)); },
+      cancel: off
+    };
+  },
   ruler: d => {
     const s = cur();
     let R = S.ruler;
@@ -997,6 +1011,57 @@ const HAND = {
     return { cancel, move: p => { if (s.r === 'par') R.a = Math.atan2(p[1] - d[1], p[0] - d[0]); else Object.assign(R, makeRuler(s, p)); ovDirty = true; }, end: () => { end(); if (!old) toast('尺規已放好，換成筆刷就能使用。'); } };
   }
 };
+/* ---------- 重新編輯文字：新的文字放在原本那筆紀錄的位置，之後做過的移動與變形照樣套用 ---------- */
+let textMove = null;
+const m3 = (a, b) => [0, 3, 6].flatMap(r => [0, 1, 2].map(k => a[r] * b[k] + a[r + 1] * b[k + 3] + a[r + 2] * b[k + 6]));
+function textAt(d) {
+  const x = mk(1, 1).ctx, show = l => { for (; l; l = l.up) if (!l.m.v) return false; return true; }, ls = doc.order().reverse().filter(l => !l.m.fo && show(l)), c = layerOf(S.lay);
+  if (ls.includes(c)) ls.unshift(c);
+  for (const l of ls) for (let i = l.ops.length - 1; i >= 0; i--) {
+    const op = l.ops[i];
+    if (op.k !== 't' || op.u) continue;
+    const [bx, by, w, h] = textLay(x, op).box, mid = [bx + w / 2, by + h / 2];
+    let M = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    for (const o of l.ops.slice(i + 1)) {
+      if (o.u || !['xf', 'pf', 'clr'].includes(o.k) || (o.s && !x.isPointInPath(selPath(o.s), ...matPt(M, ...mid).slice(0, 2), 'evenodd'))) continue;
+      if (o.k === 'clr') { M = null; break; }
+      const m = o.k === 'pf' ? quadMat(o.r, o.q) : [o.m[0], o.m[2], o.m[4], o.m[1], o.m[3], o.m[5], 0, 0, 1];
+      if (m) M = m3(m, M);
+    }
+    if (!M) continue;
+    const q = [[bx, by], [bx + w, by], [bx + w, by + h], [bx, by + h]].map(p => matPt(M, ...p).slice(0, 2));
+    if (!inPoly(q, ...d)) continue;
+    const a = [0, 1].map(k => clamp(Math.floor(Math.min(...q.map(p => p[k]))), 0, [doc.w, doc.h][k] - 1)), b = [0, 1].map(k => clamp(Math.ceil(Math.max(...q.map(p => p[k]))), a[k] + 1, [doc.w, doc.h][k]));
+    if (l.cv.ctx.getImageData(...a, b[0] - a[0], b[1] - a[1]).data.some((v, k) => k % 4 === 3 && v)) return { l, op, M }; // 已經擦光的不算
+  }
+  return null;
+}
+function textTo(h, v) { // 畫面上移動 v 之後的定位點
+  const p = matPt(h.M, h.op.px, h.op.py), q = matPt(matInv(h.M), p[0] + v[0], p[1] + v[1]);
+  return { px: Math.round(q[0] * 10) / 10, py: Math.round(q[1] * 10) / 10 };
+}
+function textTrial(l, old) { // 即時預覽：把圖層重播到文字之前，換上新的文字，再接著重播後面的紀錄
+  const i = l.ops.indexOf(old), k = l.keys.filter(k => k.n <= i).pop(), A = mk(doc.w, doc.h), B = mk(doc.w, doc.h), run = (cv, ops) => { for (const o of ops) if (!o.u) doc.apply({ cv }, o); }, rest = l.ops.slice(i + 1).filter(o => !o.u), d = doc;
+  if (k) A.ctx.drawImage(k.c, 0, 0);
+  run(A, l.ops.slice(k ? k.n : 0, i));
+  let C = null, op = null, stale = false; // 後面若只是一般筆畫，先畫成一張疊上去就好
+  if (rest.every(o => !o.al && o.c !== '' && (o.k === 'f' || o.k === 't' || (o.k === 'b' && !o.b.er && (o.b.k === 'pen' || o.b.k === 'stamp'))))) { C = mk(doc.w, doc.h); run(C, rest); }
+  const make = () => { stale = false; B.ctx.clearRect(0, 0, d.w, d.h); B.ctx.drawImage(A, 0, 0); if (String(op.x).trim()) d.apply({ cv: B }, op); if (C) B.ctx.drawImage(C, 0, 0); else if (rest.length <= 40) run(B, rest); };
+  return {
+    show: o => { op = o; stale = true; doc.over = { l: l.id, draw: (c, r) => { if (stale) make(); blit(c, B, r); } }; doc.touch(); },
+    off: () => { if (doc === d) noPreview(); }
+  };
+}
+const textName = x => String(x).trim().split('\n')[0].slice(0, 12) || '文字';
+function textSwap({ l, op: old }, op) {
+  const n = bareOp(op), st = [], key = o => JSON.stringify(Object.entries(bareOp(o)).sort((a, b) => a[0] < b[0] ? -1 : 1));
+  if (key(n) === key(old)) return;
+  delete n.v; delete n.u;
+  setU(old.i, 1); st.push({ un: old.i });
+  if (String(op.x).trim()) commit(Object.assign(n, { i: opId(), t: old.t }), st);
+  if (l.m.n === textName(old.x) && textName(op.x) !== l.m.n) editMeta(l.id, { n: textName(op.x) }, st);
+  pushUndo(st); changed();
+}
 function lassoTool(d, done) {
   lasso = [d];
   return { fine: true, move: p => { const l = lasso[lasso.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 1.5 / S.v.z) lasso.push(p); ovDirty = true; }, end: () => { const l = lasso; lasso = null; if (l.length > 4) done(l); else if (S.tool === 'sel' && S.sel) setSel(null); }, cancel: () => { lasso = null; } };
