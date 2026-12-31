@@ -452,7 +452,27 @@ function boxBlur(d, w, h, r) {
   for (let i = 0; i < 2; i++) { pass(f, g, w, h, 4, w * 4); pass(g, f, h, w, w * 4, 4); }
   for (let i = 0; i < d.length; i += 4) { const a = f[i + 3] / 255; d[i + 3] = f[i + 3]; if (a > .002) { d[i] = f[i] / a; d[i + 1] = f[i + 1] / a; d[i + 2] = f[i + 2] / a; } }
 }
+/* 色調曲線：控制點 [x, y, x, y…]（0–255，x 遞增）→ 256 階對照表，用不會過衝的三次曲線連接 */
+function cleanCurve(p) {
+  const o = [];
+  if (Array.isArray(p)) for (let i = 0; i + 1 < p.length && o.length < 32; i += 2) { const x = Math.round(num(p[i], 0, 255, 0)), y = Math.round(num(p[i + 1], 0, 255, 0)); if (!o.length || x > o[o.length - 2]) o.push(x, y); }
+  return o.length < 4 ? [0, 0, 255, 255] : o;
+}
+function curveLut(p) {
+  const q = cleanCurve(p), n = q.length / 2, X = i => q[i * 2], Y = i => q[i * 2 + 1], s = [], m = [], o = new Uint8ClampedArray(256);
+  for (let i = 0; i < n - 1; i++) s.push((Y(i + 1) - Y(i)) / (X(i + 1) - X(i)));
+  for (let i = 0; i < n; i++) m.push(i === 0 ? s[0] : i === n - 1 ? s[n - 2] : s[i - 1] * s[i] <= 0 ? 0 : 2 * s[i - 1] * s[i] / (s[i - 1] + s[i]));
+  for (let x = 0, k = 0; x < 256; x++) {
+    if (x <= X(0)) { o[x] = Y(0); continue; }
+    if (x >= X(n - 1)) { o[x] = Y(n - 1); continue; }
+    while (x > X(k + 1)) k++;
+    const w = X(k + 1) - X(k), t = (x - X(k)) / w, a = t * t, b = a * t;
+    o[x] = (2 * b - 3 * a + 1) * Y(k) + (b - 2 * a + t) * w * m[k] + (3 * a - 2 * b) * Y(k + 1) + (b - a) * w * m[k + 1];
+  }
+  return o;
+}
 const FILTERS = {
+  curve: { n: '色調曲線', p: [] },
   hsl: { n: '色相・彩度・明度', p: [['色相', -180, 180, 0], ['彩度', -100, 100, 0], ['明度', -100, 100, 0]] },
   bc: { n: '亮度・對比度', p: [['亮度', -100, 100, 0], ['對比度', -100, 100, 0]] },
   lv: { n: '色調補償', p: [['陰影輸入', 0, 254, 0], ['中間調 ×100', 10, 400, 100], ['亮部輸入', 1, 255, 255]] },
@@ -472,6 +492,11 @@ function runFilter(im, k, v, seed) {
     const o = new Uint8ClampedArray(d);
     boxBlur(o, w, h, 1);
     for (let i = 0; i < N; i += 4) for (let c = 0; c < 3; c++) d[i + c] += (d[i + c] - o[i + c]) * v[0] / 50;
+    return;
+  }
+  if (k === 'curve') { // v：[RGB, 紅, 綠, 藍]
+    const [A, R, G, B] = [0, 1, 2, 3].map(i => curveLut(Array.isArray(v) ? v[i] : null)), L = [R, G, B].map(c => c.map(x => A[x]));
+    for (let i = 0; i < N; i += 4) if (d[i + 3]) { d[i] = L[0][d[i]]; d[i + 1] = L[1][d[i + 1]]; d[i + 2] = L[2][d[i + 2]]; }
     return;
   }
   const lut = new Uint8ClampedArray(256);
@@ -693,7 +718,7 @@ class Doc {
         this.release(t);
       } else if (op.k === 'fl' && FILTERS[op.n]) {
         const im = c.getImageData(0, 0, W, H);
-        runFilter(im, op.n, FILTERS[op.n].p.map((q, i) => num((op.v || [])[i], q[1], q[2], q[3])), hash(op.i));
+        runFilter(im, op.n, op.n === 'curve' ? op.fv : FILTERS[op.n].p.map((q, i) => num((op.fv || [])[i], q[1], q[2], q[3])), hash(op.i));
         const t = this.tmp();
         t.ctx.putImageData(im, 0, 0);
         if (op.s) c.clip(selPath(op.s), 'evenodd');
@@ -783,7 +808,7 @@ class Doc {
     if (live && (this.loading || this.known.has(op.i))) live.free();
     if (this.known.has(op.i)) return false;
     if (this.loading) { this.later.push(() => this.insert(op)); return true; }
-    this.known.set(op.i, op); this.ref(op);
+    this.known.set(op.i, fixOp(op)); this.ref(op);
     const l = this.layer(op.l), a = l.ops;
     if (l.pend) { if (live) live.free(); a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
     let n = a.length;
@@ -824,7 +849,7 @@ class Doc {
     });
   }
   async replay(ops, tick) {
-    for (const op of ops) if (!this.known.has(op.i)) { const l = this.layer(op.l); this.known.set(op.i, op); this.ref(op); l.ops.push(op); l.pend = true; }
+    for (const op of ops) if (!this.known.has(op.i)) { const l = this.layer(op.l); this.known.set(op.i, fixOp(op)); this.ref(op); l.ops.push(op); l.pend = true; }
     for (const l of this.layers.values()) if (l.pend) l.ops.sort((a, b) => opLess(a, b) ? -1 : 1);
     let done = 0, t0 = performance.now();
     for (const l of [...this.layers.values()]) {
@@ -977,12 +1002,19 @@ function cleanOp(o) {
   const q = Object.assign({}, o);
   for (const k in q) if (k[0] === '_') delete q[k];
   if (q.s && !okSel(q.s)) delete q.s;
+  fixOp(q);
   try {
     if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
     else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
     else if (!['f', 'clr', 'fl', 't', 'mg', 'am'].includes(q.k)) return null;
   } catch { return null; }
   return q;
+}
+/* 濾鏡參數以前存在 v，和復原的版本號撞名；載入舊紀錄時搬到 fv。已經被版本號蓋掉的參數維持原樣（畫面不變） */
+function fixOp(o) {
+  if (o.k === 'fl' && Array.isArray(o.v)) { if (!o.fv) o.fv = o.v; delete o.v; }
+  if (o.v !== undefined && typeof o.v !== 'number') o.v = 1;
+  return o;
 }
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 function cleanMeta(m) {

@@ -113,3 +113,5 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 /* 圖層蒙版 */
 .lay.hm{grid-template-columns:28px 40px 40px 1fr auto}
 .lay canvas.mc{cursor:pointer;touch-action:auto}.lay canvas.mc.on{outline:2px solid #ffd36b;outline-offset:0}.lay canvas.mc.off{opacity:.35}
+/* 色調曲線 */
+.cved{width:100%;max-width:276px;height:auto;display:block;margin:0 auto;touch-action:none;cursor:crosshair}

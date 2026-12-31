@@ -32,11 +32,53 @@ const pick1 = (opts, v, on) => h('select', { onchange: e => on && on(e.target.va
 const note = t => h('p', { style: { margin: 0, color: 'var(--dim)' } }, t);
 const PAPER = [['#ffffff', '白色'], ['#f6efe0', '米色'], ['#2b2d33', '深灰'], ['', '透明']];
 
+/* 色調曲線編輯器：點曲線新增控制點，拖出框外刪除 */
+function curveEd(v, im, on) {
+  const N = 256, P = 10, cv = h('canvas.cved', { width: N + P * 2, height: N + P * 2, 'aria-label': '色調曲線' }), c = cv.getContext('2d'), COL = ['#e8e8ea', '#ef6a5f', '#6cc26a', '#6fa0f0'];
+  const H = [0, 1, 2, 3].map(() => new Float64Array(256)), d = im.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { H[1][d[i]]++; H[2][d[i + 1]]++; H[3][d[i + 2]]++; H[0][Math.round(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2])]++; }
+  let ch = 0, drag = -1, gone = null;
+  const draw = () => {
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.translate(P, P);
+    c.fillStyle = '#1d1e21'; c.fillRect(0, 0, N, N);
+    const top = Math.max(1, ...[...H[ch]].sort((a, b) => b - a).slice(4, 5)); // 略過最高的幾階，避免大片同色壓扁其他部分
+    c.fillStyle = '#4a4d55'; H[ch].forEach((n, i) => { const y = Math.min(1, Math.sqrt(n / top)) * N; c.fillRect(i, N - y, 1, y); });
+    c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.beginPath(); for (let i = 1; i < 4; i++) { c.moveTo(i * 64 + .5, 0); c.lineTo(i * 64 + .5, N); c.moveTo(0, i * 64 + .5); c.lineTo(N, i * 64 + .5); } c.moveTo(0, N); c.lineTo(N, 0); c.stroke();
+    const L = curveLut(v[ch]); c.strokeStyle = COL[ch]; c.lineWidth = 2; c.beginPath(); L.forEach((y, x) => x ? c.lineTo(x, 255 - y) : c.moveTo(x, 255 - y)); c.stroke();
+    for (let i = 0; i < v[ch].length; i += 2) { c.beginPath(); c.arc(v[ch][i], 255 - v[ch][i + 1], 5, 0, 7); c.fillStyle = i === drag ? '#5b8fe0' : '#fff'; c.fill(); c.strokeStyle = '#17181a'; c.lineWidth = 1.5; c.stroke(); }
+  };
+  const at = e => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [(e.clientX - r.left) * k - P, 255 - ((e.clientY - r.top) * k - P)]; };
+  cv.onpointerdown = e => {
+    e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    const [x, y] = at(e), q = v[ch], R = e.pointerType === 'mouse' ? 12 : 22;
+    let best = R; drag = -1; gone = null;
+    for (let i = 0; i < q.length; i += 2) { const D = Math.hypot(q[i] - x, q[i + 1] - y); if (D < best) { best = D; drag = i; } }
+    if (drag < 0) {
+      const X = Math.round(clamp(x, 0, 255)); let i = 0;
+      while (i < q.length && q[i] < X) i += 2;
+      if (q.length >= 32 || q[i] === X) return;
+      q.splice(i, 0, X, Math.round(clamp(y, 0, 255))); drag = i;
+    }
+    draw(); on();
+  };
+  cv.onpointermove = e => {
+    if (drag < 0) return;
+    const [x, y] = at(e), q = v[ch], out = x < -30 || y < -30 || x > 285 || y > 285;
+    if (gone) { if (out) return; q.splice(drag, 0, ...gone); gone = null; }
+    const end = drag === 0 || drag === q.length - 2;
+    if (out && !end) { gone = q.splice(drag, 2); draw(); on(); return; }
+    q[drag] = Math.round(clamp(x, drag ? q[drag - 2] + 1 : 0, drag < q.length - 2 ? q[drag + 2] - 1 : 255)); q[drag + 1] = Math.round(clamp(y, 0, 255));
+    draw(); on();
+  };
+  cv.onpointerup = cv.onpointercancel = () => { drag = -1; gone = null; draw(); };
+  draw();
+  return [seg(['RGB', '紅', '綠', '藍'], 0, i => { ch = i; drag = -1; draw(); }), cv, note('點曲線新增控制點，拖到框外可刪除。'), h('button', { type: 'button', onclick: () => { v[ch] = [0, 0, 255, 255]; draw(); on(); } }, '重設這條曲線')];
+}
 function filterDlg(k) {
   const l = can();
   if (!l || T) return;
-  const F = FILTERS[k], v = F.p.map(p => p[3]), op = mkOp('fl', { n: k, v });
-  if (!F.p.length) { commit(op); return; }
+  const F = FILTERS[k], CU = k === 'curve', v = CU ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : F.p.map(p => p[3]), op = mkOp('fl', { n: k, fv: v });
+  if (!F.p.length && !CU) { commit(op); return; }
   const c = mk(doc.w, doc.h), base = l.cv.ctx.getImageData(0, 0, doc.w, doc.h), sel = S.sel;
   let ok = false, q = 0;
   const run = () => {
@@ -46,8 +88,9 @@ function filterDlg(k) {
     doc.touch();
   };
   run();
-  dlg(F.n, F.p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; cancelAnimationFrame(q); q = requestAnimationFrame(run); })), [['取消'], ['套用', () => { ok = true; }, 1]],
-    { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (ok) { op.t = tick(); commit(op); } } });
+  const later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  dlg(F.n, CU ? curveEd(v, base, later) : F.p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; later(); })), [['取消'], ['套用', () => { ok = true; }, 1]],
+    { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
 }
 function borderDlg() {
   if (!S.sel) { toast('請先建立選擇範圍。'); return; }
@@ -140,7 +183,7 @@ const full = () => document.fullscreenElement ? document.exitFullscreen() : docu
 const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); };
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
-  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], 0, ...['hsl', 'bc', 'lv', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length ? '…' : ''), () => filterDlg(k), { hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
+  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
@@ -520,7 +563,7 @@ function build() {
 
 /* ---------- 快速鍵 ---------- */
 const typing = e => e.target.closest && e.target.closest('input[type=text],input[type=number],textarea,select,.dlg');
-const KEYS = { z: undo, y: redo, a: allSel, d: deselect, i: () => filterDlg('inv'), t: () => startTransform(true), e: mergeDown, u: () => filterDlg('hsl'), s: () => exportAs('png'), o: roomsDlg, c: () => copy(), x: () => copy(true), 0: fit, 1: () => setView({ z: 1 }), '=': () => zoomAt(1.25), '+': () => zoomAt(1.25), '-': () => zoomAt(.8), Z: redo, I: invertSel, N: () => addLayer() };
+const KEYS = { m: () => filterDlg('curve'), z: undo, y: redo, a: allSel, d: deselect, i: () => filterDlg('inv'), t: () => startTransform(true), e: mergeDown, u: () => filterDlg('hsl'), s: () => exportAs('png'), o: roomsDlg, c: () => copy(), x: () => copy(true), 0: fit, 1: () => setView({ z: 1 }), '=': () => zoomAt(1.25), '+': () => zoomAt(1.25), '-': () => zoomAt(.8), Z: redo, I: invertSel, N: () => addLayer() };
 addEventListener('keydown', e => {
   if (typing(e) || !doc) return;
   const k = e.key.toLowerCase();
