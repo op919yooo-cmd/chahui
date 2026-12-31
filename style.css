@@ -84,3 +84,5 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 /* 左側：色環固定在底部，工具屬性自行捲動 */
 @media(min-height:700px) and (min-width:861px){#left{overflow:hidden}#span .subs{max-height:172px}#ppan{flex:1 1 90px;min-height:60px}#ppan>div{overflow-y:auto;min-height:0;align-content:start}#zpan .sizes{max-height:80px;overflow-y:auto}#kpan,#qpan,#zpan,#span{flex:none}}
 #tools .sw{position:sticky;bottom:0;background:var(--b1);box-shadow:0 -4px 6px var(--b1);z-index:1}
+/* 平板橫放高度較矮：尺寸用滑桿調整，空間留給工具屬性 */
+@media(min-height:700px) and (max-height:860px) and (min-width:861px){#zpan{display:none}#span .subs{max-height:136px}}

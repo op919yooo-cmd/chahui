@@ -2,3 +2,4 @@ signing/
 .claude/
 android/out/
 __pycache__/
+*.apk
