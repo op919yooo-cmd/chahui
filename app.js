@@ -568,7 +568,7 @@ function paint(d, e) {
     commit(op); histColor(op.c);
     return null;
   }
-  const st = new Stroke(doc, op, l.cv), a = { l: l.id, s: st }, pts = [], snap = snapper(...d), tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
+  const st = new Stroke(doc, op, l.cv), rev = l.rev, a = { l: l.id, s: st }, pts = [], snap = snapper(...d), tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
   let c = [d[0], d[1], pressure(e)], raw = c.slice(), s1 = c.slice(), s2 = c.slice(), last = e.timeStamp, sent = 0, at = 0, first = true, done = false, raw0 = raw;
   doc.active.add(a);
   const add = p => { const q = q4(p), n = pts.length; if (n && q[0] === pts[n - 3] && q[1] === pts[n - 2]) return; pts.push(...q); st.add(q[0] / 4, q[1] / 4, q[2] / 255); };
@@ -592,11 +592,13 @@ function paint(d, e) {
     x.beginPath(); x.moveTo(st.m[0], st.m[1]); x.quadraticCurveTo(st.l[0], st.l[1], raw[0], raw[1]); x.stroke();
     x.restore();
   };
-  const close = () => { done = true; tail = null; ovDirty = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); st.free(); };
+  const close = keep => { done = true; tail = null; ovDirty = true; st.flush(); doc.active.delete(a); if (!st.all.empty) doc.touch(st.all); if (!keep) st.free(); };
   const finish = () => {
     if (done) return;
     if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
-    close();
+    const live = !s.b.to && l.rev === rev; // 圖層沒被別人改過，就直接沿用畫好的結果
+    if (live) { st.end(); st.rev = rev; op._st = st; }
+    close(live);
     op.p = enc(pts, 3); op._p = pts; op.t = tick(); delete op._b;
     lastEnd = { l: l.id, p: pts.slice(-3) };
     commit(op); histColor(op.c);

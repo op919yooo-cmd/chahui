@@ -604,7 +604,7 @@ const BLEND_SET = new Set(BLENDS.map(b => b[0]));
 const opLess = (a, b) => a.t < b.t || (a.t === b.t && a.i < b.i);
 
 class Layer {
-  constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.m = null; this.rev = 0; }
+  constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.pre = []; this.m = null; this.rev = 0; }
 }
 class Doc {
   constructor(w, h, bg) {
@@ -626,12 +626,15 @@ class Doc {
   touch(r) { this.dirty.join(r || Rect.full(this.w, this.h)); }
 
   /* 套用單一操作到圖層 */
-  apply(l, op) {
-    const c = l.cv.ctx, W = this.w, H = this.h, full = { x: 0, y: 0, w: W, h: H };
+  /* live：剛畫完、可直接沿用的筆劃；keep：保留套用前的區塊，供快速復原 */
+  apply(l, op, live, keep) {
+    const c = l.cv.ctx, W = this.w, H = this.h;
+    if (keep && op.k !== 'b') this.keep(l, op, Rect.full(W, H));
     c.save();
     try {
       if (op.k === 'b') {
-        const s = runStroke(this, op, l.cv);
+        const s = live || runStroke(this, op, l.cv);
+        if (keep) this.keep(l, op, s.all);
         s.drawTo(c, s.all.int(W, H));
         s.free();
         return s.all;
@@ -689,7 +692,15 @@ class Doc {
     } catch (e) { console.warn('op 套用失敗', op.k, e); } finally { c.restore(); }
     return Rect.full(W, H);
   }
-  run(l, op) { const t = performance.now(), r = this.apply(l, op); l.cost = (l.cost || 0) + performance.now() - t; return r; }
+  keep(l, op, all) {
+    const r = all.empty ? { x: 0, y: 0, w: 0, h: 0 } : all.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null;
+    if (c) c.ctx.drawImage(l.cv, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    l.pre.push({ op, r, c, all: new Rect().join(all), n: r.w * r.h });
+    let sum = 0, i = l.pre.length; // 每個圖層最多約 3～6 張畫布的量
+    while (i && l.pre.length - i < 20 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
+    l.pre = l.pre.slice(i);
+  }
+  run(l, op, live, keep) { const t = performance.now(), r = this.apply(l, op, live, keep); l.cost = (l.cost || 0) + performance.now() - t; return r; }
   key(l) {
     const n = l.ops.length;
     if (n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
@@ -702,26 +713,32 @@ class Doc {
     l.keys = [...far, ...near];
   }
   rebuild(l, i) {
-    l.keys = l.keys.filter(k => k.n <= i);
+    l.keys = l.keys.filter(k => k.n <= i); l.pre = [];
     const k = l.keys[l.keys.length - 1], c = l.cv.ctx, rest = l.ops.slice(k ? k.n : 0);
     l.cost = 0;
     c.clearRect(0, 0, this.w, this.h);
     if (k) c.drawImage(k.c, 0, 0);
     l.ops = l.ops.slice(0, k ? k.n : 0);
-    for (const op of rest) { l.ops.push(op); if (!op.u) this.run(l, op); this.key(l); }
+    const alive = rest.map((o, j) => o.u ? -1 : j).filter(j => j >= 0), near = alive.length ? alive[Math.max(0, alive.length - 12)] : 0; // 最後幾步留下區塊紀錄，接著復原才會快
+    rest.forEach((op, j) => { l.ops.push(op); if (!op.u) this.run(l, op, null, j >= near); this.key(l); });
     l.rev++;
     this.touch();
   }
   build(l) { l.pend = false; l.keys = []; this.rebuild(l, 0); }
   insert(op) {
+    const live = op._st;
+    delete op._st;
+    if (live && (this.loading || this.known.has(op.i))) live.free();
     if (this.known.has(op.i)) return false;
     if (this.loading) { this.later.push(() => this.insert(op)); return true; }
     this.known.set(op.i, op);
     const l = this.layer(op.l), a = l.ops;
-    if (l.pend) { a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
+    if (l.pend) { if (live) live.free(); a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
     let n = a.length;
     while (n && opLess(op, a[n - 1])) n--;
-    if (n === a.length) { a.push(op); if (!op.u) this.touch(this.run(l, op)); this.key(l); l.rev++; }
+    const use = live && n === a.length && live.rev === l.rev && !op.u;
+    if (live && !use) live.free();
+    if (n === a.length) { a.push(op); if (!op.u) this.touch(this.run(l, op, use ? live : null, true)); this.key(l); l.rev++; }
     else { a.splice(n, 0, op); this.rebuild(l, n); }
     return true;
   }
@@ -733,7 +750,15 @@ class Doc {
     if (!!op.u === !!u) return;
     op.u = u ? 1 : 0;
     const l = this.layer(op.l);
-    if (!l.pend) this.rebuild(l, l.ops.indexOf(op));
+    if (l.pend) return;
+    const n = l.ops.indexOf(op), top = l.pre[l.pre.length - 1];
+    if ((op.u && !(top && top.op === op)) || !l.ops.slice(n + 1).every(o => o.u)) { this.rebuild(l, n); return; }
+    l.keys = l.keys.filter(k => k.n <= n); // 後面都已復原：只需還原或重畫這一步的區塊
+    if (op.u) {
+      l.pre.pop();
+      if (top.c) { const r = top.r, c = l.cv.ctx; c.clearRect(r.x, r.y, r.w, r.h); c.drawImage(top.c, r.x, r.y); this.touch(top.all); }
+    } else this.touch(this.run(l, op, null, true));
+    l.rev++;
   }
   load(ops, tick) { // 大量載入；期間收到的操作先排隊
     return this.chain = (this.chain || Promise.resolve()).then(async () => {
@@ -750,7 +775,7 @@ class Doc {
       if (l.m && l.m.del && ![...this.known.values()].some(o => o.k === 'mg' && o.fr === l.id)) continue; // 已刪除圖層延後重播
       if (l.ops.some(o => o.k === 'mg')) { this.build(l); continue; }
       const q = l.ops;
-      l.ops = []; l.keys = []; l.cv.ctx.clearRect(0, 0, this.w, this.h);
+      l.ops = []; l.keys = []; l.pre = []; l.cv.ctx.clearRect(0, 0, this.w, this.h);
       for (let i = 0; i < q.length; i++) {
         l.ops.push(q[i]);
         if (!q[i].u) this.run(l, q[i]);
