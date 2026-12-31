@@ -151,7 +151,7 @@ function renameDlg(id) {
   n.select();
 }
 function keysDlg() {
-  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
+  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Shift + L', '暫停或啟用尺規'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
@@ -180,14 +180,15 @@ function replayDlg() {
 /* ---------- 選單與命令列 ---------- */
 const flipView = () => setView({ f: -S.v.f, r: -S.v.r });
 const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => toast('這個裝置不支援全螢幕。'));
-const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); };
+const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); };
+const snapRuler = () => { const R = S.ruler; if (!R) { toast('還沒有放尺規。'); return; } R.off = R.off ? 0 : 1; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); toast(R.off ? '尺規已暫停，可以自由畫。' : '尺規已啟用。', 1400); };
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
-  '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
+  '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
   '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
 };
@@ -205,7 +206,7 @@ const CMD = [
   ['undo', '復原', 'M8 5 4 9l4 4M4 9h9.5a5.5 5.5 0 0 1 0 11H8', undo], ['redo', '重做', 'M16 5l4 4-4 4M20 9h-9.5a5.5 5.5 0 0 0 0 11H16', redo], 0,
   ['clear', '清除圖層', 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13', clearLayer], ['xf', '放大・縮小・旋轉', 'M6 6h12v12H6zM4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z', () => startTransform(true)], 0,
   ['desel', '取消選擇', 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M9 9l6 6M15 9l-6 6', deselect], ['inv', '反轉選擇範圍', 'M4 4h16v16H4zM9 9h6v6H9zM4 4l5 5M20 4l-5 5M4 20l5-5M20 20l-5-5', invertSel], 0,
-  ['fit', '全頁顯示', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', fit], ['flip', '左右反轉顯示', 'M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z', flipView], ['sym', '左右對稱尺', 'M12 3v18M8.5 7C5 8 4 11 5.5 16M15.5 7c3.5 1 4.5 4 3 9', () => { if (S.ruler) noRuler(); else { S.ruler = { t: 'sym', c: 1, x: doc.w / 2, y: doc.h / 2, a: 0 }; ovDirty = true; syncCmd(); } }],
+  ['fit', '全頁顯示', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', fit], ['flip', '左右反轉顯示', 'M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z', flipView], ['sym', '左右對稱尺', 'M12 3v18M8.5 7C5 8 4 11 5.5 16M15.5 7c3.5 1 4.5 4 3 9', () => { if (S.ruler) noRuler(); else { S.ruler = { t: 'sym', c: 1, x: doc.w / 2, y: doc.h / 2, a: 0 }; ovDirty = true; syncCmd(); saveRuler(); } }],
   ['ref', '參考圖視窗（Shift+R）', 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15.500 9.500h.01', () => refToggle()]
 ];
 function syncCmd() {
@@ -213,7 +214,7 @@ function syncCmd() {
   if (!b('undo')) return;
   b('undo').disabled = !S.undo.length; b('redo').disabled = !S.redo.length;
   b('desel').disabled = b('inv').disabled = !S.sel; b('sym').classList.toggle('on', !!S.ruler);
-  $('#status').children[1].textContent = S.ruler ? '尺規使用中' : S.sel ? '選取範圍使用中' : '';
+  $('#status').children[1].textContent = S.ruler ? (S.ruler.off ? '尺規已暫停' : '尺規使用中') : S.sel ? '選取範圍使用中' : '';
 }
 
 /* ---------- 選取範圍啟動列 ---------- */
@@ -377,7 +378,13 @@ function propsUI() {
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
   if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字。'));
-  if (t === 'ruler') out.push(note('在畫布上點一下放置尺規，拖曳調整位置或角度。'), h('button', { onclick: noRuler }, '移除尺規'));
+  if (t === 'ruler') {
+    const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
+    if (V.length > 1) out.push(slider('消失點距離', 20, 1000, Math.round((V[1][0] - V[0][0]) / 2 / doc.w * 100), re(v => { const m = (R.v[0][0] + R.v[1][0]) / 2, w = doc.w * v / 100; R.v[0][0] = m - w; R.v[1][0] = m + w; }), { log: 1 }));
+    if (V.length > 2) out.push(slider('上下消失點', 50, 1000, Math.round(Math.abs(V[2][1] - V[0][1]) / doc.h * 100), re(v => { R.v[2][1] = R.v[0][1] + (R.v[2][1] < R.v[0][1] ? -1 : 1) * doc.h * v / 100; }), { log: 1 }), check('仰視（消失點在上方）', V[2][1] < V[0][1], re(() => { R.v[2][1] = 2 * R.v[0][1] - R.v[2][1]; })));
+    out.push(note(s.r === 'per' ? '點畫布放置視平線，拖曳圓點調整消失點。畫線時會自動沿著最接近的方向。' : '在畫布上點一下放置尺規，拖曳圓點可以移動它。'));
+    if (R) out.push(check('吸附到尺規', !R.off, () => snapRuler()), h('button', { onclick: noRuler }, '移除尺規'));
+  }
   if (t === 'move') out.push(check('點畫面選取圖層', O.auto, sv(v => { O.auto = v; })), note('拖曳移動目前圖層或選取範圍。勾選後，點到哪個圖層就選取並移動它。'));
   const tip = { hand: '拖曳移動或旋轉畫布。', zoom: '點擊或左右拖曳來縮放。', eye: '點畫布取得顏色。', grad: '在畫布上拖曳漸層方向。', fill: '沿著要填滿的區域圈一圈。' }[t];
   if (!out.length && tip) out.push(note(tip));
@@ -766,6 +773,7 @@ addEventListener('keydown', e => {
   if (T && T.box && (k === 'enter' || k === 'escape')) endTransform(k === 'enter');
   else if (e.ctrlKey || e.metaKey) { const f = KEYS[e.shiftKey && k.length === 1 && k >= 'a' ? k.toUpperCase() : k]; if (f) f(); else hit = false; }
   else if (e.shiftKey && !e.altKey && k === 'r') { if (!e.repeat) refToggle(); }
+  else if (e.shiftKey && !e.altKey && k === 'l') { if (!e.repeat) snapRuler(); }
   else if (k === ' ') { space = true; view.style.cursor = 'grab'; ovDirty = true; }
   else if (k === '[' || k === ']') sizeStep(k === ']' ? 1 : -1);
   else if (e.repeat && k.length === 1 && k >= 'a' && k <= 'z') hit = true;

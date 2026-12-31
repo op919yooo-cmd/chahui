@@ -56,7 +56,7 @@ const TOOLS = [
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
   { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
-  { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '集中線尺（透視）', r: 'van' }] }
+  { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
 const TOOL = Object.fromEntries(TOOLS.map(t => [t.id, t]));
 const PRESET = JSON.stringify(TOOLS.map(t => t.subs));
@@ -211,7 +211,7 @@ async function openRoom(id, init) {
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
   const [, , w, hh] = CODE.exec(id);
   doc = new Doc(+w, +hh, '#ffffff');
-  Object.assign(S, { mk: false, ms: null, sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
+  Object.assign(S, { mk: false, ms: null, sel: null, undo: [], redo: [], ruler: loadRuler(id), lay: 'l1' });
   metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
   room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
   doc.layer('l1').m = cleanMeta({ n: '圖層 1', o: 1 });
@@ -444,14 +444,17 @@ function drawOver(now) {
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
   if (S.ruler) {
     inView();
-    const R = S.ruler, o = toScreen(R.x, R.y), L = 4000;
-    c.strokeStyle = '#b07be0'; c.lineWidth = 1.2; c.beginPath();
+    const R = S.ruler, o = toScreen(R.x, R.y), L = 4000, hue = R.off ? '#8f8f98' : '#b07be0';
+    c.strokeStyle = hue; c.lineWidth = 1.2; c.beginPath();
     const ray = (a, b) => { const e = [Math.cos(a) * L, Math.sin(a) * L]; c.moveTo(...(b ? toScreen(R.x - e[0], R.y - e[1]) : o)); c.lineTo(...toScreen(R.x + e[0], R.y + e[1])); };
     if (R.t === 'sym') for (let i = 0; i < R.c; i++) ray(Math.PI / 2 + i * Math.PI / R.c, true);
     else if (R.t === 'rot') for (let i = 0; i < R.c; i++) ray(i * Math.PI * 2 / R.c - Math.PI / 2);
     else if (R.t === 'par') ray(R.a, true);
+    else if (R.t === 'cir') { const g = Math.max(doc.w, doc.h) / 10; for (let i = 1; i < 12; i++) { c.moveTo(o[0] + g * i * S.v.z, o[1]); c.arc(...o, g * i * S.v.z, 0, 7); } }
+    else if (R.t === 'per') drawPersp(c, R);
     else for (let i = 0; i < 24; i++) ray(i * Math.PI / 12);
-    c.stroke(); c.fillStyle = '#b07be0'; c.beginPath(); c.arc(...o, 5, 0, 7); c.fill();
+    c.stroke(); c.fillStyle = hue;
+    for (const p of rulerDots(R)) { const q = toScreen(...p); c.beginPath(); c.arc(...q, S.tool === 'ruler' ? 7 : 4, 0, 7); c.fill(); if (S.tool === 'ruler') { c.strokeStyle = '#fff'; c.stroke(); } }
   }
   const ants = (stroke, off) => { const u = 5 / S.v.z; c.lineWidth = 1.2 / S.v.z; c.strokeStyle = '#fff'; stroke(); c.setLineDash([u, u]); c.lineDashOffset = off; c.strokeStyle = '#111'; stroke(); c.setLineDash([]); };
   launchUI();
@@ -594,14 +597,65 @@ function pick(d) {
   return { move: f, end: () => histColor(color()) };
 }
 
-/* 尺規吸附 */
+/* 尺規 */
+const rulerDots = R => R.t === 'per' ? R.v : [[R.x, R.y]]; // 可以拖曳的點
+function drawPersp(c, R) {
+  const line = (p, q) => { c.moveTo(...toScreen(...p)); c.lineTo(...toScreen(...q)); }, far = 3 * (doc.w + doc.h);
+  const y = R.v[0][1], xs = R.v.slice(0, 2).map(p => p[0]).concat(0, doc.w);
+  c.save(); c.globalAlpha = .45;
+  R.v.forEach(v => {
+    const cs = [[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h]], inPage = v[0] >= 0 && v[1] >= 0 && v[0] <= doc.w && v[1] <= doc.h;
+    if (inPage) { for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; line(v, [v[0] + Math.cos(a) * far, v[1] + Math.sin(a) * far]); } return; }
+    const m = Math.atan2(doc.h / 2 - v[1], doc.w / 2 - v[0]), as = cs.map(p => { const a = Math.atan2(p[1] - v[1], p[0] - v[0]) - m; return Math.atan2(Math.sin(a), Math.cos(a)); }), lo = Math.min(...as), hi = Math.max(...as), r = Math.hypot(doc.w / 2 - v[0], doc.h / 2 - v[1]) + doc.w + doc.h; // 消失點在畫面外：只畫經過頁面的線
+    for (let i = 0; i <= 12; i++) { const a = m + lo + (hi - lo) * i / 12; line(v, [v[0] + Math.cos(a) * r, v[1] + Math.sin(a) * r]); }
+  });
+  c.stroke(); c.restore(); c.beginPath();
+  line([Math.min(...xs), y], [Math.max(...xs), y]); // 視平線
+}
+function makeRuler(s, d) {
+  const R = { t: s.r, c: s.c, x: d[0], y: d[1], a: 0 }, w = doc.w * .9;
+  if (s.r === 'per') R.v = s.c === 1 ? [[d[0], d[1]]] : [[d[0] - w, d[1]], [d[0] + w, d[1]], ...(s.c === 3 ? [[d[0], d[1] + doc.h * 2]] : [])];
+  return R;
+}
+function saveRuler() { // 每件作品各自記住尺規（只存在自己的裝置）
+  const o = ls.get('rulers', {}), k = code;
+  delete o[k];
+  if (S.ruler) o[k] = S.ruler;
+  const ks = Object.keys(o); for (const q of ks.slice(0, Math.max(0, ks.length - 20))) delete o[q];
+  ls.set('rulers', o);
+}
+function loadRuler(id) {
+  const R = ls.get('rulers', {})[id], n = v => typeof v === 'number' && isFinite(v);
+  if (!R || !['sym', 'rot', 'par', 'van', 'cir', 'per'].includes(R.t) || !n(R.x) || !n(R.y)) return null;
+  return R.t === 'per' && !(Array.isArray(R.v) && R.v.length && R.v.every(p => Array.isArray(p) && n(p[0]) && n(p[1]))) ? null : R;
+}
 function snapper(x0, y0) {
   const R = S.ruler;
-  if (!R || (R.t !== 'par' && R.t !== 'van')) return null;
+  if (!R || R.off || R.t === 'sym' || R.t === 'rot') return null;
+  if (R.t === 'cir') {
+    const r = Math.hypot(x0 - R.x, y0 - R.y);
+    return (x, y) => { const d = Math.hypot(x - R.x, y - R.y); return d < .01 ? [x0, y0] : [R.x + (x - R.x) * r / d, R.y + (y - R.y) * r / d]; };
+  }
+  if (R.t === 'per') { // 先看筆往哪裡走，再決定沿著哪個消失點（或水平、垂直）畫
+    const as = R.v.filter(v => Math.hypot(v[0] - x0, v[1] - y0) > 1).map(v => Math.atan2(v[1] - y0, v[0] - x0));
+    if (R.v.length < 3) as.push(Math.PI / 2);
+    if (R.v.length < 2) as.push(0);
+    let u = null;
+    return (x, y) => {
+      const dx = x - x0, dy = y - y0, len = Math.hypot(dx, dy);
+      if (!u) {
+        if (len * S.v.z < 7) return [x0, y0];
+        const a = as.reduce((p, q) => Math.abs(Math.cos(q) * dx + Math.sin(q) * dy) > Math.abs(Math.cos(p) * dx + Math.sin(p) * dy) ? q : p);
+        u = [Math.cos(a), Math.sin(a)];
+      }
+      const k = dx * u[0] + dy * u[1];
+      return [x0 + k * u[0], y0 + k * u[1]];
+    };
+  }
   const a = R.t === 'par' ? R.a : Math.atan2(y0 - R.y, x0 - R.x), c = Math.cos(a), s = Math.sin(a);
   return (x, y) => { const k = (x - x0) * c + (y - y0) * s; return [x0 + k * c, y0 + k * s]; };
 }
-const sym = () => { const R = S.ruler; return R && (R.t === 'sym' || R.t === 'rot') ? { y: { n: R.c, m: R.t === 'sym' ? 1 : 0, x: Math.round(R.x), y: Math.round(R.y) } } : {}; };
+const sym = () => { const R = S.ruler; return R && !R.off && (R.t === 'sym' || R.t === 'rot') ? { y: { n: R.c, m: R.t === 'sym' ? 1 : 0, x: Math.round(R.x), y: Math.round(R.y) } } : {}; };
 const q4 = p => [Math.round(p[0] * 4), Math.round(p[1] * 4), Math.round(p[2] * 255)];
 let lastEnd = null;
 
@@ -617,7 +671,7 @@ function paint(d, e) {
     commit(op); if (op.l === S.lay) histColor(op.c);
     return null;
   }
-  const st = new Stroke(doc, op, l.cv), rev = l.rev, a = { l: l.id, s: st }, pts = [], snap = snapper(...d), tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
+  const st = new Stroke(doc, op, l.cv), rev = l.rev, a = { l: l.id, s: st }, pts = [], snap = snapper(...d), arc = snap && S.ruler.t === 'cir', tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
   let c = [d[0], d[1], pressure(e)], raw = c.slice(), s1 = c.slice(), s2 = c.slice(), last = e.timeStamp, sent = 0, at = 0, first = true, done = false, raw0 = raw;
   doc.active.add(a);
   const add = p => { const q = q4(p), n = pts.length; if (n && q[0] === pts[n - 3] && q[1] === pts[n - 2]) return; pts.push(...q); st.add(q[0] / 4, q[1] / 4, q[2] / 255); };
@@ -631,6 +685,7 @@ function paint(d, e) {
   const smooth = (k, g = .5) => { // 兩段平滑相減補償落後量，曲線才不會往內縮
     for (let i = 0; i < 3; i++) { const q = i < 2 ? k : Math.max(k, .4); s1[i] += (raw[i] - s1[i]) * q; s2[i] += (s1[i] - s2[i]) * q; }
     c = [s1[0] + (s1[0] - s2[0]) * g, s1[1] + (s1[1] - s2[1]) * g, s1[2]];
+    if (arc) { const q = snap(c[0], c[1]); c[0] = q[0]; c[1] = q[1]; } // 同心圓：平滑後再貼回圓弧
   };
   add(c); flush(true);
   if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y && l.id === S.lay && !l.m.tn) tail = () => { // 尚未定稿的尾段，直接接到筆尖
@@ -763,9 +818,21 @@ const HAND = {
   text: d => { if (can()) setTimeout(() => textDlg(d)); return null; },
   ruler: d => {
     const s = cur();
-    S.ruler = { t: s.r, c: s.c, x: d[0], y: d[1], a: 0 };
+    let R = S.ruler;
+    const i = R ? rulerDots(R).findIndex(p => Math.hypot(p[0] - d[0], p[1] - d[1]) * S.v.z < 22) : -1, same = R && R.t === 'per' && s.r === 'per' && s.c === R.v.length, old = R && JSON.stringify(R);
+    const end = () => { saveRuler(); propsUI(); }, cancel = () => { S.ruler = old ? JSON.parse(old) : null; ovDirty = true; syncCmd(); };
+    if (i >= 0 || same) { // 調整放好的尺規：拖曳圓點，或拖曳空白處移動整組透視
+      const b = JSON.parse(old);
+      return { end, cancel, move: p => {
+        const x = p[0] - d[0], y = p[1] - d[1];
+        if (R.t !== 'per') { R.x = b.x + x; R.y = b.y + y; }
+        else { R.v = b.v.map((v, k) => i < 0 || k === i ? [v[0] + x, v[1] + y] : k < 2 && i < 2 ? [v[0], v[1] + y] : v); R.x = b.x; R.y = R.v[0][1]; } // 左右消失點都在視平線上
+        ovDirty = true;
+      } };
+    }
+    R = S.ruler = makeRuler(s, d);
     syncCmd();
-    return { move: p => { if (s.r === 'par') S.ruler.a = Math.atan2(p[1] - d[1], p[0] - d[0]); else { S.ruler.x = p[0]; S.ruler.y = p[1]; } ovDirty = true; }, end: () => toast('尺規已放好，換成筆刷就能使用。') };
+    return { cancel, move: p => { if (s.r === 'par') R.a = Math.atan2(p[1] - d[1], p[0] - d[0]); else Object.assign(R, makeRuler(s, p)); ovDirty = true; }, end: () => { end(); if (!old) toast('尺規已放好，換成筆刷就能使用。'); } };
   }
 };
 function lassoTool(d, done) {
