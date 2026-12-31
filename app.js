@@ -108,9 +108,18 @@ const layerOf = id => { const l = doc.layers.get(id); return l && l.m && !l.m.de
 /* ---------- 操作送出、復原 ---------- */
 function pushUndo(steps) { S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
 const opId = () => SESS + '.' + (++S.seq);
+const editMask = () => { if (!S.mk) return null; const l = layerOf(S.lay); doc.tree(); return l && l.mask; }; // 正在編輯的蒙版
 function mkOp(k, o) {
-  const l = layerOf(S.lay), op = { i: opId(), t: tick(), l: S.lay, k, ...o };
+  const l = layerOf(S.lay), M = editMask(), op = { i: opId(), t: tick(), l: M ? M.id : S.lay, k, ...o };
   if (S.sel) op.s = S.sel;
+  if (M) { // 蒙版：畫上顏色＝顯示，橡皮擦或透明色＝隱藏
+    const hide = '#000000';
+    if (k === 'b') { const w = op.b.k === 'blur' || op.b.k === 'smudge'; if (op.b.er) { op.b = { ...op.b }; delete op.b.er; op.c = hide; } else if (!w) op.c = op.c === '' ? hide : ''; }
+    else if (k === 'clr') Object.assign(op, { k: 'f', c: hide, f: [pageRect()] });
+    else if (k === 'g') { op.c = ''; delete op.c1; }
+    else if (k === 'f' || k === 't') op.c = op.c === '' ? hide : '';
+    return op;
+  }
   if (l && l.m.al && !['xf', 'fl', 'clr'].includes(k)) op.al = 1;
   return op;
 }
@@ -192,7 +201,7 @@ async function openRoom(id, init) {
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
   const [, , w, hh] = CODE.exec(id);
   doc = new Doc(+w, +hh, '#ffffff');
-  Object.assign(S, { sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
+  Object.assign(S, { mk: false, sel: null, undo: [], redo: [], ruler: null, lay: 'l1' });
   metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
   room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
   doc.layer('l1').m = cleanMeta({ n: '圖層 1', o: 1 });
@@ -469,12 +478,13 @@ function can() {
   if (doc.loading) return null;
   const l = layerOf(S.lay);
   if (!l) { toast('請先選擇或新增圖層。'); return null; }
-  if (l.m.fo) { toast('資料夾不能直接作畫，請選擇裡面的圖層。'); return null; }
+  const M = editMask();
+  if (l.m.fo && !M) { toast('資料夾不能直接作畫，請選擇裡面的圖層。'); return null; }
   doc.tree();
   for (let p = l.up; p; p = p.up) if (p.m.lk || p.m.v === 0) { toast('所在的資料夾「' + p.m.n + '」' + (p.m.lk ? '已鎖定。' : '是隱藏的，請先顯示。')); return null; }
   if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return null; }
   if (l.m.v === 0) { toast('「' + l.m.n + '」是隱藏的，請先顯示圖層。'); return null; }
-  return l;
+  return M || l;
 }
 view.addEventListener('pointerdown', e => {
   if (!doc || e.target.closest('#tbar,#load,#slb')) return;
@@ -575,7 +585,7 @@ function paint(d, e) {
   if (e.shiftKey && lastEnd && lastEnd.l === l.id) { // Shift：從上一點拉直線
     const q = q4([...d, pressure(e)]);
     op.sh = 1; op.p = enc([...lastEnd.p, ...q], 3); lastEnd.p = q;
-    commit(op); histColor(op.c);
+    commit(op); if (op.l === S.lay) histColor(op.c);
     return null;
   }
   const st = new Stroke(doc, op, l.cv), rev = l.rev, a = { l: l.id, s: st }, pts = [], snap = snapper(...d), tau = 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
@@ -594,7 +604,7 @@ function paint(d, e) {
     c = [s1[0] + (s1[0] - s2[0]) * g, s1[1] + (s1[1] - s2[1]) * g, s1[2]];
   };
   add(c); flush(true);
-  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y) tail = () => { // 尚未定稿的尾段，直接接到筆尖
+  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y && l.id === S.lay) tail = () => { // 尚未定稿的尾段，直接接到筆尖
     const w = p => Math.max(.35, s.b.sz * (1 - s.b.ps + s.b.ps * p)) * (s.b.ti ? clamp(st.len / s.b.ti, 0, 1) : 1), x = ov;
     x.save();
     if (op.s) x.clip(selPath(op.s), 'evenodd');
@@ -611,7 +621,7 @@ function paint(d, e) {
     close(live);
     op.p = enc(pts, 3); op._p = pts; op.t = tick(); delete op._b;
     lastEnd = { l: l.id, p: pts.slice(-3) };
-    commit(op); histColor(op.c);
+    commit(op); if (op.l === S.lay) histColor(op.c);
   };
   return {
     fine: true,
@@ -640,8 +650,10 @@ function preview(ops) {
   const l = layerOf(ops[0].l);
   if (!pvc || pvc.width !== doc.w || pvc.height !== doc.h) pvc = mk(doc.w, doc.h);
   pvc.ctx.clearRect(0, 0, doc.w, doc.h);
+  const whole = ops.some(o => o.c === ''); // 擦除類要連同原內容一起預覽
+  if (whole) pvc.ctx.drawImage(l.cv, 0, 0);
   for (const op of ops) { const o = { ...op }; delete o.al; doc.apply({ cv: pvc }, o); }
-  doc.over = { l: l.id, draw: (c, r) => { blit(c, l.cv, r); blit(c, pvc, r); } };
+  doc.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
   doc.touch();
 }
 const noPreview = () => { doc.over = null; doc.touch(); };
@@ -742,10 +754,13 @@ function startTransform(box) {
   if (!l) return false;
   const b = bounds(l.cv, S.sel);
   if (!b) { toast('這個圖層（或選取範圍）沒有內容。'); return false; }
-  const base = mk(doc.w, doc.h), x = base.ctx;
-  if (S.sel) { x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
-  T = { l: l.id, b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
-  doc.over = { l: l.id, draw: (c, r) => { blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(b.cut, 0, 0); c.restore(); } };
+  const part = (l, b) => { // 不動的部分 + 變形中的部分
+    const base = mk(doc.w, doc.h), x = base.ctx;
+    if (S.sel) { x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
+    return { l: l.id, draw: (c, r) => { blit(c, base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(b.cut, 0, 0); c.restore(); } };
+  }, mb = l.mask && !l.m.mo ? bounds(l.mask.cv, S.sel) : null; // 圖層與蒙版連動
+  T = { l: l.id, k: mb ? l.mask.id : null, b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0 };
+  doc.over = { ...part(l, b), also: mb ? part(l.mask, mb) : null };
   const upd = p => { Object.assign(T, p); doc.touch(); ovDirty = true; };
   upd({});
   if (box) {
@@ -776,12 +791,13 @@ function dragTransform(p) {
 }
 function endTransform(ok) {
   if (!T) return;
-  const id = T.l, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
+  const id = T.l, kid = T.k, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
   T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
   if (!ok || same) return;
   const op = mkOp('xf', { m }), st = [];
   op.l = id;
   commit(op, st);
+  if (kid) commit({ ...op, i: opId(), t: tick(), l: kid }, st);
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
     st.push({ sa: S.sel, sb }); S.sel = sb;
@@ -824,7 +840,7 @@ async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一�
 }
 let clip = null;
 function copy(cut, quiet) {
-  const l = layerOf(S.lay), b = l && bounds(l.cv, S.sel);
+  const l = layerOf(S.lay), b = l && bounds((doc.tree(), l.mask) && l.mask.m.v ? doc.src(l, { x: 0, y: 0, w: doc.w, h: doc.h }) : l.cv, S.sel);
   if (!b) { toast('沒有可以複製的內容。'); return; }
   const c = mk(b.w, b.h); c.ctx.drawImage(b.cut, -b.x, -b.y);
   clip = { c, x: b.x, y: b.y };
@@ -859,7 +875,7 @@ function makeLayer(meta, st) { // 加在目前圖層上方；目前是資料夾�
   putMeta(id, m);
   const s = { l: id, a: { ...m, del: 1 }, b: m };
   if (st) st.push(s); else pushUndo([s]);
-  S.lay = id; layersUI();
+  S.mk = false; S.lay = id; layersUI();
   return id;
 }
 const addLayer = (n, st) => makeLayer({ n: n || '圖層 ' + (doc.layers.size + 1) }, st);
@@ -871,12 +887,13 @@ function addFolder(wrap) {
 function delLayer() {
   const l = layerOf(S.lay), gone = [l, ...(l.m.fo ? inside(l.id) : [])], o = doc.order(), i = o.indexOf(l), left = o.filter(k => !gone.includes(k)), st = [];
   if (!left.some(k => !k.m.fo)) { toast('至少要保留一個圖層。'); return; }
-  S.lay = (o.slice(0, i).reverse().find(k => left.includes(k)) || left[0]).id;
+  S.mk = false; S.lay = (o.slice(0, i).reverse().find(k => left.includes(k)) || left[0]).id;
   gone.forEach(k => editMeta(k.id, { del: 1 }, st));
   pushUndo(st);
 }
 function dupLayer() {
   const l = layerOf(S.lay), st = [], copyInto = (src, id) => {
+    if (src.mask) { const n = 'L' + rid(9), m = { ...src.mask.m, mo: id }, k = src.mask; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
     for (const o of src.ops.filter(o => !o.u)) { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
     for (const k of src.m.fo ? kidsOf(src.id).slice() : []) { const n = 'L' + rid(9), m = { ...k.m, pa: id }; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
   };
@@ -884,7 +901,7 @@ function dupLayer() {
   const o = kidsOf((doc.tree(), l.up) ? l.up.id : ''), up = o[o.indexOf(l) + 1], id = 'L' + rid(9), m = { ...l.m, n: l.m.n + ' 的複製', o: up ? (l.m.o + up.m.o) / 2 : l.m.o + 1 };
   putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
   copyInto(l, id);
-  S.lay = id; pushUndo(st); layersUI();
+  S.mk = false; S.lay = id; pushUndo(st); layersUI();
 }
 async function mergeDown() {
   const a = layerOf(S.lay), st = [];
@@ -892,8 +909,9 @@ async function mergeDown() {
   const o = kidsOf((doc.tree(), a.up) ? a.up.id : ''), b = o[o.indexOf(a) - 1];
   if (!b || b.m.fo) { toast(b ? '下方是資料夾，請先合併資料夾。' : '下方沒有可以合併的圖層。'); return; }
   if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
-  if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
-  S.lay = b.id;
+  if (b.mask) bakeMask(b, st);
+  if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, ...(a.mask && a.mask.m.v ? { ma: a.mask.id } : {}), a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
+  S.mk = false; S.lay = b.id;
   editMeta(a.id, { del: 1 }, st);
   pushUndo(st);
 }
@@ -901,6 +919,7 @@ async function mergeFolder(f) { // 把資料夾的內容合成一個圖層
   const d = doc, all = inside(f.id), full = { x: 0, y: 0, w: doc.w, h: doc.h }, c = mk(doc.w, doc.h), st = [];
   if (f.m.lk || all.some(l => l.m.lk)) { toast('資料夾裡有鎖定的圖層。'); return; }
   doc.paintGroup(c.ctx, full, null, doc.tree(), f.id, 1);
+  if (f.mask && f.mask.m.v) doc.cutMask(c, f.mask, full);
   const b = bounds(c, null), m = { ...f.m, fo: 0, b: gco(f.m.b) }, id = 'L' + rid(9);
   let op = null;
   if (b) {
@@ -912,10 +931,34 @@ async function mergeFolder(f) { // 把資料夾的內容合成一個圖層
   const n = cleanMeta(m);
   putMeta(id, n); st.push({ l: id, a: { ...n, del: 1 }, b: n });
   if (op) commit(op, st);
-  S.lay = id;
+  S.mk = false; S.lay = id;
   [f, ...all].forEach(l => editMeta(l.id, { del: 1 }, st));
   pushUndo(st); layersUI();
 }
+/* 圖層蒙版 */
+function addMask(inside) {
+  const l = layerOf(S.lay), st = [], id = 'M' + rid(9), m = cleanMeta({ n: '蒙版', mo: l.id });
+  doc.tree();
+  if (l.mask) { toast('這個圖層已經有蒙版了。'); S.mk = true; layersUI(); return; }
+  if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return; }
+  putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
+  if (S.sel) { // 預設隱藏選擇範圍外
+    commit({ i: opId(), t: tick(), l: id, k: 'f', c: '#000000', f: inside ? S.sel : [pageRect(), ...S.sel] }, st);
+    st.push({ sa: S.sel, sb: null }); S.sel = null; ovDirty = true;
+  }
+  S.mk = true; pushUndo(st); layersUI();
+}
+function bakeMask(l, st) { const k = l.mask; if (k.m.v) commit({ i: opId(), t: tick(), l: l.id, k: 'am', ma: k.id }, st); editMeta(k.id, { del: 1 }, st); }
+function dropMask(bake) {
+  const l = layerOf(S.lay), st = [];
+  doc.tree();
+  if (!l.mask) { toast('這個圖層沒有蒙版。'); return; }
+  if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return; }
+  if (bake && l.m.fo) { toast('資料夾的蒙版不能套用，可以改用合併資料夾。'); return; }
+  if (bake) bakeMask(l, st); else editMeta(l.mask.id, { del: 1 }, st);
+  S.mk = false; pushUndo(st); layersUI();
+}
+function toggleMask() { const l = layerOf(S.lay); doc.tree(); if (l.mask) editMeta(l.mask.id, { v: l.mask.m.v ? 0 : 1 }); else toast('這個圖層沒有蒙版。'); }
 function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖層；to：插入位置
   const up = rows[to - 1], dn = rows[to], into = up && up.m.fo && !shut(up.id), pa = into ? up.id : dn ? (dn.up ? dn.up.id : '') : '';
   const o = kidsOf(pa).filter(k => k.id !== id), i = into ? o.length : dn ? o.indexOf(dn) + 1 : 0, lo = o[i - 1], hi = o[i]; // o 由下到上
