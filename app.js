@@ -60,6 +60,9 @@ const TOOLS = [
 ];
 const TOOL = Object.fromEntries(TOOLS.map(t => [t.id, t]));
 const PRESET = JSON.stringify(TOOLS.map(t => t.subs));
+/* 自訂筆刷接在內建之後；o 是重設時要回到的內容 */
+const cleanSub = q => { const f = x => ({ b: normBrush(x && x.b), a: num(x && x.a, .01, 1, 1), st: num(x && x.st, 0, 100, 15) }); return { n: String(q.n || '自訂筆刷').slice(0, 30), ...f(q), cus: 1, o: f(q.o || q) }; };
+const original = (t, i) => { const s = t.subs[i]; return s.cus ? s.o : JSON.parse(PRESET)[TOOLS.indexOf(t)][i]; };
 const isBrush = id => !!TOOL[id].subs[0].b;
 
 /* ---------- 狀態 ---------- */
@@ -84,14 +87,17 @@ function loadCfg() {
   if (Array.isArray(c.col) && c.col.length === 2 && c.col.every(isColor)) S.col = c.col;
   if (TOOL[c.tool]) S.tool = c.tool;
   for (const t of TOOLS) {
+    const cus = c.cus && c.cus[t.id];
+    if (isBrush(t.id) && Array.isArray(cus)) t.subs.push(...cus.slice(0, 40).map(cleanSub));
     if (c.sub && t.subs[c.sub[t.id]]) S.sub[t.id] = c.sub[t.id];
     const q = c.br && c.br[t.id];
-    if (q && isBrush(t.id)) t.subs.forEach((s, i) => { if (q[i]) { s.b = { ...s.b, ...q[i].b }; s.a = q[i].a; s.st = q[i].st; } });
+    if (q && isBrush(t.id)) t.subs.forEach((s, i) => { if (!s.cus && q[i]) { s.b = { ...s.b, ...q[i].b }; s.a = q[i].a; s.st = q[i].st; } });
   }
 }
 const saveCfg = debounce(() => ls.set('cfg', {
   tool: S.tool, sub: S.sub, col: S.col, opt: S.opt,
-  br: Object.fromEntries(TOOLS.filter(t => isBrush(t.id)).map(t => [t.id, t.subs.map(s => ({ b: s.b, a: s.a, st: s.st }))]))
+  br: Object.fromEntries(TOOLS.filter(t => isBrush(t.id)).map(t => [t.id, t.subs.filter(s => !s.cus).map(s => ({ b: s.b, a: s.a, st: s.st }))])),
+  cus: Object.fromEntries(TOOLS.filter(t => t.subs.some(s => s.cus)).map(t => [t.id, t.subs.filter(s => s.cus)]))
 }), 500);
 const cur = () => TOOL[S.tool].subs[S.sub[S.tool] || 0];
 const color = () => S.ci === 2 ? '' : S.col[S.ci];

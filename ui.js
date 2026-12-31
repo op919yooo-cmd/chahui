@@ -136,7 +136,7 @@ const MENUS = {
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
-  '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = s; }); setTool(S.tool); toast('筆刷已重設。'); }]]
+  '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
 };
 let pop = null;
 function closePop() { if (pop) { pop.el.remove(); pop.b.classList.remove('on'); pop = null; } }
@@ -226,7 +226,75 @@ function brushPrev(s) { // 筆觸縮圖
 function subsUI() {
   const t = TOOL[S.tool];
   $('#span header').firstChild.textContent = '輔助工具［' + t.n + '］';
-  $('#span .subs').replaceChildren(...t.subs.map((s, i) => h('button' + (s.b ? '' : '.one') + (i === (S.sub[t.id] || 0) ? '.on' : ''), { onclick: () => setTool(t.id, i) }, s.n, s.b ? brushPrev(s) : null)));
+  $('#span .subs').replaceChildren(...t.subs.map((s, i) => h('button' + (s.b ? '' : '.one') + (i === (S.sub[t.id] || 0) ? '.on' : ''), { onclick: () => setTool(t.id, i) }, h('span', null, s.n), s.b ? brushPrev(s) : null)));
+  const i = S.sub[t.id] || 0, s = t.subs[i], bt = $('#span .sbt');
+  bt.hidden = !s.b;
+  if (s.b) [...bt.children].forEach(b => { if (b.dataset.c) b.disabled = !s.cus; });
+}
+/* 複製、改名、重設、刪除輔助工具 */
+function subCopy() {
+  const t = TOOL[S.tool], s = cur();
+  if (!s.b) { toast('請先選擇筆刷類工具。'); return; }
+  if (t.subs.filter(x => x.cus).length >= 40) { toast('每種工具最多 40 個自訂筆刷。'); return; }
+  const n = h('input', { type: 'text', value: s.n + ' 2', maxLength: 30 });
+  dlg('複製輔助工具', [n, note('會以目前的設定建立自己的筆刷，之後怎麼調都不影響原本的筆刷。')], [['取消'], ['建立', () => { t.subs.push(cleanSub({ n: n.value.trim() || s.n, b: s.b, a: s.a, st: s.st })); setTool(t.id, t.subs.length - 1); showSub(); }, 1]]);
+  n.select();
+}
+const showSub = () => { const b = $('#span .subs .on'); if (b) b.scrollIntoView({ block: 'nearest' }); };
+function subRename() {
+  const s = cur(), n = h('input', { type: 'text', value: s.n, maxLength: 30 });
+  dlg('變更輔助工具名稱', [n], [['取消'], ['儲存', () => { s.n = n.value.trim() || s.n; subsUI(); propsUI(); saveCfg(); }, 1]]);
+  n.select();
+}
+function subReset() {
+  const t = TOOL[S.tool], s = cur(), o = JSON.parse(JSON.stringify(original(t, S.sub[t.id] || 0)));
+  s.b = o.b; s.a = o.a; s.st = o.st; setTool(t.id); toast('「' + s.n + '」已回到初始設定。');
+}
+function subDelete() {
+  const t = TOOL[S.tool], i = S.sub[t.id] || 0, s = t.subs[i];
+  if (!s.cus) return;
+  dlg('刪除「' + s.n + '」？', [note('只會刪除這個筆刷，已經畫好的內容不受影響。')], [['取消'], ['刪除', () => { t.subs.splice(i, 1); setTool(t.id, Math.min(i, t.subs.length - 1)); }, 1]]);
+}
+/* 輔助工具詳細 */
+const TIPN = { round: '圓形', chalk: '粗糙', bristle: '鬃毛', star: '星星', sakura: '櫻花', leaf: '葉子', heart: '愛心', bubble: '泡泡' }, TEXN = { '': '無', grain: '紙紋', canvas: '畫布', tone: '網點' };
+function detailDlg() {
+  const s = cur(), id = S.tool;
+  if (!s.b) { toast('請先選擇筆刷類工具。'); return; }
+  const back = JSON.stringify({ b: s.b, a: s.a, st: s.st }), box = h('div.det'), pv = h('div.pv');
+  let ok = false;
+  const show = () => { pv.replaceChildren(brushPrev(s)); ovDirty = true; }, chg = again => { show(); propsUI(); prevLater(); if (again) fill(); };
+  const fill = () => {
+    const b = s.b, k = b.k, wet = k === 'blur' || k === 'smudge', pen = k === 'pen', mix = k === 'mix', out = [];
+    const sl = (n, q, lo, hi, m = 100, o = {}) => out.push(slider(n, lo, hi, (b[q] ?? BD[q]) * m, v => { b[q] = v / m; chg(); }, o)), head = t => out.push(h('h3', null, t));
+    head('筆刷尺寸'); sl('筆刷尺寸', 'sz', 1, 800, 1, { log: 1 }); sl('筆壓：尺寸', 'ps', 0, 100);
+    head('墨水');
+    if (!wet && !mix) out.push(slider('不透明度', 1, 100, s.a * 100, v => { s.a = v / 100; chg(); }));
+    if (!pen) { sl(wet ? '強度' : mix ? '顏料濃度' : '筆刷濃度', 'fl', 1, 100); sl('筆壓：濃度', 'po', 0, 100); }
+    if (mix) { sl('混色', 'mx', 0, 100); sl('色彩延伸', 'ln', 0, 100); }
+    if (!wet && !mix && !b.er) sl('水彩邊界', 'we', 0, 100);
+    if (!pen) {
+      head('筆尖');
+      out.push(h('label', null, '形狀', pick1(Object.entries(TIPN), b.tip || 'round', v => { b.tip = v; chg(true); })));
+      if ((b.tip || 'round') === 'round') sl('硬度', 'hd', 0, 100);
+      if (!wet) { sl('厚度', 'ro', 5, 100); sl('方向', 'an', -180, 180, 1); out.push(check('跟著筆的方向轉動', b.fa, v => { b.fa = v ? 1 : 0; chg(); })); }
+      head('筆觸'); sl('間隔', 'sp', 3, 300);
+      if (!wet && !mix) {
+        sl('角度隨機', 'ra', 0, 100); sl('尺寸隨機', 'jt', 0, 100); sl('顏色變化', 'cj', 0, 100);
+        out.push(check('噴灑效果', b.sc > 0, v => { b.sc = v ? .5 : 0; b.ct = v ? 5 : 1; b.pz = v ? .3 : 1; chg(true); }));
+        if (b.sc > 0) { sl('噴灑範圍', 'sc', 5, 300); sl('粒子尺寸', 'pz', 1, 100); sl('粒子密度', 'ct', 1, 30, 1); }
+      }
+    }
+    if (!wet && !mix) {
+      head('紙質');
+      out.push(h('label', null, '材質', pick1(Object.entries(TEXN), b.tx || '', v => { b.tx = v; if (v && !b.ta) b.ta = .7; chg(true); })));
+      if (b.tx) sl('濃度', 'ta', 0, 100);
+      head('起筆與收筆'); sl('起筆', 'ti', 0, 300, 1); sl('收筆', 'to', 0, 300, 1);
+    }
+    head('修正'); out.push(slider('手震修正', 0, 100, s.st, v => { s.st = v; chg(); }));
+    box.replaceChildren(...out);
+  };
+  fill(); show();
+  dlg('輔助工具詳細［' + s.n + '］', [pv, box], [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => { if (!ok) Object.assign(s, JSON.parse(back)); saveCfg(); if (S.tool === id) setTool(id); } });
 }
 const prevLater = debounce(subsUI, 350);
 function propsUI() {
@@ -409,7 +477,9 @@ function build() {
     h('div.sw', null, h('i.c0', { title: '主要顏色', onclick: () => useColor(0) }), h('i.c1', { title: '輔助顏色', onclick: () => useColor(1) }), h('i.ct', { title: '透明色', onclick: () => useColor(2) })));
   const wheel = h('canvas', { id: 'wheel', width: RING * 2, height: RING * 2 }), hex = h('input', { type: 'text', maxLength: 7, 'aria-label': '色碼', onchange: e => { let v = e.target.value.trim().toLowerCase(); if (v[0] !== '#') v = '#' + v; if (isColor(v)) setColor(v, true); else colorUI(); } });
   $('#left').append(
-    panel('span', '輔助工具', h('div.subs')), panel('ppan', '工具屬性', h('div.props')), panel('zpan', '筆刷尺寸', h('div.sizes')),
+    panel('span', '輔助工具', h('div.subs'), h('div.lbt.sbt', null, [
+      ['複製輔助工具', 'M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6', subCopy], ['變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', subRename, 1], ['輔助工具詳細', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', detailDlg], ['重設這個筆刷', 'M5 5v5h5M5.500 10a7.500 7.500 0 1 1-.5 5', subReset], ['刪除輔助工具', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', subDelete, 1]
+    ].map(b => { const e = h('button', { title: b[0], 'aria-label': b[0], svg: b[1], onclick: b[2] }); if (b[3]) e.dataset.c = 1; return e; }))), panel('ppan', '工具屬性', h('div.props')), panel('zpan', '筆刷尺寸', h('div.sizes')),
     panel('kpan', '色環', wheel, h('div.hex', null, h('i'), hex)), panel('qpan', '色票與歷史紀錄', h('div.pal.h', { style: { paddingTop: '6px' } }), h('div.pal.a')));
   let wm = 0;
   const at = e => { const r = wheel.getBoundingClientRect(), k = RING / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
