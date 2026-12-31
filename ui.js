@@ -328,6 +328,7 @@ function propsUI() {
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
   }
   if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
+  if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
   if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }

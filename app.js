@@ -193,6 +193,7 @@ const link = () => location.origin + location.pathname + '#' + code;
 async function openRoom(id, init) {
   if (!okCode(id)) return;
   const my = ++opened;
+  clearTimeout(netTimer); netTimer = netTry = 0;
   if (net) { const n = net; net = null; await n.leave(); }
   if (my !== opened) return;
   T = null; act = null; $('#tbar').hidden = true;
@@ -276,7 +277,16 @@ function takeChat(m, live) {
 
 /* ---------- 連線 ---------- */
 let queue = [], busy = false;
+let netTry = 0, netTimer = 0;
+function retryNet(my) { // 連線模組載入失敗（網路不穩）時自動重試，間隔逐漸拉長到 30 秒
+  clearTimeout(netTimer);
+  netTimer = setTimeout(() => { netTimer = 0; if (my === opened) startNet(my); }, Math.min(30, 2 ** netTry++ * 2) * 1000);
+}
+const wakeNet = () => { if (netTimer && doc) { clearTimeout(netTimer); netTimer = 0; startNet(opened); } };
+addEventListener('online', wakeNet);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeNet(); });
 function startNet(my) {
+  clearTimeout(netTimer); netTimer = 0;
   queue = []; busy = false;
   conn('', '連線中…');
   const n = net = new P2P(code, {
@@ -294,12 +304,12 @@ function startNet(my) {
     sync: have => share(have),
     status: s => {
       if (net !== n) return;
-      if (s === 'ready') conn('ok', '等待朋友加入');
+      if (s === 'ready') { conn('ok', '等待朋友加入'); if (netTry) toast('已重新連線。'); netTry = 0; }
       else if (s === 'nat') { conn('bad', '有人連不上'); toast('有一位參加者的網路擋住了點對點連線。請對方換個網路（例如改用 Wi-Fi 或手機熱點）再試。', 9000); }
       facesUI();
     }
   });
-  n.start().catch(e => { console.error(e); if (net === n && my === opened) { conn('bad', '離線'); toast('目前無法連線，作品仍會存在這台裝置。', 6000); } });
+  n.start().catch(e => { console.error(e); if (net === n && my === opened) { conn('bad', '離線，重試中'); if (!netTry) toast('目前無法連線，會自動重試。作品仍會存在這台裝置。', 6000); n.leave(); retryNet(my); } });
 }
 const cleanPres = d => ({ n: String(d.n || '訪客').slice(0, 24), c: isColor(d.c) ? d.c : '#bbbbbb', x: num(d.x, -1e5, 1e5, null), y: num(d.y, -1e5, 1e5, null), l: typeof d.l === 'string' ? d.l : '', k: num(d.k, 0, 1e7, 0), at: Date.now() });
 const haveList = () => ({ i: [...doc.known.values()].map(o => o.v ? o.i + ':' + o.v : o.i).join(','), l: metaRev, c: [...chat.keys()], r: room.r });
@@ -690,11 +700,31 @@ const HAND = {
     if (!can()) return null;
     const put = f => { commit(mkOp('f', { c: color(), f })); histColor(color()); };
     if (cur().rf === 'lasso') return lassoTool(d, p => put([encPoly(p)]));
-    const m = region(d, cur().rf), f = m && trace(m, doc.w, doc.h);
-    if (!f || !f.length) return null;
-    if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { toast('這個區域太複雜，請提高容許誤差後再試。'); return null; }
-    put(f);
-    return null;
+    const im = refImage(d, cur().rf);
+    if (!im) return null;
+    // 按住拖曳可以連續填滿：只填和起點同色的區域，經過線稿不會把線塗掉
+    const O = S.opt, W = doc.w, H = doc.h, D = im.data, c0 = (Math.floor(d[1]) * W + Math.floor(d[0])) * 4, t = O.tol * 2.55, st = [], c = color(), my = opened, s0 = S.sel, inSel = s0 && selMask(s0, W, H);
+    const like = i => { for (let k = 0; k < 4; k++) if (Math.abs(D[i * 4 + k] - D[c0 + k]) > t) return false; return true; };
+    const open = (x, y) => { for (let b = y - 2; b <= y + 2; b++) for (let a = x - 2; a <= x + 2; a++) if (a >= 0 && b >= 0 && a < W && b < H && (done[b * W + a] || !like(b * W + a))) return false; return true; }; // 略過線條裡的碎點
+    let done = null, p = d, big = false;
+    const hit = (x, y) => {
+      x = Math.floor(x); y = Math.floor(y);
+      if (x < 0 || y < 0 || x >= W || y >= H || (done && done[y * W + x]) || !like(y * W + x) || (done && ((inSel && !inSel[y * W + x]) || !open(x, y)))) return;
+      const m = flood(im, x, y, O.tol, O.gap, O.grow, O.cont), f = trace(m, W, H);
+      if (done) { for (let i = 0; i < m.length; i++) if (m[i]) done[i] = 1; } else done = m.slice();
+      done[y * W + x] = 1;
+      if (!f.length) return;
+      if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { if (!big) toast('這個區域太複雜，請提高容許誤差後再試。'); big = true; return; }
+      commit(mkOp('f', { c, f }), st);
+    };
+    const finish = () => { if (st.length && my === opened) { pushUndo(st); histColor(c); } };
+    hit(...d);
+    return {
+      fine: true,
+      move: q => { if (my !== opened || S.sel !== s0) return; const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2)); for (let i = 1; i <= n; i++) hit(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n); p = q; },
+      end: finish,
+      cancel: () => { if (my === opened) for (const s of [...st].reverse()) setU(s.op, 1); } // 兩指手勢或取消時不留下填色
+    };
   },
   grad: d => {
     if (!can()) return null;
@@ -767,11 +797,15 @@ function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
 }
 const inRef = k => { for (; k; k = k.up) if (k.m.rf) return true; return false; };
 function region(d, rf) {
-  const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay), O = S.opt;
+  const im = refImage(d, rf), O = S.opt;
+  return im && flood(im, Math.floor(d[0]), Math.floor(d[1]), O.tol, O.gap, O.grow, O.cont);
+}
+function refImage(d, rf) { // 填充與自動選取要參照的畫面
+  const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay);
   if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
   if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
   const c = rf === 'cur' ? l && l.cv : doc.flat(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k));
-  return c && flood(c.ctx.getImageData(0, 0, doc.w, doc.h), x, y, O.tol, O.gap, O.grow, O.cont);
+  return c && c.ctx.getImageData(0, 0, doc.w, doc.h);
 }
 
 /* ---------- 變形 ---------- */
