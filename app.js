@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, spz: 60, spp: 0, bdw: 6, bdp: 0, fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', fz: 48, ff: 'sans', bo: false, curve: 1, fig: { sz: 6, a: 1 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -627,7 +627,7 @@ function paint(d, e) {
     const w = p => Math.max(.35, s.b.sz * (1 - s.b.ps + s.b.ps * p)) * (s.b.ti ? clamp(st.len / s.b.ti, 0, 1) : 1), x = ov;
     x.save();
     if (op.s) x.clip(selPath(op.s), 'evenodd');
-    x.strokeStyle = op.c; x.lineCap = x.lineJoin = 'round'; x.lineWidth = w((st.l[2] + raw[2]) / 2);
+    x.strokeStyle = l.m.lc ? tintHex(op.c, l.m.lc) : op.c; x.lineCap = x.lineJoin = 'round'; x.lineWidth = w((st.l[2] + raw[2]) / 2);
     x.beginPath(); x.moveTo(st.m[0], st.m[1]); x.quadraticCurveTo(st.l[0], st.l[1], raw[0], raw[1]); x.stroke();
     x.restore();
   };
@@ -985,6 +985,7 @@ async function mergeDown() {
   const o = kidsOf((doc.tree(), a.up) ? a.up.id : ''), b = o[o.indexOf(a) - 1];
   if (!b || b.m.fo) { toast(b ? '下方是資料夾，請先合併資料夾。' : '下方沒有可以合併的圖層。'); return; }
   if (a.m.lk || b.m.lk) { toast('其中一個圖層已鎖定。'); return; }
+  for (const l of [a, b]) if (l.m.lc) { commit({ i: opId(), t: tick(), l: l.id, k: 'lc', c: l.m.lc }, st); editMeta(l.id, { lc: '' }, st); }
   if (b.mask) bakeMask(b, st);
   if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, ...(a.mask && a.mask.m.v ? { ma: a.mask.id } : {}), a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
   S.mk = false; S.lay = b.id;
@@ -1040,6 +1041,7 @@ function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖�
   const o = kidsOf(pa).filter(k => k.id !== id), i = into ? o.length : dn ? o.indexOf(dn) + 1 : 0, lo = o[i - 1], hi = o[i]; // o 由下到上
   editMeta(id, { pa, o: lo && hi ? (lo.m.o + hi.m.o) / 2 : lo ? lo.m.o + 1 : hi ? hi.m.o - 1 : 1 }, null);
 }
+function toggleTint() { const l = layerOf(S.lay); if (!l) return; if (l.m.fo) { toast('資料夾不能設定圖層顏色，請選擇裡面的圖層。'); return; } editMeta(l.id, { lc: l.m.lc ? '' : S.opt.lc }); }
 const togg = k => { const l = layerOf(S.lay); if (l) editMeta(l.id, { [k]: l.m[k] ? 0 : 1 }); };
 
 /* ---------- 匯出 ---------- */

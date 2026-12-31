@@ -747,6 +747,8 @@ class Doc {
           else { c.globalCompositeOperation = bl; c.drawImage(sv, 0, 0); }
           if (mt) this.release(mt);
         }
+      } else if (op.k === 'lc') { // 把圖層顏色寫入內容（合併圖層時）
+        if (isColor(op.c)) { const t = this.tmp(), full = { x: 0, y: 0, w: W, h: H }; t.ctx.drawImage(this.tint(l.cv, op.c, full), 0, 0); c.clearRect(0, 0, W, H); c.drawImage(t, 0, 0); this.release(t); }
       } else if (op.k === 'am') { // 把蒙版套用到圖層；蒙版此後凍結
         const s = this.layers.get(op.ma);
         if (s && s !== l) { if (s.pend) this.build(s); c.globalCompositeOperation = 'destination-out'; c.drawImage(s.cv, 0, 0); }
@@ -876,8 +878,17 @@ class Doc {
   }
 
   /* 圖層內容 + 預覽中的筆劃 */
+  /* 圖層顏色：依亮度把內容換成同一個顏色的深淺（黑 → 該色，白 → 白） */
+  tint(s, col, r) {
+    const c = this.buf('t', r), x = c.ctx;
+    blit(x, s, r);
+    x.save(); x.beginPath(); x.rect(r.x, r.y, r.w, r.h); x.clip();
+    tintOn(x, col, r, () => blit(x, s, r));
+    x.restore();
+    return c;
+  }
   src(l, r) {
-    const s = this.raw(l, r), k = l.mask;
+    const q = this.raw(l, r), s = l.m.lc ? this.tint(q, l.m.lc, r) : q, k = l.mask;
     if (!k || k.m.v === 0) return s;
     const c = this.buf('m', r);
     blit(c.ctx, s, r); this.cutMask(c, k, r);
@@ -1006,9 +1017,19 @@ function cleanOp(o) {
   try {
     if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
     else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
-    else if (!['f', 'clr', 'fl', 't', 'mg', 'am'].includes(q.k)) return null;
+    else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc'].includes(q.k)) return null;
   } catch { return null; }
   return q;
+}
+function tintOn(x, col, r, again) {
+  x.globalCompositeOperation = 'saturation'; x.fillStyle = '#000'; x.fillRect(r.x, r.y, r.w, r.h); // 去色
+  x.globalCompositeOperation = 'screen'; x.fillStyle = col; x.fillRect(r.x, r.y, r.w, r.h);
+  x.globalCompositeOperation = 'destination-in'; again(); // 還原透明度
+  x.globalCompositeOperation = 'source-over';
+}
+function tintHex(c, col) { // 單一顏色套用圖層顏色後的樣子
+  const p = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)), a = p(c), b = p(col), y = .3 * a[0] + .59 * a[1] + .11 * a[2];
+  return '#' + b.map(v => Math.round(v + y - v * y / 255).toString(16).padStart(2, '0')).join('');
 }
 /* 濾鏡參數以前存在 v，和復原的版本號撞名；載入舊紀錄時搬到 fv。已經被版本號蓋掉的參數維持原樣（畫面不變） */
 function fixOp(o) {
@@ -1019,7 +1040,7 @@ function fixOp(o) {
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 function cleanMeta(m) {
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : {}), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1 } : m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
@@ -1050,7 +1071,7 @@ function toPSD(doc) {
   parts.push(asc('8BPS'), be(1, 2), new Uint8Array(6), be(3, 2), be(H, 4), be(W, 4), be(8, 2), be(3, 2), be(0, 4), be(0, 4));
   const layers = [];
   if (doc.bg) { const c = mk(W, H); c.ctx.fillStyle = doc.bg; c.ctx.fillRect(0, 0, W, H); layers.push({ cv: c, m: cleanMeta({ n: '紙張' }) }); }
-  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else layers.push(l); } };
+  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else if (l.m.lc) { const c = mk(W, H); c.ctx.drawImage(doc.tint(l.cv, l.m.lc, { x: 0, y: 0, w: W, h: H }), 0, 0); layers.push({ cv: c, m: l.m, mask: l.mask }); } else layers.push(l); } };
   walk('');
   const recs = [], data = [];
   for (const l of layers) {
