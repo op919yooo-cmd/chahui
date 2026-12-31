@@ -419,6 +419,7 @@ function drawOver(now) {
     c.stroke(); c.fillStyle = '#b07be0'; c.beginPath(); c.arc(...o, 5, 0, 7); c.fill();
   }
   const ants = (stroke, off) => { const u = 5 / S.v.z; c.lineWidth = 1.2 / S.v.z; c.strokeStyle = '#fff'; stroke(); c.setLineDash([u, u]); c.lineDashOffset = off; c.strokeStyle = '#111'; stroke(); c.setLineDash([]); };
+  launchUI();
   if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
   if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
   if (tail) { inDoc(); tail(); }
@@ -467,7 +468,7 @@ function can() {
   return l;
 }
 view.addEventListener('pointerdown', e => {
-  if (!doc || e.target.closest('#tbar,#load')) return;
+  if (!doc || e.target.closest('#tbar,#load,#slb')) return;
   e.preventDefault();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   document.querySelectorAll('.dock.show').forEach(d => d.classList.remove('show'));
@@ -800,13 +801,24 @@ function layerSel() {
   const f = trace(m, doc.w, doc.h);
   if (f.length) setSel(f); else toast('這個圖層沒有內容。');
 }
+function clearOutside() {
+  if (!S.sel || !can()) return;
+  const s = trace(selMask(S.sel, doc.w, doc.h).map(v => v ^ 1), doc.w, doc.h);
+  if (s.length) commit({ ...mkOp('clr', {}), s });
+}
+async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一步復原
+  if (cut && !can()) return;
+  const n = S.undo.length, old = clip;
+  clip = null; copy(cut, true);
+  if (clip) { await paste(); S.undo.push(S.undo.splice(n).flat()); syncCmd(); } else clip = old;
+}
 let clip = null;
-function copy(cut) {
+function copy(cut, quiet) {
   const l = layerOf(S.lay), b = l && bounds(l.cv, S.sel);
   if (!b) { toast('沒有可以複製的內容。'); return; }
   const c = mk(b.w, b.h); c.ctx.drawImage(b.cut, -b.x, -b.y);
   clip = { c, x: b.x, y: b.y };
-  if (cut) clearLayer(); else toast('已複製。');
+  if (cut) clearLayer(); else if (!quiet) toast('已複製。');
 }
 async function paste(src) {
   const q = src || clip;

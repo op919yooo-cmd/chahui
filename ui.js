@@ -162,6 +162,34 @@ function syncCmd() {
   $('#status').children[1].textContent = S.ruler ? '尺規使用中' : S.sel ? '選取範圍使用中' : '';
 }
 
+/* ---------- 選取範圍啟動列 ---------- */
+const LAUNCH = [
+  ['取消選擇', 'M5 7V5h2M17 5h2v2M19 17v2h-2M7 19H5v-2M9 9l6 6M15 9l-6 6', deselect],
+  ['反轉選擇範圍', 'M4 4h16v16H4zM9 9h6v6H9zM4 4l5 5M20 4l-5 5M4 20l5-5M20 20l-5-5', invertSel],
+  ['擴大選擇範圍', 'M9 9h6v6H9zM5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4', () => growSel(3)],
+  ['縮小選擇範圍', 'M4 4h16v16H4zM8 11h3V8M13 8v3h3M16 13h-3v3M11 16v-3H8', () => growSel(-3)], 0,
+  ['清除', 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13', clearLayer],
+  ['清除選擇範圍外', 'M4 4h16v16H4zM8.500 8.500h7v7h-7zM4 9l5-5M4 20l4.500-4.500M15.500 8.500 20 4M15 20l5-5', clearOutside], 0,
+  ['剪下並貼到新圖層', 'M7 16.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M17 16.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M8.500 17 16 3M15.500 17 8 3', () => selToLayer(true)],
+  ['複製並貼到新圖層', 'M8 8h12v12H8zM4 16V4h12', () => selToLayer(false)],
+  ['放大・縮小・旋轉', 'M6 6h12v12H6zM4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z', () => startTransform(true)],
+  ['填滿', 'M10 4 3.500 10.500a1.500 1.500 0 0 0 0 2l5 5a1.500 1.500 0 0 0 2 0L17 11zM4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', () => { fillAll(); histColor(color()); }]
+];
+let slb = null, slSel = null, slBox = null;
+function launchUI() {
+  const on = !!S.sel && !act && !T && !lasso && !gest;
+  if (!on) { if (slb && !slb.hidden) slb.hidden = true; return; }
+  if (!slb) view.append(slb = h('div', { id: 'slb' }, LAUNCH.map(b => b ? h('button', { title: b[0], 'aria-label': b[0], svg: b[1], onclick: b[2] }) : h('hr'))));
+  slb.hidden = false;
+  if (slSel !== S.sel) {
+    slSel = S.sel; slBox = [1e9, 1e9, -1e9, -1e9];
+    for (const s of S.sel) { const a = dec(s, 2); for (let i = 0; i < a.length; i += 2) { const x = clamp(a[i] / 2, 0, doc.w), y = clamp(a[i + 1] / 2, 0, doc.h); slBox = [Math.min(slBox[0], x), Math.min(slBox[1], y), Math.max(slBox[2], x), Math.max(slBox[3], y)]; } }
+  }
+  const [a, b, c, d] = slBox, q = [toScreen(a, b), toScreen(c, b), toScreen(c, d), toScreen(a, d)], xs = q.map(p => p[0]), ys = q.map(p => p[1]), w = slb.offsetWidth, H = slb.offsetHeight;
+  const x = clamp((Math.min(...xs) + Math.max(...xs)) / 2 - w / 2, 6, Math.max(6, viewW - w - 6)), y = clamp(Math.max(...ys) + 10, 6, viewH - H - 8), t = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  if (slb.style.transform !== t) slb.style.transform = t;
+}
+
 /* ---------- 工具面板 ---------- */
 function panel(id, title, ...kids) {
   const shut = ls.get('shut', { qpan: true });
