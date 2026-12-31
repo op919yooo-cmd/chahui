@@ -265,7 +265,7 @@ function brushPrev(s) { // 筆觸縮圖
   const key = JSON.stringify(s.b);
   let c = strokePrev.get(key);
   if (!c) {
-    const d = prevDoc || (prevDoc = new Doc(208, 52, '')), b = { ...s.b, er: 0 }, l = { cv: mk(208, 52) }, pts = [], x = l.cv.ctx, wet = b.k === 'blur' || b.k === 'smudge';
+    const d = prevDoc || (prevDoc = new Doc(208, 52, '')), b = { ...s.b, er: 0 }, l = { cv: mk(208, 52) }, pts = [], x = l.cv.ctx, wet = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq';
     b.sz = wet ? 34 : Math.min(b.sz * (b.sc ? 1 : 1.6), b.sc ? 44 : b.k === 'pen' ? 13 : 26);
     if (b.ti) { b.ti = 20; b.to = 40; }
     if (wet) for (let i = 0; i < 9; i++) { x.fillStyle = i % 2 ? '#e8e9ec' : '#7d828c'; x.fillRect(12 + i * 21, 12, 21, 28); }
@@ -319,7 +319,7 @@ function detailDlg() {
   let ok = false;
   const show = () => { pv.replaceChildren(brushPrev(s)); ovDirty = true; }, chg = again => { show(); propsUI(); prevLater(); if (again) fill(); };
   const fill = () => {
-    const b = s.b, k = b.k, wet = k === 'blur' || k === 'smudge', pen = k === 'pen', mix = k === 'mix', out = [];
+    const b = s.b, k = b.k, liq = k === 'liq', wet = k === 'blur' || k === 'smudge' || liq, pen = k === 'pen', mix = k === 'mix', out = [];
     const sl = (n, q, lo, hi, m = 100, o = {}) => out.push(slider(n, lo, hi, (b[q] ?? BD[q]) * m, v => { b[q] = v / m; chg(); }, o)), head = t => out.push(h('h3', null, t));
     head('筆刷尺寸'); sl('筆刷尺寸', 'sz', 1, 800, 1, { log: 1 }); sl('筆壓：尺寸', 'ps', 0, 100);
     head('墨水');
@@ -327,7 +327,7 @@ function detailDlg() {
     if (!pen) { sl(wet ? '強度' : mix ? '顏料濃度' : '筆刷濃度', 'fl', 1, 100); sl('筆壓：濃度', 'po', 0, 100); }
     if (mix) { sl('混色', 'mx', 0, 100); sl('色彩延伸', 'ln', 0, 100); }
     if (!wet && !mix && !b.er) sl('水彩邊界', 'we', 0, 100);
-    if (!pen) {
+    if (!pen && !liq) {
       head('筆尖');
       out.push(h('label', null, '形狀', pick1(Object.entries(TIPN), b.tip || 'round', v => { b.tip = v; chg(true); })));
       if ((b.tip || 'round') === 'round') sl('硬度', 'hd', 0, 100);
@@ -356,22 +356,23 @@ function propsUI() {
   const t = S.tool, s = cur(), O = S.opt, out = [], sv = f => v => { f(v); saveCfg(); };
   $('#ppan header').firstChild.textContent = '工具屬性［' + s.n + '］';
   if (s.b) {
-    const b = s.b, wet = b.k === 'blur' || b.k === 'smudge', pen = b.k === 'pen', mix = b.k === 'mix', P = { p: 1 };
+    const b = s.b, liq = b.k === 'liq', wet = b.k === 'blur' || b.k === 'smudge' || liq, pen = b.k === 'pen', mix = b.k === 'mix', P = { p: 1 };
     const B = (n, k, lo, hi, o = {}) => { const q = o.p ? 100 : 1; out.push(slider(n, lo, hi, (b[k] ?? BD[k]) * q, sv(v => { b[k] = v / q; if (k === 'sz') sizesUI(); ovDirty = true; prevLater(); }), o)); };
     B('筆刷尺寸', 'sz', 1, 800, { log: 1 });
     if (!wet && !mix) out.push(slider('不透明度', 1, 100, s.a * 100, sv(v => { s.a = v / 100; })));
     if (!pen) B(mix ? '顏料濃度' : wet ? '強度' : '筆刷濃度', 'fl', 1, 100, P);
-    if (!pen && (b.tip || 'round') === 'round') B('硬度', 'hd', 0, 100, P);
+    if (!pen && !liq && (b.tip || 'round') === 'round') B('硬度', 'hd', 0, 100, P);
     if (mix) { B('混色', 'mx', 0, 100, P); B('色彩延伸', 'ln', 0, 100, P); }
     if (b.tx) B('紙質濃度', 'ta', 0, 100, P);
     if (b.we) B('水彩邊界', 'we', 1, 100, P);
     if (b.sc) { B('粒子尺寸', 'pz', 1, 100, P); B('粒子密度', 'ct', 1, 30); }
-    if (!pen) B('間隔', 'sp', 3, 300, P);
+    if (!pen && !liq) B('間隔', 'sp', 3, 300, P);
     out.push(slider('手震修正', 0, 100, s.st, sv(v => { s.st = v; })));
     B('筆壓：尺寸', 'ps', 0, 100, P);
     if (!pen) B('筆壓：濃度', 'po', 0, 100, P);
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
   }
+  if (s.b && s.b.k === 'liq') out.push(note(['拖曳來推動線條和顏色，只影響目前圖層。', '畫過的地方會往外撐大。', '畫過的地方會往內縮小。'][s.b.lq || 0]));
   if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
   if (t === 'fill' && s.rf !== 'lasso' && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));

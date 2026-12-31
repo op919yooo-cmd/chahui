@@ -51,7 +51,7 @@ const TOOLS = [
   { id: 'erase', n: '橡皮擦', k: 'e', ic: 'M8.5 20 4 15.5a1.5 1.5 0 0 1 0-2L13 4.5a1.5 1.5 0 0 1 2 0L19.500 9a1.5 1.5 0 0 1 0 2L10.5 20zM8.5 9l6.5 6.5M10 20h10', subs: [
     br('較硬', { k: 'pen', sz: 24, ps: .7, er: 1 }), br('較軟', { sz: 60, hd: .1, fl: .35, sp: .07, ps: .3, po: .6, er: 1 }), br('軟橡皮', { sz: 40, hd: .2, fl: .12, sp: .07, ps: .2, po: .8, er: 1, tx: 'grain', ta: .4 })] },
   { id: 'blend', n: '色彩混合', k: 'j', ic: 'M12 3.5c3.500 4.500 5.500 7.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-3 2-6 5.500-10.500M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5', subs: [
-    br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0)] },
+    br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
   { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }] },
@@ -123,7 +123,7 @@ function mkOp(k, o) {
   if (S.sel) op.s = S.sel;
   if (M) { // 蒙版：畫上顏色＝顯示，橡皮擦或透明色＝隱藏
     const hide = '#000000';
-    if (k === 'b') { const w = op.b.k === 'blur' || op.b.k === 'smudge'; if (op.b.er) { op.b = { ...op.b }; delete op.b.er; op.c = hide; } else if (!w) op.c = op.c === '' ? hide : ''; }
+    if (k === 'b') { const w = op.b.k === 'blur' || op.b.k === 'smudge' || op.b.k === 'liq'; if (op.b.er) { op.b = { ...op.b }; delete op.b.er; op.c = hide; } else if (!w) op.c = op.c === '' ? hide : ''; }
     else if (k === 'clr') Object.assign(op, { k: 'f', c: hide, f: [pageRect()] });
     else if (k === 'g') { op.c = ''; delete op.c1; }
     else if (k === 'f' || k === 't') op.c = op.c === '' ? hide : '';

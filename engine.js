@@ -68,9 +68,9 @@ function hsv2rgb(h, s, v) {
 /* ---------- 筆刷參數 ---------- */
 const BD = { // 預設值；op 只存與此不同的欄位
   k: 'stamp', sz: 10, fl: 1, hd: 1, sp: .1, ps: 1, po: 0, tip: 'round', tx: '', ta: 0, sc: 0, ct: 1, pz: 1,
-  jt: 0, ra: 0, cj: 0, er: 0, mx: 0, ln: .5, ti: 0, to: 0, an: 0, ro: 1, fa: 0, we: 0
+  jt: 0, ra: 0, cj: 0, er: 0, mx: 0, ln: .5, ti: 0, to: 0, an: 0, ro: 1, fa: 0, we: 0, lq: 0
 };
-const KINDS = ['pen', 'stamp', 'mix', 'blur', 'smudge'];
+const KINDS = ['pen', 'stamp', 'mix', 'blur', 'smudge', 'liq'];
 const TIPS = ['round', 'chalk', 'bristle', 'star', 'sakura', 'leaf', 'heart', 'bubble'];
 const TEX = ['', 'grain', 'canvas', 'tone'];
 function slimBrush(b) { const o = {}; for (const k in BD) if (b[k] !== undefined && b[k] !== BD[k]) o[k] = b[k]; return o; }
@@ -82,7 +82,7 @@ function normBrush(b) {
     sz: n('sz', .5, 1000), fl: n('fl', .005, 1), hd: n('hd', 0, 1), sp: n('sp', .03, 5), ps: n('ps', 0, 1), po: n('po', 0, 1),
     ta: n('ta', 0, 1), sc: n('sc', 0, 5), ct: Math.round(n('ct', 1, 30)), pz: n('pz', .01, 1), jt: n('jt', 0, 1), ra: n('ra', 0, 1),
     cj: n('cj', 0, 1), er: b.er ? 1 : 0, mx: n('mx', 0, 1), ln: n('ln', 0, 1), ti: n('ti', 0, 2000), to: n('to', 0, 2000),
-    an: n('an', -360, 360), ro: n('ro', .05, 1), fa: b.fa ? 1 : 0, we: n('we', 0, 1)
+    an: n('an', -360, 360), ro: n('ro', .05, 1), fa: b.fa ? 1 : 0, we: n('we', 0, 1), lq: Math.round(n('lq', 0, 2))
   };
 }
 
@@ -295,14 +295,14 @@ class Stroke {
   constructor(doc, op, src) {
     this.doc = doc; this.op = op;
     const b = this.b = op._b || (op._b = normBrush(op.b));
-    this.direct = b.k === 'mix' || b.k === 'blur' || b.k === 'smudge';
+    this.direct = b.k === 'mix' || b.k === 'blur' || b.k === 'smudge' || b.k === 'liq';
     this.W = doc.tmp();
     this.er = b.er || !op.c;
     this.c = isColor(op.c) ? op.c : '#000000';
     this.rgb = hex2rgb(this.c);
     this.hsv = rgb2hsv(...this.rgb);
     this.rnd = rng(hash(op.i));
-    this.mats = b.k === 'blur' || b.k === 'smudge' ? null : symMats(op.y);
+    this.mats = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq' ? null : symMats(op.y);
     this.n = 0; this.len = 0; this.gap = 0; this.total = 0; this.ang = 0;
     this.dirty = new Rect(); this.all = new Rect();
     this.car = null;
@@ -310,6 +310,7 @@ class Stroke {
     if (this.direct) {
       x.drawImage(src, 0, 0);
       x.save();
+      if (b.k === 'liq') return;
       if (op.s) x.clip(selPath(op.s), 'evenodd');
       if (op.al) x.globalCompositeOperation = 'source-atop';
     } else {
@@ -385,6 +386,7 @@ class Stroke {
       return;
     }
     const al = b.fl * (1 - b.po + b.po * p);
+    if (b.k === 'liq') return this.push(x, y, s / 2, al, solo);
     if (b.k === 'blur' || b.k === 'smudge') return this.drag(x, y, s, al);
     for (let i = 0; i < b.ct; i++) {
       let px = x, py = y, ps = s * b.pz, col = this.c, ang = b.an * Math.PI / 180 + (b.fa ? this.ang : 0);
@@ -453,6 +455,56 @@ class Stroke {
     this.pv = [x, y];
     this.mark(x, y, S / 2 + 1);
   }
+  /* 液化：累積位移場（格點 g 像素一格），畫面永遠由下筆前的原圖一次取樣而來，反覆推也不會越來越糊 */
+  push(x, y, r, al, solo) {
+    const W = this.W, w = W.width, h = W.height, md = this.b.lq, pv = this.pv;
+    this.pv = [x, y];
+    if (!this.org) {
+      this.org = W.ctx.getImageData(0, 0, w, h);
+      const g = this.g = this.b.sz < 48 ? 2 : this.b.sz < 320 ? 4 : 8;
+      this.gw = Math.ceil(w / g) + 2; this.gh = Math.ceil(h / g) + 2;
+      this.dx = new Float32Array(this.gw * this.gh); this.dy = new Float32Array(this.gw * this.gh);
+    }
+    if (!md && !pv) return;
+    const mx = md ? 0 : (x - pv[0]) * al, my = md ? 0 : (y - pv[1]) * al, k = (md === 2 ? -.07 : .07) * al * (solo ? 4 : 1);
+    if (!md && !mx && !my) return;
+    const { g, gw, gh, dx, dy } = this, a = Math.max(0, Math.ceil((x - r) / g)), b = Math.min(gw - 1, Math.floor((x + r) / g)), c = Math.max(0, Math.ceil((y - r) / g)), d = Math.min(gh - 1, Math.floor((y + r) / g)), n = b - a + 1;
+    if (n < 1 || d < c) return;
+    const X = new Float32Array(n * (d - c + 1)), Y = new Float32Array(X.length), rr = r * r;
+    for (let j = c, q = 0; j <= d; j++) for (let i = a; i <= b; i++, q++) {
+      const ox = i * g - x, oy = j * g - y, t = 1 - (ox * ox + oy * oy) / rr, o = j * gw + i;
+      if (t <= 0) { X[q] = dx[o]; Y[q] = dy[o]; continue; }
+      const f = t * t, vx = md ? ox * k * f : mx * f, vy = md ? oy * k * f : my * f;
+      const u = clamp(i - vx / g, 0, gw - 1.001), v = clamp(j - vy / g, 0, gh - 1.001), ui = Math.floor(u), vi = Math.floor(v), fu = u - ui, fv = v - vi, p = vi * gw + ui; // 沿用該處原本的位移，再加上這次的
+      X[q] = (dx[p] * (1 - fu) + dx[p + 1] * fu) * (1 - fv) + (dx[p + gw] * (1 - fu) + dx[p + gw + 1] * fu) * fv + vx;
+      Y[q] = (dy[p] * (1 - fu) + dy[p + 1] * fu) * (1 - fv) + (dy[p + gw] * (1 - fu) + dy[p + gw + 1] * fu) * fv + vy;
+    }
+    for (let j = c, q = 0; j <= d; j++, q += n) { dx.set(X.subarray(q, q + n), j * gw + a); dy.set(Y.subarray(q, q + n), j * gw + a); }
+    this.mark(x, y, r + g);
+  }
+  warp(r) {
+    if (r.w <= 0 || r.h <= 0) return;
+    const { g, gw, dx, dy, org, op } = this, S = org.data, w = org.width, h = org.height, im = new ImageData(r.w, r.h), o = im.data, c = this.W.ctx;
+    for (let y = 0, q = 0; y < r.h; y++) {
+      const gy = (r.y + y + .5) / g, j = Math.floor(gy), fv = gy - j;
+      for (let x = 0; x < r.w; x++, q += 4) {
+        const gx = (r.x + x + .5) / g, i = Math.floor(gx), fu = gx - i, p = j * gw + i, s = ((r.y + y) * w + r.x + x) * 4;
+        const k0 = (1 - fu) * (1 - fv), k1 = fu * (1 - fv), k2 = (1 - fu) * fv, k3 = fu * fv;
+        const vx = dx[p] * k0 + dx[p + 1] * k1 + dx[p + gw] * k2 + dx[p + gw + 1] * k3, vy = dy[p] * k0 + dy[p + 1] * k1 + dy[p + gw] * k2 + dy[p + gw + 1] * k3;
+        if (vx * vx + vy * vy < 1e-6) { o[q] = S[s]; o[q + 1] = S[s + 1]; o[q + 2] = S[s + 2]; o[q + 3] = S[s + 3]; continue; }
+        const u = clamp(r.x + x - vx, 0, w - 1), v = clamp(r.y + y - vy, 0, h - 1), ui = Math.floor(u), vi = Math.floor(v), a = u - ui, b = v - vi, t = (vi * w + ui) * 4, e = ui + 1 < w ? 4 : 0, n = vi + 1 < h ? w * 4 : 0;
+        const a0 = S[t + 3] * (1 - a) * (1 - b), a1 = S[t + e + 3] * a * (1 - b), a2 = S[t + n + 3] * (1 - a) * b, a3 = S[t + n + e + 3] * a * b, A = a0 + a1 + a2 + a3;
+        if (A < .5) { if (op.al) { o[q] = S[s]; o[q + 1] = S[s + 1]; o[q + 2] = S[s + 2]; o[q + 3] = S[s + 3]; } continue; }
+        for (let m = 0; m < 3; m++) o[q + m] = (S[t + m] * a0 + S[t + e + m] * a1 + S[t + n + m] * a2 + S[t + n + e + m] * a3) / A + .5;
+        o[q + 3] = op.al ? S[s + 3] : A + .5;
+      }
+    }
+    if (!op.s) { c.putImageData(im, r.x, r.y); return; }
+    c.putImageData(org, 0, 0, r.x, r.y, r.w, r.h); // 有選取範圍：先還原，再只換掉範圍內
+    const t = mk(r.w, r.h);
+    t.ctx.putImageData(im, 0, 0);
+    c.save(); c.clip(selPath(op.s), 'evenodd'); c.clearRect(r.x, r.y, r.w, r.h); c.drawImage(t, r.x, r.y); c.restore();
+  }
   /* 將這一筆疊到目標（已含圖層內容）上 */
   drawTo(ctx, r) {
     if (r.w <= 0 || r.h <= 0) return;
@@ -488,7 +540,7 @@ class Stroke {
     blit(ctx, src, r);
     ctx.restore();
   }
-  flush() { const d = this.dirty; this.all.join(d); const r = new Rect().join(d); d.reset(); return r; }
+  flush() { const d = this.dirty; if (this.org && !d.empty) this.warp(d.int(this.W.width, this.W.height)); this.all.join(d); const r = new Rect().join(d); d.reset(); return r; }
   free() { this.W.ctx.restore(); this.doc.release(this.W); }
 }
 function opPoints(op) { return op._p || (op._p = dec(op.p, 3)); }
