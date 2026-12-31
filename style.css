@@ -120,3 +120,12 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 @media(pointer:coarse){.lbt .lcc{height:22px}}
 /* 圖層多選 */
 .lay.ms{background:#46618f}.lay>button.ck{padding:0;width:18px;display:grid;place-items:center}.lay .ck i{width:11px;height:11px;border:1px solid #8b909a;border-radius:2px}.lay .ck.on i{background:var(--tea);border-color:var(--tea)}
+/* 參考圖視窗 */
+#ref{position:absolute;z-index:3;display:flex;flex-direction:column;background:var(--b1);border:1px solid #17181a;border-radius:4px;box-shadow:0 4px 18px #0007;overflow:hidden;cursor:default;touch-action:none}#ref[hidden]{display:none}
+#ref header{display:flex;align-items:center;height:26px;flex:none;padding-left:8px;background:var(--b0);cursor:move;touch-action:none}#ref header b{flex:1;font-weight:400;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ref button{padding:0;display:grid;place-items:center;background:none;border:0;border-radius:3px}#ref header button{width:28px;height:26px}#ref svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+#ref .rv{flex:1;min-height:0;position:relative;background:#55575c}#ref canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#ref .rv .em{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 14px;white-space:nowrap;background:var(--b2);border:1px solid var(--ln)}#ref .rv .em[hidden]{display:none}
+#ref .rb{display:flex;flex:none;flex-wrap:wrap;padding:2px 16px 2px 2px}#ref .rb button{width:29px;height:27px}#ref button:hover{background:#ffffff1c}#ref .rb button.on{background:var(--ac)}#ref button:disabled{opacity:.3}
+#ref .grip{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,#0000 50%,#8b909a 50% 58%,#0000 58% 72%,#8b909a 72% 80%,#0000 80%)}
+@media(pointer:coarse){#ref header{height:34px}#ref header button{width:40px;height:34px}#ref .rb button{width:38px;height:38px}#ref .grip{width:26px;height:26px}#ref .rb{padding-right:26px}}

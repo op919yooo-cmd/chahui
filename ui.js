@@ -187,7 +187,7 @@ const MENUS = {
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
-  '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
+  '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['移除尺規', noRuler]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
   '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
 };
@@ -205,7 +205,8 @@ const CMD = [
   ['undo', '復原', 'M8 5 4 9l4 4M4 9h9.5a5.5 5.5 0 0 1 0 11H8', undo], ['redo', '重做', 'M16 5l4 4-4 4M20 9h-9.5a5.5 5.5 0 0 0 0 11H16', redo], 0,
   ['clear', '清除圖層', 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13', clearLayer], ['xf', '放大・縮小・旋轉', 'M6 6h12v12H6zM4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z', () => startTransform(true)], 0,
   ['desel', '取消選擇', 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M9 9l6 6M15 9l-6 6', deselect], ['inv', '反轉選擇範圍', 'M4 4h16v16H4zM9 9h6v6H9zM4 4l5 5M20 4l-5 5M4 20l5-5M20 20l-5-5', invertSel], 0,
-  ['fit', '全頁顯示', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', fit], ['flip', '左右反轉顯示', 'M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z', flipView], ['sym', '左右對稱尺', 'M12 3v18M8.5 7C5 8 4 11 5.5 16M15.5 7c3.5 1 4.5 4 3 9', () => { if (S.ruler) noRuler(); else { S.ruler = { t: 'sym', c: 1, x: doc.w / 2, y: doc.h / 2, a: 0 }; ovDirty = true; syncCmd(); } }]
+  ['fit', '全頁顯示', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', fit], ['flip', '左右反轉顯示', 'M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z', flipView], ['sym', '左右對稱尺', 'M12 3v18M8.5 7C5 8 4 11 5.5 16M15.5 7c3.5 1 4.5 4 3 9', () => { if (S.ruler) noRuler(); else { S.ruler = { t: 'sym', c: 1, x: doc.w / 2, y: doc.h / 2, a: 0 }; ovDirty = true; syncCmd(); } }],
+  ['ref', '參考圖視窗（Shift+R）', 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15.500 9.500h.01', () => refToggle()]
 ];
 function syncCmd() {
   const b = id => $('#c-' + id);
@@ -566,6 +567,172 @@ function build() {
 }
 
 /* ---------- 快速鍵 ---------- */
+/* ---------- 參考圖視窗：只存在自己的裝置，不會傳給一起畫的人 ---------- */
+const REFROOM = '~ref', REFMAX = 12, REFPX = 2400;
+const ref = { box: null, list: null, i: 0, img: null, z: 1, x: 0, y: 0, fit: true, flip: false, raf: 0, seq: 0, pts: new Map(), ...ls.get('ref', { on: false, pan: false, l: 12, t: 12, w: 260, h: 250 }) };
+const refSave = () => ls.set('ref', { on: ref.on, pan: ref.pan, l: ref.l, t: ref.t, w: ref.w, h: ref.h, i: ref.i });
+function refPlace() { // 視窗不會超出畫布區
+  if (!ref.box || !ref.on || !view.clientWidth) return;
+  const W = view.clientWidth, H = view.clientHeight, w = clamp(ref.w, 170, Math.max(170, W - 8)), H2 = clamp(ref.h, 150, Math.max(150, H - 8));
+  Object.assign(ref.box.style, { width: w + 'px', height: H2 + 'px', left: clamp(ref.l, 0, Math.max(0, W - w)) + 'px', top: clamp(ref.t, 0, Math.max(0, H - H2)) + 'px' });
+  refDraw();
+}
+const refFit = (cw, ch) => Math.min(cw / ref.img.width, ch / ref.img.height);
+function refDraw() {
+  if (!ref.raf) ref.raf = requestAnimationFrame(() => {
+    ref.raf = 0;
+    const c = ref.box && $('#ref canvas');
+    if (!c || !ref.on || !c.clientWidth) return;
+    const k = devicePixelRatio || 1, w = c.clientWidth, H = c.clientHeight, x = c.getContext('2d');
+    if (c.width !== Math.round(w * k) || c.height !== Math.round(H * k)) { c.width = Math.round(w * k); c.height = Math.round(H * k); }
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
+    if (!ref.img) return;
+    const f = refFit(w, H);
+    if (ref.fit) { ref.z = f; ref.x = ref.y = 0; }
+    ref.z = clamp(ref.z, Math.min(f, 1) * .5, Math.max(f, 1) * 16);
+    const mx = Math.max(0, (ref.img.width * ref.z + w) / 2 - 30), my = Math.max(0, (ref.img.height * ref.z + H) / 2 - 30);
+    ref.x = clamp(ref.x, -mx, mx); ref.y = clamp(ref.y, -my, my);
+    x.setTransform(k * ref.z * (ref.flip ? -1 : 1), 0, 0, k * ref.z, k * (w / 2 + ref.x), k * (H / 2 + ref.y));
+    x.imageSmoothingEnabled = ref.z < 3; x.imageSmoothingQuality = 'high';
+    x.drawImage(ref.img, -ref.img.width / 2, -ref.img.height / 2);
+  });
+}
+function refZoom(k, px, py) { // px、py：相對視窗中心的固定點
+  if (!ref.img) return;
+  const f = refFit($('#ref canvas').clientWidth, $('#ref canvas').clientHeight), z = clamp(ref.z * k, Math.min(f, 1) * .5, Math.max(f, 1) * 16), q = z / ref.z;
+  ref.fit = false; ref.x = px - (px - ref.x) * q; ref.y = py - (py - ref.y) * q; ref.z = z; refDraw();
+}
+function refPick(px, py) {
+  if (!ref.img) return null;
+  const x = Math.floor((px - ref.x) / ref.z * (ref.flip ? -1 : 1) + ref.img.width / 2), y = Math.floor((py - ref.y) / ref.z + ref.img.height / 2);
+  if (x < 0 || y < 0 || x >= ref.img.width || y >= ref.img.height) return null;
+  const d = ref.img.ctx.getImageData(x, y, 1, 1).data;
+  return d[3] < 8 ? null : '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+async function refDecode(b) {
+  const m = await createImageBitmap(b), k = Math.min(1, REFPX / Math.max(m.width, m.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(m.width * k)); c.height = Math.max(1, Math.round(m.height * k));
+  c.ctx = c.getContext('2d', { willReadFrequently: true });
+  c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(m, 0, 0, c.width, c.height); m.close();
+  return c;
+}
+async function refShow(i) {
+  const my = ++ref.seq, n = ref.list.length;
+  ref.i = n ? (i + n) % n : 0; ref.fit = true;
+  let img = null;
+  if (n) try { img = await refDecode(ref.list[ref.i].b); } catch { toast('無法讀取這張參考圖。'); }
+  if (my !== ref.seq) return;
+  ref.img = img; refUI(); refDraw(); refSave();
+}
+async function refLoad() {
+  if (ref.list) return;
+  const o = await Store.meta(REFROOM).catch(() => ({}));
+  if (!ref.list) ref.list = Object.entries(o).map(([id, v]) => ({ id, ...v })).sort((a, b) => a.t - b.t);
+}
+async function refAdd(files) {
+  await refLoad();
+  let ok = 0;
+  for (const f of files) {
+    if (!/^image\//.test(f.type)) { toast('請選擇圖片檔（PNG、JPG、WebP）。'); continue; }
+    if (ref.list.length >= REFMAX) { toast('參考圖最多 ' + REFMAX + ' 張，請先移除不需要的。'); break; }
+    try { (await createImageBitmap(f)).close(); } catch { toast('無法讀取這張圖片。'); continue; }
+    const q = { id: rid(9), b: new Blob([await f.arrayBuffer()], { type: f.type }), n: (f.name || '圖片').replace(/\.\w+$/, ''), t: Date.now() + ok };
+    ref.list.push(q); ok++;
+    Store.putMeta(REFROOM, q.id, { b: q.b, n: q.n, t: q.t }).catch(() => toast('空間不足，這張參考圖關閉後不會保留。'));
+  }
+  if (!ref.on) await refToggle(true);
+  if (ok) await refShow(ref.list.length - 1);
+}
+function refDel() {
+  const q = ref.list && ref.list[ref.i];
+  if (!q) return;
+  dlg('移除參考圖', [note('要移除「' + q.n + '」嗎？只會從這個視窗移除，原本的圖片檔不受影響。')], [['取消'], ['移除', () => {
+    ref.list = ref.list.filter(k => k !== q);
+    Store.run('meta', 'readwrite', s => s.delete([REFROOM, q.id])).catch(() => {});
+    refShow(Math.min(ref.i, ref.list.length - 1));
+  }, 1]]);
+}
+function refUI() {
+  if (!ref.box) return;
+  const n = ref.list ? ref.list.length : 0, q = n && ref.list[ref.i];
+  $('#ref header b').textContent = q ? (n > 1 ? `${ref.i + 1}/${n} ` : '') + q.n : '參考圖';
+  $('#ref .em').hidden = !!n;
+  for (const b of ref.box.querySelectorAll('[data-k]')) {
+    const k = b.dataset.k;
+    if (k === 'pick' || k === 'pan') b.classList.toggle('on', (k === 'pan') === ref.pan);
+    if (k === 'flip') b.classList.toggle('on', ref.flip);
+    b.disabled = k === 'prev' || k === 'next' ? n < 2 : k !== 'add' && !n;
+  }
+}
+function refBuild() {
+  const B = (k, n, ic, f) => { const b = h('button', { title: n, 'aria-label': n, svg: ic, onclick: e => { e.currentTarget.blur(); f(); } }); b.dataset.k = k; return b; };
+  const cv = h('canvas'), grip = h('i.grip', { title: '拖曳調整大小' }), head = h('header', null, h('b', null, '參考圖'), h('button', { title: '關閉', 'aria-label': '關閉參考圖視窗', svg: 'M6 6l12 12M18 6 6 18', onclick: () => refToggle(false) }));
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true, onchange: e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) refAdd(f); } });
+  ref.box = h('div', { id: 'ref', role: 'region', 'aria-label': '參考圖視窗' }, head,
+    h('div.rv', null, cv, h('button.em', { onclick: () => file.click() }, '加入參考圖')),
+    h('div.rb', null, B('add', '加入圖片', 'M12 5v14M5 12h14', () => file.click()),
+      B('pick', '吸色：點圖片取得顏色', 'M4 20l1-4 8-8 3 3-8 8zM12 7l5 5M14 5l2-2 5 5-2 2', () => { ref.pan = false; refUI(); refSave(); }),
+      B('pan', '移動圖片', 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3', () => { ref.pan = true; refUI(); refSave(); }),
+      B('fit', '全圖顯示', 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', () => { ref.fit = true; refDraw(); }),
+      B('flip', '左右反轉參考圖', 'M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z', () => { ref.flip = !ref.flip; ref.x = -ref.x; refUI(); refDraw(); }),
+      B('prev', '上一張', 'M15 5l-7 7 7 7', () => refShow(ref.i - 1)), B('next', '下一張', 'M9 5l7 7-7 7', () => refShow(ref.i + 1)),
+      B('del', '移除這張', 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', refDel)), grip, file);
+  // 視窗內的操作不傳給畫布
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'dblclick']) ref.box.addEventListener(t, e => e.stopPropagation());
+  const drag = (el, f) => el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    const s = { x: e.clientX, y: e.clientY, l: ref.box.offsetLeft, t: ref.box.offsetTop, w: ref.box.offsetWidth, h: ref.box.offsetHeight };
+    try { el.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+    const mv = q => { if (q.pointerId === e.pointerId) { f(s, q.clientX - s.x, q.clientY - s.y); refPlace(); } }, end = q => {
+      if (q.pointerId !== e.pointerId) return;
+      el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end);
+      Object.assign(ref, { l: ref.box.offsetLeft, t: ref.box.offsetTop, w: ref.box.offsetWidth, h: ref.box.offsetHeight }); refSave();
+    };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  });
+  drag(head, (s, x, y) => { ref.l = s.l + x; ref.t = s.t + y; });
+  drag(grip, (s, x, y) => { ref.l = s.l; ref.t = s.t; ref.w = Math.min(s.w + x, view.clientWidth - s.l); ref.h = Math.min(s.h + y, view.clientHeight - s.t); });
+  const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
+  let picked = null;
+  const pick = p => { const c = refPick(...p); if (c && c !== picked) { picked = c; setColor(c, 1); } };
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (!ref.img) return;
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+    if (e.pointerType === 'pen') S.pens = true;
+    const p = at(e), pan = e.button === 1 || e.button === 2 || space || (e.pointerType === 'touch' && S.pens) || ref.pan;
+    ref.pts.set(e.pointerId, { p, pan });
+    if (ref.pts.size > 1) { for (const q of ref.pts.values()) q.pan = true; picked = null; } else if (!pan) { picked = null; pick(p); }
+  });
+  cv.addEventListener('pointermove', e => {
+    const q = ref.pts.get(e.pointerId);
+    if (!q) return;
+    const p = at(e), o = q.p;
+    if (ref.pts.size === 2) { // 兩指縮放與移動
+      const b = [...ref.pts.entries()].find(([k]) => k !== e.pointerId)[1].p, d0 = Math.hypot(o[0] - b[0], o[1] - b[1]) || 1, d1 = Math.hypot(p[0] - b[0], p[1] - b[1]) || 1;
+      ref.x += (p[0] - o[0]) / 2; ref.y += (p[1] - o[1]) / 2;
+      refZoom(d1 / d0, (p[0] + b[0]) / 2, (p[1] + b[1]) / 2);
+    } else if (q.pan) { ref.fit = false; ref.x += p[0] - o[0]; ref.y += p[1] - o[1]; refDraw(); } else pick(p);
+    q.p = p;
+  });
+  const up = e => { if (!ref.pts.delete(e.pointerId)) return; if (picked && !ref.pts.size) { histColor(picked); picked = null; } };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); refZoom(Math.exp(-clamp(e.deltaY, -240, 240) * .0016), ...at(e)); }, { passive: false });
+  ref.box.addEventListener('contextmenu', e => e.preventDefault());
+  view.append(ref.box);
+  new ResizeObserver(refPlace).observe(view);
+}
+async function refToggle(on = !ref.on) {
+  ref.on = on;
+  if (!ref.box) refBuild();
+  ref.box.hidden = !on; $('#c-ref').classList.toggle('on', on); refSave();
+  if (!on) return;
+  refPlace(); refUI();
+  if (!ref.img) { await refLoad(); await refShow(ref.i || 0); }
+}
+
 const typing = e => e.target.closest && e.target.closest('input[type=text],input[type=number],textarea,select,.dlg');
 const KEYS = { m: () => filterDlg('curve'), z: undo, y: redo, a: allSel, d: deselect, i: () => filterDlg('inv'), t: () => startTransform(true), e: mergeDown, u: () => filterDlg('hsl'), s: () => exportAs('png'), o: roomsDlg, c: () => copy(), x: () => copy(true), 0: fit, 1: () => setView({ z: 1 }), '=': () => zoomAt(1.25), '+': () => zoomAt(1.25), '-': () => zoomAt(.8), Z: redo, I: invertSel, N: () => addLayer() };
 /* 按住工具快速鍵：暫時換工具，放開就換回；輕點一下則是直接切換 */
@@ -588,6 +755,7 @@ addEventListener('keydown', e => {
   let hit = true;
   if (T && T.box && (k === 'enter' || k === 'escape')) endTransform(k === 'enter');
   else if (e.ctrlKey || e.metaKey) { const f = KEYS[e.shiftKey && k.length === 1 && k >= 'a' ? k.toUpperCase() : k]; if (f) f(); else hit = false; }
+  else if (e.shiftKey && !e.altKey && k === 'r') { if (!e.repeat) refToggle(); }
   else if (k === ' ') { space = true; view.style.cursor = 'grab'; ovDirty = true; }
   else if (k === '[' || k === ']') sizeStep(k === ']' ? 1 : -1);
   else if (e.repeat && k.length === 1 && k >= 'a' && k <= 'z') hit = true;
@@ -607,7 +775,7 @@ addEventListener('paste', e => {
   if (f) importImage(f); else if (clip) paste();
 });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) importImage(e.dataTransfer.files[0]); });
+addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#ref')) { if (e.dataTransfer.files.length) refAdd([...e.dataTransfer.files]); return; } if (e.dataTransfer.files[0]) importImage(e.dataTransfer.files[0]); });
 addEventListener('hashchange', () => { const c = location.hash.slice(1); if (okCode(c) && c !== code) openRoom(c); });
 
 /* ---------- App 外殼更新 ---------- */
@@ -629,4 +797,5 @@ async function checkShell() {
   if (!S.me.n && okCode(q)) meDlg();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
   checkShell();
+  if (ref.on) refToggle(true);
 })();
