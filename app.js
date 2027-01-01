@@ -158,7 +158,7 @@ function mkOp(k, o) {
     else if (k === 'f' || k === 't') op.c = op.c === '' ? hide : '';
     return op;
   }
-  if (l && l.m.al && !['xf', 'pf', 'fl', 'clr'].includes(k)) op.al = 1;
+  if (l && l.m.al && !['xf', 'pf', 'ms', 'fl', 'clr'].includes(k)) op.al = 1;
   return op;
 }
 function commit(op, steps) {
@@ -201,7 +201,7 @@ function editMeta(id, patch, steps) {
 }
 function hist(from, to, u) {
   if (act) return;
-  if (T) { endTransform(false); return; }
+  if (T) { if (!u) return; const s = T.hs && T.hs.pop(); if (s) { Object.assign(T, s); xfBar(); doc.touch(); xfTouch(); } else endTransform(false); return; } // 變形途中：一步一步復原
   const e = from.pop();
   if (!e) return;
   for (const s of u ? [...e].reverse() : e) {
@@ -512,7 +512,8 @@ function drawOver(now) {
   inView();
   if (hover && pos && !T && gridTool()) { const q = toScreen(...gridPt(pos)); c.beginPath(); c.rect(q[0] - 3.5, q[1] - 3.5, 7, 7); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke(); } // 會吸到的格點
   if (PL) plDots(c);
-  if (T && T.box) {
+  if (T && T.box && T.g) drawMesh(c);
+  else if (T && T.box) {
     const q = handles();
     c.strokeStyle = '#5b8fe0'; c.lineWidth = 1.5; c.beginPath();
     [0, 2, 4, 6].forEach((i, j) => j ? c.lineTo(...q[i]) : c.moveTo(...q[i])); c.closePath();
@@ -1227,8 +1228,8 @@ function textAt(d) {
     const [bx, by, w, h] = textLay(x, op).box, mid = [bx + w / 2, by + h / 2];
     let M = [1, 0, 0, 0, 1, 0, 0, 0, 1];
     for (const o of l.ops.slice(i + 1)) {
-      if (o.u || !['xf', 'pf', 'clr'].includes(o.k) || (o.s && !x.isPointInPath(selPath(o.s), ...matPt(M, ...mid).slice(0, 2), 'evenodd'))) continue;
-      if (o.k === 'clr') { M = null; break; }
+      if (o.u || !['xf', 'pf', 'ms', 'clr'].includes(o.k) || (o.s && !x.isPointInPath(selPath(o.s), ...matPt(M, ...mid).slice(0, 2), 'evenodd'))) continue;
+      if (o.k === 'clr' || o.k === 'ms') { M = null; break; } // 網格變形過的文字已經彎曲，不能再編輯
       const m = o.k === 'pf' ? quadMat(o.r, o.q) : [o.m[0], o.m[2], o.m[4], o.m[1], o.m[3], o.m[5], 0, 0, 1];
       if (m) M = m3(m, M);
     }
@@ -1452,24 +1453,80 @@ function startTransform(box) {
     let src = null, wc = null, wv = -1; // 自由變形的預覽：形狀改變時才重算
     return { l: l.id, draw: (c, r) => {
       if (base) blit(c, base, r);
-      if (T.q) {
-        if (wv !== T.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); warpTo(wc, src, rectOf(T.b), T.q, T.fast); wv = T.ver; }
+      if (T.q || T.g) {
+        if (wv !== T.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); if (T.g) meshTo(wc, src, rectOf(T.b), T.gn, T.g, T.fast, l.m.mo && !S.sel); else warpTo(wc, src, rectOf(T.b), T.q, T.fast); wv = T.ver; }
         blit(c, wc, r); return;
       }
       c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
   });
   const x = Math.min(...main.map(p => p.b.x)), y = Math.min(...main.map(p => p.b.y)), b = { x, y, w: Math.max(...main.map(p => p.b.x + p.b.w)) - x, h: Math.max(...main.map(p => p.b.y + p.b.h)) - y };
-  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0, q: null, ver: 0, fast: false };
+  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0, q: null, g: null, gn: null, hs: [], ver: 0, fast: false };
   doc.over = { ...parts[0], also: parts.slice(1) };
-  const upd = p => { Object.assign(T, p); xfTouch(); };
+  const upd = p => { Object.assign(T, p); xfTouch(); }, step = f => () => { T.hs.push(xfSnap()); f(); xfBar(); };
   doc.touch(); xfTouch();
   if (box) {
     $('#tbar').hidden = false;
-    $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: () => T.q ? quadSet([2, 3, 0, 1, 6, 7, 4, 5].map(i => T.q[i])) : upd({ sx: -T.sx }) }, '左右反轉'), h('button', { onclick: () => T.q ? quadSet([6, 7, 4, 5, 2, 3, 0, 1].map(i => T.q[i])) : upd({ sy: -T.sy }) }, '上下反轉'), h('button', { onclick: () => T.q ? quadSet(quadTurn(T.q, Math.PI / 2)) : upd({ r: T.r + Math.PI / 2 }) }, '旋轉 90°'),
-      h('button.fq', { title: '個別拖曳四個角，做出透視效果', onclick: () => freeQuad(!T.q) }, '自由變形'));
-    if (box === 'free') freeQuad(true);
+    $('#tbar').replaceChildren(h('button.pri', { onclick: () => endTransform(true) }, '確定'), h('button', { onclick: () => endTransform(false) }, '取消'), h('button', { onclick: step(() => T.g ? meshMap((x, y, cx) => [cx * 2 - x, y]) : T.q ? quadSet([2, 3, 0, 1, 6, 7, 4, 5].map(i => T.q[i])) : upd({ sx: -T.sx })) }, '左右反轉'), h('button', { onclick: step(() => T.g ? meshMap((x, y, cx, cy) => [x, cy * 2 - y]) : T.q ? quadSet([6, 7, 4, 5, 2, 3, 0, 1].map(i => T.q[i])) : upd({ sy: -T.sy })) }, '上下反轉'), h('button', { onclick: step(() => T.g ? meshMap((x, y, cx, cy) => [cx - y + cy, cy + x - cx]) : T.q ? quadSet(quadTurn(T.q, Math.PI / 2)) : upd({ r: T.r + Math.PI / 2 })) }, '旋轉 90°'),
+      h('button.fq', { title: '個別拖曳四個角，做出透視效果', onclick: step(() => { T.g = null; freeQuad(!T.q); }) }, '自由變形'),
+      h('button.ms', { title: '拖曳網格上的點，做出彎曲的形狀', onclick: step(() => meshOn(!T.g)) }, '網格變形'),
+      h('select.mn', { 'aria-label': '網格的格數', title: '網格的格數', onchange: e => { T.hs.push(xfSnap()); meshDiv(+e.target.value); e.target.blur(); } }, [2, 3, 4, 5, 6, 8].map(n => h('option', { value: n }, n + ' × ' + n))));
+    if (box === 'free') freeQuad(true); else if (box === 'mesh') meshOn(true);
+    xfBar();
   }
   return true;
+}
+const xfSnap = () => { const { tx, ty, sx, sy, r, q, g, gn } = T; return { tx, ty, sx, sy, r, q, g, gn }; };
+function xfBar() {
+  const b = $('#tbar');
+  if (!T || !T.box || !b.querySelector('.ms')) return;
+  b.querySelector('.fq').classList.toggle('on', !!T.q); b.querySelector('.ms').classList.toggle('on', !!T.g);
+  const s = b.querySelector('.mn'); s.hidden = !T.g; if (T.g) s.value = T.gn[0];
+}
+/* 網格變形：T.g 為格點座標（由左上逐列排列），T.gn 為 [橫格數, 直格數] */
+function meshSet(g) { T.g = g.map(v => Math.round(clamp(v, -9e4, 9e4) * 100) / 100); xfTouch(); }
+function meshGrid(n, f) { const { x, y, w, h: H } = T.b, o = []; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) o.push(...f(x + w * i / n, y + H * j / n)); return o; }
+function meshOn(on) { // 從目前的變形結果接著拉網格
+  if (on) {
+    const m = tmat(), k = T.q && quadMat(rectOf(T.b), T.q), g = meshGrid(3, (a, b) => k ? matPt(k, a, b).slice(0, 2) : [m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]]);
+    T.q = null; T.gn = [3, 3]; meshSet(g);
+  } else { T.g = null; doc.touch(); xfTouch(); }
+}
+function meshDiv(n) { const g = T.g, gn = T.gn, r = rectOf(T.b), o = meshGrid(n, (x, y) => meshPt(r, gn, g, x, y)); T.gn = [n, n]; meshSet(o); }
+function meshBox(g) { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < g.length; i += 2) { a = Math.min(a, g[i]); c = Math.max(c, g[i]); b = Math.min(b, g[i + 1]); d = Math.max(d, g[i + 1]); } return [a, b, c, d]; }
+function meshMap(f) { const [a, b, c, d] = meshBox(T.g), o = []; for (let i = 0; i < T.g.length; i += 2) o.push(...f(T.g[i], T.g[i + 1], (a + c) / 2, (b + d) / 2)); meshSet(o); }
+function meshDots() { const o = []; for (let i = 0; i < T.g.length; i += 2) o.push(toScreen(T.g[i], T.g[i + 1])); return o; }
+function drawMesh(c) {
+  const [nx, ny] = T.gn, k = 8, line = (n, f) => { for (let i = 0; i <= n * k; i++) { const p = toScreen(...f(i / k)); i ? c.lineTo(...p) : c.moveTo(...p); } };
+  c.beginPath();
+  for (let j = 0; j <= ny; j++) { const b = meshW(j, ny); line(nx, s => meshAt(T.g, nx, ny, meshW(s, nx), b)); }
+  for (let i = 0; i <= nx; i++) { const a = meshW(i, nx); line(ny, s => meshAt(T.g, nx, ny, a, meshW(s, ny))); }
+  c.strokeStyle = '#ffffffb0'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#5b8fe0'; c.lineWidth = 1.25; c.stroke();
+  for (const p of meshDots()) { c.beginPath(); c.arc(p[0], p[1], 5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.stroke(); }
+}
+function dragMesh(p, d0) {
+  let i = -1, best = 18;
+  meshDots().forEach((q, k) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e < best) { best = e; i = k; } });
+  const g0 = T.g, fin = () => { if (T) { T.fast = false; xfTouch(); } };
+  T.fast = T.b.w * T.b.h * T.ids.length > 2e5;
+  return { end: fin, cancel: fin, move: (d, e) => { // 拖曳格點改變形狀，拖曳其他地方移動整體
+    if (!T) return;
+    let x = d[0] - d0[0], y = d[1] - d0[1];
+    if (e && e.shiftKey) { if (Math.abs(x) > Math.abs(y)) y = 0; else x = 0; }
+    meshSet(g0.map((v, k) => i < 0 || k >> 1 === i ? v + (k & 1 ? y : x) : v));
+  } };
+}
+function endMesh(ok) {
+  const { ids, g, gn } = T, r = rectOf(T.b), same = meshGrid(gn[0], (x, y) => [x, y]).every((v, i) => Math.abs(v - g[i]) < .02), at = (x, y) => meshPt(r, gn, g, x, y);
+  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
+  if (!ok || same) return;
+  const op = mkOp('ms', { r, mn: gn, mp: g }), st = [];
+  ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, ...(layerOf(l).m.mo && !S.sel ? { kp: 1 } : {}) }, st));
+  movePanels(ids, p => at(...p), st);
+  if (S.sel) { // 選取範圍的邊也跟著彎
+    const sb = S.sel.map(s => { const a = polyOf(s), o = []; a.forEach((p, i) => { const q = a[(i + 1) % a.length], n = clamp(Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 8), 1, 200); for (let k = 0; k < n; k++) { const v = at(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n); o.push([clamp(v[0], -2e4, 2e4), clamp(v[1], -2e4, 2e4)]); } }); return encPoly(o); });
+    st.push({ sa: S.sel, sb }); S.sel = sb; syncCmd();
+  }
+  pushUndo(st);
 }
 /* 自由變形：T.q 為四個角（左上、右上、右下、左下）的座標 */
 const rectOf = b => [b.x, b.y, b.w, b.h];
@@ -1483,12 +1540,13 @@ function quadSet(q) { // 凹陷或交叉的形狀無法變形，維持前一個�
 function freeQuad(on) {
   if (on) { const { x, y, w, h: H } = T.b, m = tmat(); quadSet([[x, y], [x + w, y], [x + w, y + H], [x, y + H]].flatMap(([a, b]) => [m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5]])); }
   else { T.q = null; doc.touch(); xfTouch(); }
-  $('#tbar .fq').classList.toggle('on', !!T.q);
+  xfBar();
 }
 function xfTouch() { // 變形預覽：只重畫內容原本與現在所在的範圍
   const { x, y, w, h: H } = T.b, m = tmat(), q = new Rect();
   T.ver++;
-  if (T.q) for (let i = 0; i < 8; i += 2) q.add(T.q[i], T.q[i + 1], 6);
+  if (T.g) { const [a, b, c, d] = meshBox(T.g), e = (c - a) * .3 + 6, f = (d - b) * .3 + 6; q.add(a - e, b - f, 1); q.add(c + e, d + f, 1); }
+  else if (T.q) for (let i = 0; i < 8; i += 2) q.add(T.q[i], T.q[i + 1], 6);
   else for (const [a, b] of [[x, y], [x + w, y], [x, y + H], [x + w, y + H]]) q.add(m[0] * a + m[2] * b + m[4], m[1] * a + m[3] * b + m[5], 3);
   if (T.at) doc.touch(T.at);
   doc.touch(q); T.at = q; ovDirty = true;
@@ -1515,6 +1573,12 @@ function dragQuad(i, d0) {
   } };
 }
 function dragTransform(p, e) {
+  const s = xfSnap(), a = T.g ? dragMesh(p, toDoc(...p)) : dragBox(p, e), mv = a.move;
+  let once = false;
+  a.move = (d, e) => { if (!once && T) { once = true; T.hs.push(s); } mv(d, e); };
+  return a;
+}
+function dragBox(p, e) {
   const i = handles().findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16), s0 = { ...T }, d0 = toDoc(...p), upd = xfTouch;
   if (!T.q && e && (e.ctrlKey || e.metaKey) && i >= 0 && i < 8) freeQuad(true); // Ctrl＋拖曳控制點：直接改成自由變形
   if (T.q) return dragQuad(i, d0);
@@ -1545,6 +1609,7 @@ function endQuad(ok) {
 }
 function endTransform(ok) {
   if (!T) return;
+  if (T.g) { endMesh(ok); return; }
   if (T.q) { endQuad(ok); return; }
   const ids = T.ids, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
   T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;

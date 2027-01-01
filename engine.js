@@ -280,6 +280,78 @@ function warpTo(out, S, r, q, half) {
   return b;
 }
 
+/* ---------- 網格變形：矩形 r 切成 nx × ny 格，p 為各格點變形後的座標，格點之間用平滑曲面 ---------- */
+function meshW(s, n) { // 各格點的比重；超出邊緣時沿切線延伸
+  const o = new Float64Array(n + 1);
+  if (s <= 0) { o[0] = 1 - s; o[1] = s; return o; }
+  if (s >= n) { o[n] = 1 + s - n; o[n - 1] = n - s; return o; }
+  const i = Math.floor(s), t = s - i, w = [((2 - t) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((4 - 3 * t) * t + 1) * t / 2, (t - 1) * t * t / 2];
+  for (let k = 0; k < 4; k++) {
+    const j = i - 1 + k;
+    if (j < 0) { o[0] += 2 * w[k]; o[1] -= w[k]; } else if (j > n) { o[n] += 2 * w[k]; o[n - 1] -= w[k]; } else o[j] += w[k];
+  }
+  return o;
+}
+function meshAt(p, nx, ny, a, b) {
+  let x = 0, y = 0;
+  for (let j = 0; j <= ny; j++) if (b[j]) for (let i = 0; i <= nx; i++) { const k = (j * (nx + 1) + i) * 2, w = a[i] * b[j]; x += p[k] * w; y += p[k + 1] * w; }
+  return [x, y];
+}
+const meshPt = (r, [nx, ny], p, x, y) => meshAt(p, nx, ny, meshW((x - r[0]) / r[2] * nx, nx), meshW((y - r[1]) / r[3] * ny, ny));
+/* 畫到 out（整張大小、已清空）；half：一半解析度預覽；kp：矩形外的像素留在原地（蒙版用） */
+function meshTo(out, S, r, [nx, ny], p, half, kp) {
+  if (S.x1 < 0) return;
+  const W = out.width, H = out.height, z = half ? .5 : 1, d = S.d, sw = S.w, sh = S.h, len = (a, b) => Math.sqrt((p[a] - p[b]) ** 2 + (p[a + 1] - p[b + 1]) ** 2);
+  let ex = 0, ey = 0;
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const k = (j * (nx + 1) + i) * 2; if (i < nx) ex = Math.max(ex, len(k, k + 2)); if (j < ny) ey = Math.max(ey, len(k, k + (nx + 1) * 2)); }
+  const axis = (n, e, o, l) => { // 每格再細分成小塊；外側多留一點，邊緣才會平滑
+    const k = clamp(Math.ceil(e / 10), 4, 24), a = [[o - 1.5, meshW(-1.5 * n / l, n)]];
+    for (let i = 0; i <= n * k; i++) a.push([o + i / k / n * l, meshW(i / k, n)]);
+    a.push([o + l + 1.5, meshW(n + 1.5 * n / l, n)]);
+    return a;
+  }, A = axis(nx, ex, r[0], r[2]), B = axis(ny, ey, r[1], r[3]), all = new Rect();
+  const V = B.map(b => A.map(a => { const q = meshAt(p, nx, ny, a[1], b[1]); all.add(q[0], q[1], 2); return [q[0], q[1], a[0], b[0]]; }));
+  const b = kp ? { x: 0, y: 0, w: W, h: H } : all.int(W, H), bw = Math.ceil(b.w * z), bh = Math.ceil(b.h * z);
+  if (!(bw > 0 && bh > 0)) return;
+  const im = new ImageData(bw, bh), o = im.data, xa = S.x0 - 1, xb = S.x1, ya = S.y0 - 1, yb = S.y1;
+  if (kp) for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const u = Math.min(sw - 1, x / z), v = Math.min(sh - 1, y / z); if (u < r[0] || v < r[1] || u >= r[0] + r[2] || v >= r[1] + r[3]) { const f = (v * sw + u) * 4, t = (y * bw + x) * 4; o[t] = d[f]; o[t + 1] = d[f + 1]; o[t + 2] = d[f + 2]; o[t + 3] = d[f + 3]; } }
+  for (const row of V) for (const q of row) { q[0] = (q[0] - b.x) * z; q[1] = (q[1] - b.y) * z; }
+  const cross = (a, c, Y) => a[0] + (Y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]);
+  const tri = (a, c, e) => {
+    if (c[1] < a[1]) [a, c] = [c, a];
+    if (e[1] < c[1]) { [c, e] = [e, c]; if (c[1] < a[1]) [a, c] = [c, a]; }
+    const x1 = c[0] - a[0], y1 = c[1] - a[1], x2 = e[0] - a[0], y2 = e[1] - a[1], D = x1 * y2 - x2 * y1;
+    if (!(Math.abs(D) > 1e-9)) return;
+    const u1 = c[2] - a[2], u2 = e[2] - a[2], v1 = c[3] - a[3], v2 = e[3] - a[3], ux = (u1 * y2 - u2 * y1) / D, uy = (x1 * u2 - x2 * u1) / D, vx = (v1 * y2 - v2 * y1) / D, vy = (x1 * v2 - x2 * v1) / D;
+    const sc = Math.max(Math.abs(ux) + Math.abs(uy), Math.abs(vx) + Math.abs(vy)), n = half || sc <= 1.5 ? 1 : sc < 5 ? Math.ceil(sc) : 5, nn = n * n;
+    for (let y = Math.max(0, Math.ceil(a[1] - .5)), ye = Math.min(bh, Math.ceil(e[1] - .5)); y < ye; y++) {
+      const Y = y + .5, l = cross(a, e, Y), m = Y < c[1] ? cross(a, c, Y) : cross(c, e, Y), xe = Math.min(bw, Math.ceil(Math.max(l, m) - .5));
+      for (let x = Math.max(0, Math.ceil(Math.min(l, m) - .5)); x < xe; x++) {
+        const p0 = x + .5 - a[0], q0 = Y - a[1];
+        let R = 0, G = 0, Z = 0, K = 0;
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          const P = n > 1 ? p0 + (i + .5) / n - .5 : p0, Q = n > 1 ? q0 + (j + .5) / n - .5 : q0, u = a[2] + ux * P + uy * Q - .5, v = a[3] + vx * P + vy * Q - .5, sx = Math.floor(u), sy = Math.floor(v);
+          if (!(sx >= xa && sx <= xb && sy >= ya && sy <= yb)) continue;
+          const fx = u - sx, fy = v - sy, q = (sy * sw + sx) * 4, s = q + sw * 4, L = sx >= 0, M = sx + 1 < sw, N = sy >= 0, O = sy + 1 < sh;
+          const k0 = L && N ? d[q + 3] * (1 - fx) * (1 - fy) : 0, k1 = M && N ? d[q + 7] * fx * (1 - fy) : 0, k2 = L && O ? d[s + 3] * (1 - fx) * fy : 0, k3 = M && O ? d[s + 7] * fx * fy : 0;
+          if (k0 > 0) { R += d[q] * k0; G += d[q + 1] * k0; Z += d[q + 2] * k0; K += k0; }
+          if (k1 > 0) { R += d[q + 4] * k1; G += d[q + 5] * k1; Z += d[q + 6] * k1; K += k1; }
+          if (k2 > 0) { R += d[s] * k2; G += d[s + 1] * k2; Z += d[s + 2] * k2; K += k2; }
+          if (k3 > 0) { R += d[s + 4] * k3; G += d[s + 5] * k3; Z += d[s + 6] * k3; K += k3; }
+        }
+        const t = (y * bw + x) * 4, f = K / nn;
+        if (kp) { o[t + 3] = f; if (K > 0) { o[t] = R / K; o[t + 1] = G / K; o[t + 2] = Z / K; } continue; }
+        if (f < .5) continue;
+        R /= K; G /= K; Z /= K;
+        const un = o[t + 3] * (1 - f / 255); // 摺疊的地方，後面的格子疊在上面
+        if (un > 0) { const g = f + un; o[t] = (R * f + o[t] * un) / g; o[t + 1] = (G * f + o[t + 1] * un) / g; o[t + 2] = (Z * f + o[t + 2] * un) / g; o[t + 3] = g; } else { o[t] = R; o[t + 1] = G; o[t + 2] = Z; o[t + 3] = f; }
+      }
+    }
+  };
+  for (let j = 0; j + 1 < V.length; j++) for (let i = 0; i + 1 < A.length; i++) { tri(V[j][i], V[j][i + 1], V[j + 1][i + 1]); tri(V[j][i], V[j + 1][i + 1], V[j + 1][i]); }
+  if (half) { const t = mk(bw, bh); t.ctx.putImageData(im, 0, 0); out.ctx.drawImage(t, b.x, b.y, bw * 2, bh * 2); } else out.ctx.putImageData(im, b.x, b.y);
+}
+
 /* ---------- 對稱 ---------- */
 function symMats(y) {
   if (!y || typeof y !== 'object') return null;
@@ -961,6 +1033,15 @@ class Doc {
           c.drawImage(t, 0, 0);
         }
         this.release(t);
+      } else if (op.k === 'ms') {
+        const t = this.tmp(), x = t.ctx;
+        x.save(); if (op.s) x.clip(selPath(op.s), 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore();
+        const sr = warpSrc(t);
+        x.clearRect(0, 0, W, H);
+        meshTo(t, sr, op.r, op.mn, op.mp, false, op.kp && !op.s);
+        if (op.s) { c.globalCompositeOperation = 'destination-out'; c.fill(selPath(op.s), 'evenodd'); c.globalCompositeOperation = 'source-over'; } else c.clearRect(0, 0, W, H);
+        c.drawImage(t, 0, 0);
+        this.release(t);
       } else if (op.k === 'fl' && FILTERS[op.n]) {
         const im = c.getImageData(0, 0, W, H);
         runFilter(im, op.n, filterVals(op.n, op.fv), hash(op.i));
@@ -1404,8 +1485,9 @@ function cleanOp(o) {
   try {
     if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
     else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
-    else if (q.k === 'pf') {
+    else if (q.k === 'pf' || q.k === 'ms') {
       const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);
+      if (q.k === 'ms') { const g = q.mn; return ok(q.r, 4) && q.r[2] > 0 && q.r[3] > 0 && ok(g, 2) && g.every(v => Number.isInteger(v) && v >= 1 && v <= 8) && ok(q.mp, (g[0] + 1) * (g[1] + 1) * 2) ? q : null; }
       if (!ok(q.r, 4) || !(q.r[2] > 0 && q.r[3] > 0) || !ok(q.q, 8)) return null;
     } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc', 'tn', 'ef'].includes(q.k)) return null;
   } catch { return null; }
