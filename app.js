@@ -218,10 +218,35 @@ function putMeta(id, m) {
   if (net) net.send({ t: 'l', id, m: c, r });
 }
 function applyMeta(id, m, r) {
-  const l = doc.layer(id);
+  const l = doc.layer(id), a = l.m, hit = doc.loading || clipsOn(l);
   l.m = m; metaRev[id] = r; seen(r[0]);
   if (l.pend && !m.del && !doc.loading) doc.build(l);
-  doc.touch(); layersUI(); navDirty = true;
+  const q = hit ? null : metaArea(l, a, m);
+  if (!q) doc.touch(); else if (!q.empty) doc.touch(q);
+  layersUI(); navDirty = true;
+}
+/* 上面緊接著剪裁圖層：這個圖層出現或消失時，它們會改成剪裁到別的圖層 */
+function clipsOn(l) {
+  if (!l.m || l.m.del || l.m.mo) return false;
+  doc.tree();
+  const o = kidsOf(l.up ? l.up.id : ''), k = o[o.indexOf(l) + 1];
+  return !!(k && k.m.cl);
+}
+/* 圖層設定從 a 改成 m，畫面上哪裡會變。null＝不確定，整張重畫；新增空圖層、改名、鎖定時什麼都不用重畫 */
+function metaArea(l, a, m) {
+  const off = k => !k || k.del, none = new Rect(), look = k => JSON.stringify({ ...k, n: 0, lk: 0, rf: 0 });
+  if (off(a) && off(m)) return none;
+  if (!off(a) && !off(m)) {
+    if (look(a) === look(m)) return none;
+    for (const k of ['o', 'pa', 'cl', 'mo', 'fo']) if ((a[k] || 0) !== (m[k] || 0)) return null; // 順序或所在的資料夾變了
+  }
+  for (const k of [a, m]) if (k && (k.fo || k.aj || k.ef || k.tn)) return null; // 影響的範圍不只自己的內容
+  if (l.pend || l.wait || doc.over || doc.active.size || clipsOn(l)) return null;
+  const mo = (m || a).mo, own = mo && layerOf(mo);
+  if (own && own.m.fo) return null; // 「通過」的資料夾有沒有蒙版、有沒有剪裁在上面的圖層，合成方式不同
+  if (m.cl || (a && a.cl)) for (const k of doc.layers.values()) if (k.m && k.m.fo) return null;
+  if (mo) for (const k of doc.layers.values()) if (k !== l && k.m && !k.m.del && k.m.mo === mo) return null; // 同一個圖層有兩張蒙版：用哪一張可能會變
+  return l.box;
 }
 function editMeta(id, patch, steps) {
   const a = doc.layer(id).m, b = { ...a, ...patch }, key = Object.keys(patch).join();

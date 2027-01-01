@@ -1480,6 +1480,7 @@ class Doc {
     try {
       if (op.k === 'f' && okSel(op.f)) return bound(op.f);
       if ((op.k === 'g' || op.k === 't' || op.k === 'clr') && op.s) return bound(op.s, pad);
+      if (op.k === 'mg') { const s = this.layers.get(op.fr); if (s && !s.pend && !s.wait) return new Rect().join(s.box); } // 合併只會改到來源有內容的地方
       if (op.k === 'im' && op.tl) return op.s ? bound(op.s, pad) : full;
       if (op.k === 'im') { const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)), q = new Rect(); q.add(x, y, 1); q.add(x + w, y + h, 1); return q; }
     } catch { /* 資料不完整就當成整張 */ }
