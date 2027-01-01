@@ -612,11 +612,77 @@ const FILTERS = {
   l2a: { n: '將亮度轉換為不透明度', p: [] },
   inv: { n: '反轉色調', p: [] },
   gray: { n: '灰階', p: [] },
-  noise: { n: '雜訊', p: [['強度', 1, 100, 20]] }
+  noise: { n: '雜訊', p: [['強度', 1, 100, 20]] },
+  lw: { n: '線寬修正', p: [['方向', 0, 1, 0], ['變化量', .5, 10, 1], ['保留細線', 0, 1, 1]] } // 0 加粗、1 變細
 };
+/* 每個有內容的像素到最近空白處的距離 */
+function depthMap(d, w, h, th) {
+  const N = w * h, far = w + h, g = new Int32Array(N), o = new Float32Array(N), v = new Int32Array(w), f = new Float64Array(w), z = new Float64Array(w + 1);
+  for (let i = 0; i < N; i++) g[i] = d[i * 4 + 3] < th ? 0 : i < w ? far : g[i - w] + 1;
+  for (let i = N - w - 1; i >= 0; i--) if (g[i + w] + 1 < g[i]) g[i] = g[i + w] + 1;
+  for (let y = 0; y < h; y++) {
+    const r = y * w;
+    let k = -1;
+    for (let x = 0; x < w; x++) {
+      const q = g[r + x] * g[r + x] + x * x;
+      let t = -1e9;
+      while (k >= 0) { t = (q - f[k]) / (2 * (x - v[k])); if (t > z[k]) break; k--; t = -1e9; }
+      k++; v[k] = x; f[k] = q; z[k] = t;
+    }
+    for (let x = 0, j = 0; x < w; x++) { while (j < k && z[j + 1] < x) j++; const a = g[r + v[j]], b = x - v[j]; o[r + x] = Math.sqrt(a * a + b * b); }
+  }
+  return o;
+}
+/* 線寬修正：邊緣的像素往外（或往內）推 r 像素，邊緣保持平滑。keep：變細時，太細的線留下中心線而不是消失 */
+function lineWidth(d, w, h, thin, r, keep) {
+  const N = w * h, A = new Uint8Array(N), R = Math.ceil(r), K = [];
+  for (let i = 0; i < N; i++) A[i] = thin ? 255 - d[i * 4 + 3] : d[i * 4 + 3];
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) { const q = Math.round(Math.min(1, r + 1 - Math.sqrt(x * x + y * y)) * 256); if ((x || y) && q > 0) K.push([x, y, q]); }
+  K.sort((a, b) => b[2] - a[2] || a[1] - b[1] || a[0] - b[0]);
+  const O = A.slice(), from = thin ? null : new Int32Array(N).fill(-1);
+  const sets = Array.from({ length: 16 }, (_, m) => { // 某個方向的鄰居一樣濃或更濃時，那個方向由鄰居負責（1 右 2 左 4 下 8 上）
+    const k = K.filter(([x, y]) => !(m & 1 && x > 0) && !(m & 2 && x < 0) && !(m & 4 && y > 0) && !(m & 8 && y < 0));
+    return [0, 1, 2].map(c => Int32Array.from(k, v => v[c])).concat([Int32Array.from(k, v => v[1] * w + v[0])]);
+  });
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const a = A[i];
+    if (!a) continue;
+    const m = (x < w - 1 && A[i + 1] >= a ? 1 : 0) | (x && A[i - 1] >= a ? 2 : 0) | (y < h - 1 && A[i + w] >= a ? 4 : 0) | (y && A[i - w] >= a ? 8 : 0);
+    if (m === 15) continue;
+    const [kx, ky, kq, ko] = sets[m], n = kq.length, safe = x >= R && y >= R && x < w - R && y < h - R;
+    for (let k = 0; k < n; k++) {
+      if (!safe) { const X = x + kx[k], Y = y + ky[k]; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; }
+      const t = (a * kq[k] + 128) >> 8, j = i + ko[k];
+      if (t > O[j]) { O[j] = t; if (from) from[j] = i; }
+    }
+  }
+  if (!thin) {
+    const s = new Uint32Array(d.buffer, d.byteOffset, N), c = s.slice();
+    for (let i = 0; i < N; i++) if (from[i] >= 0) s[i] = ((c[from[i]] & 0xffffff) | O[i] << 24) >>> 0;
+    return;
+  }
+  const D = keep ? depthMap(d, w, h, 64) : null, U = [[1, 0, 1], [0, 1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2]];
+  const ridge = (i, x, y) => { // 是不是一條細線的中心
+    const c = D[i], at = (a, b) => x + a < 0 || y + b < 0 || x + a >= w || y + b >= h ? c : D[i + b * w + a];
+    if (!c || c > r + 1) return false;
+    for (const [a, b] of U) if (at(3 * a, 3 * b) > c + 1.5 || at(-3 * a, -3 * b) > c + 1.5) return false; // 粗塊的尖角，不是細線
+    for (const [a, b, l] of U) {
+      const m = Math.min(c, l * .8);
+      if (at(-a, -b) < c && at(a, b) <= c && c - at(-2 * a, -2 * b) >= m && c - at(2 * a, 2 * b) >= m) return true;
+    }
+    return false;
+  };
+  if (D) for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (O[i] !== A[i] && ridge(i, x, y)) { // 中心線留原本的濃度，兩旁帶一點淡邊，看起來才平滑
+    const a = 255 - A[i], e = j => { const v = Math.max(255 - (a * 90 >> 8), A[j]); if (v < O[j]) O[j] = v; };
+    O[i] = A[i];
+    if (x) e(i - 1); if (x < w - 1) e(i + 1); if (y) e(i - w); if (y < h - 1) e(i + w);
+  }
+  for (let i = 0; i < N; i++) if (O[i] !== A[i]) d[i * 4 + 3] = 255 - O[i];
+}
 function runFilter(im, k, v, seed) {
   const d = im.data, w = im.width, h = im.height, N = d.length;
   if (k === 'blur') return boxBlur(d, w, h, Math.round(v[0]));
+  if (k === 'lw') return lineWidth(d, w, h, v[0] >= .5, v[1], v[2] >= .5);
   if (k === 'sharp') {
     const o = new Uint8ClampedArray(d);
     boxBlur(o, w, h, 1);

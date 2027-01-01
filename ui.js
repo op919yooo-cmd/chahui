@@ -77,13 +77,18 @@ function curveEd(v, im, on) {
 const GMS = [['夕陽', ...GM0], ['懷舊', '#2a1a10', '#a9794b', '#fff3da'], ['夜晚', '#050a24', '#2f5aa8', '#d8f0ff'], ['櫻花', '#5a2a4a', '#f08fb0', '#fff4f7'], ['森林', '#10241c', '#5b9a5a', '#f4f7cf'], ['黑白', '#000000', '#808080', '#ffffff']];
 function filterCtl(k, v, im, on) { // 各種色調的調整欄位；直接改寫 v
   if (k === 'curve') return curveEd(v, im, on);
+  if (k === 'lw') {
+    const save = () => { S.opt.lw = v.slice(); saveCfg(); on(); }, keep = check('太細的線保留中心線，不要消失', v[2], x => { v[2] = x ? 1 : 0; save(); });
+    keep.hidden = !v[0];
+    return [seg(['加粗', '變細'], v[0], i => { v[0] = i; keep.hidden = !i; save(); }), slider('變化量', .5, 10, v[1], x => { v[1] = x; save(); }, { step: .5 }), keep, note('調整目前圖層所有線條的粗細，數值是線的每一側增減幾像素。有選擇範圍時只改範圍內。適合線稿圖層。')];
+  }
   if (k !== 'gm') return FILTERS[k].p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; on(); }));
   const bar = h('div.gmb'), cs = ['暗部', '中間', '亮部'].map((n, i) => h('input', { type: 'color', value: v[i], 'aria-label': n, title: n, oninput: e => { v[i] = e.target.value; draw(); on(); } }));
   const draw = () => { bar.style.background = 'linear-gradient(90deg,' + v.join() + ')'; cs.forEach((c, i) => { c.value = v[i]; }); };
   draw();
   return [bar, h('div.gmc', null, cs), h('div.gmp', null, GMS.map(([n, ...c]) => h('button', { type: 'button', style: { background: 'linear-gradient(90deg,' + c.join() + ')' }, title: n, 'aria-label': n, onclick: () => { c.forEach((x, i) => { v[i] = x; }); draw(); on(); } }))), note('依明暗換成漸層的顏色：左邊是暗部，右邊是亮部。')];
 }
-const adjInit = k => k === 'curve' ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : k === 'gm' ? GM0.slice() : FILTERS[k].p.map(p => p[3]);
+const adjInit = k => k === 'curve' ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : k === 'gm' ? GM0.slice() : k === 'lw' ? filterVals('lw', S.opt.lw) : FILTERS[k].p.map(p => p[3]);
 function adjPick() {
   const close = dlg('新增色調補償圖層', [note('會影響下方所有圖層，原圖不變，之後隨時可以再調整。有選擇範圍時，只套用在範圍內。'), h('div.adjs', null, ADJ.map(k => h('button', { type: 'button', onclick: () => { close(); adjDlg(k); } }, FILTERS[k].n)))], [['取消']], { nofocus: true });
 }
@@ -399,7 +404,7 @@ const MENUS = {
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
-  '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
+  '濾鏡': ['lw', 'blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler], 0, [() => (S.opt.grid.on ? '隱藏' : '顯示') + '格線', gridShow, 'Shift+H'], [() => (S.opt.grid.sn ? '關閉' : '開啟') + '吸附格線', gridSnap, 'Shift+G'], ['格線設定…', gridDlg]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
   '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
