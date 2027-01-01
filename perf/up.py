@@ -1,0 +1,11 @@
+# 收筆那一刻花多久：python perf/up.py <資料夾> [尺寸] [圖層]（降速 4 倍）。每種筆 7 筆長斜線，印出收筆事件與下一幀的中位數，及內部耗時
+import json, os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run import Page
+p = Page(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else '2894x4093', 4)
+try:
+    r = p.ws.js(r'''await benchFill(%s);const z=s=>new Promise(r=>setTimeout(r,s)),fr=()=>new Promise(requestAnimationFrame);await z(5000);let M={},on=0;const wrap=(o,n,l)=>{const f=o[n];o[n]=function(...a){if(!on)return f.apply(this,a);const t=performance.now();try{return f.apply(this,a)}finally{M[l||n]=(M[l||n]||0)+performance.now()-t}}};
+if(PARTS){for(const k of ['place','apply','keep','drop','take'])wrap(Doc.prototype,k);for(const k of ['flush','end','drawTo','free','put'])wrap(Stroke.prototype,k,'S.'+k);for(const k of ['getImageData','drawImage','clearRect','fillRect','createPattern'])wrap(CanvasRenderingContext2D.prototype,k)}
+const W=doc.w,H=doc.h,send=(t,x,y,q)=>{const s=toScreen(x,y),b=view.getBoundingClientRect();view.dispatchEvent(new PointerEvent(t,{bubbles:true,cancelable:true,pointerId:5,pointerType:'pen',button:t==='pointermove'?-1:0,buttons:t==='pointerup'?0:1,pressure:q,clientX:s[0]+b.left,clientY:s[1]+b.top}))},med=a=>Math.round([...a].sort((x,y)=>x-y)[a.length>>1]*10)/10,out={};
+for(const[n,t,i,s]of[['沾水筆','pen',0,12],['鉛筆','pencil',0,40],['粉彩','pencil',4,60],['水彩','brush',0,60],['油墨','brush',4,40],['噴槍','air',0,120],['橡皮擦','erase',1,60]]){setTool(t,i);setSize(s);await z(150);const U=[],N=[];M={};for(let k=0;k<7;k++){const f=k%%2;send('pointerdown',W*(f?.9:.1),H*.06,.5);for(let j=1;j<11;j++){for(let q=0;q<3;q++){const c=(j*3+q)/33;send('pointermove',W*(f?.9-.8*c:.1+.8*c),H*(.06+.85*c),.6)}await fr()}let l=await fr();on=1;const a=performance.now();send('pointerup',W*(f?.1:.9),H*.91,0);U.push(performance.now()-a);on=0;N.push(await fr()-l);await z(60)}out[n]={收筆:med(U),那一幀:med(N)};if(PARTS)out[n].內部=Object.fromEntries(Object.entries(M).filter(e=>e[1]>9).map(([k,v])=>[k,Math.round(v/7)]))}return out'''.replace('PARTS', '1' if len(sys.argv) > 4 else '0') % (sys.argv[3] if len(sys.argv) > 3 else 6))
+    for k, v in r.items(): print(k, json.dumps(v, ensure_ascii=False))
+finally: p.close()
