@@ -147,7 +147,36 @@ function editPicked(patch) { // 多選時一起改；連續拖曳滑桿合併成
   st.key = key; st.at = Date.now();
   pushUndo(st);
 }
-function pushUndo(steps) { S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
+function pushUndo(steps) { steps.n = stepName(steps); S.undo.push(steps); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
+/* 步驟記錄：每一步的名稱 */
+const OPN = { f: '填色', g: '漸層', clr: '清除', xf: '變形', pf: '自由變形', ms: '網格變形', t: '文字', im: '貼上', mg: '合併圖層', am: '套用蒙版' };
+const METAN = { n: '變更名稱', a: '不透明度', b: '合成模式', v: '顯示／隱藏圖層', lk: '鎖定圖層', al: '鎖定透明像素', cl: '剪裁到下方圖層', o: '圖層順序', up: '圖層順序', lc: '圖層顏色', ef: '邊界效果', tn: '網點', aj: '色調補償', rf: '參照圖層' };
+function stepName(e) {
+  if (e.n) return e.n;
+  const ops = e.filter(s => s.op).map(s => doc.known.get(s.op)).filter(Boolean), un = e.some(s => s.un), ms = e.filter(s => s.l), sel = e.find(s => 'sa' in s), t = TOOL[S.tool], k = S.sub[S.tool] || 0, s = t.subs[k];
+  const made = ms.find(q => q.a.del && !q.b.del), gone = ms.find(q => !q.a.del && q.b.del), mg = ops.find(o => o.k === 'mg' || o.k === 'am'), o = mg || ops[0];
+  if (un) return o && o.k === 't' ? '修改文字' : S.tool === 'obj' ? (o ? '修改線條' : '刪除線條') : s.vx ? '向量橡皮擦' : '修改';
+  if (o && !(made && o.l === made.l && made.b.mo)) {
+    if (o.k === 'fl') return (FILTERS[o.n] || { n: '濾鏡' }).n;
+    if (S.tool === 'fig' && ['b', 'f'].includes(o.k)) return s.n;
+    if (o.k === 'b') return o.b.er ? '橡皮擦' : s.b ? s.n : t.n;
+    if (o.k === 'f' && o.c === '') return '清除';
+    if (o.k === 'xf' && S.tool === 'move') return '移動圖層';
+    return OPN[o.k] || '編輯圖層';
+  }
+  const kind = m => m.mo ? '圖層蒙版' : m.fo ? '資料夾' : m.aj ? '色調補償圖層' : '圖層';
+  if (made) return '新增' + kind(made.b);
+  if (gone) return '刪除' + kind(gone.a);
+  if (ms.length) { const q = ms[0], d = Object.keys({ ...q.a, ...q.b }).find(k => JSON.stringify(q.a[k]) !== JSON.stringify(q.b[k])); return METAN[d] || '圖層設定'; }
+  if (sel) return !sel.sb ? '取消選擇' : !sel.sa ? '建立選擇範圍' : '修改選擇範圍';
+  return '編輯';
+}
+function histGo(n) { // 回到（或重做到）第 n 步之後的樣子
+  if (act || T || PL || doc.loading) { toast('請先完成目前的操作。'); return; }
+  if (obTrial) obDone();
+  doc.batch(() => { while (S.undo.length > n) hist(S.undo, S.redo, 1); while (S.undo.length < n && S.redo.length) hist(S.redo, S.undo, 0); });
+  obSync();
+}
 const opId = () => SESS + '.' + (++S.seq);
 const editMask = () => { const l = layerOf(S.lay); if (!l || !(S.mk || l.m.aj)) return null; doc.tree(); return l.mask; }; // 正在編輯的蒙版
 function mkOp(k, o) {
@@ -2027,7 +2056,7 @@ async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一�
   if (cut && !can()) return;
   const n = S.undo.length, old = clip;
   clip = null; copy(cut, true);
-  if (clip) { await paste(); S.undo.push(S.undo.splice(n).flat()); syncCmd(); } else clip = old;
+  if (clip) { await paste(); S.undo.push(Object.assign(S.undo.splice(n).flat(), { n: cut ? '剪下並貼上' : '複製並貼上' })); syncCmd(); } else clip = old;
 }
 let clip = null;
 function copy(cut, quiet) {
@@ -2245,7 +2274,7 @@ async function mergePicked() { // 合併選到的圖層：先放進同一個資�
   editMeta(id, { n: name, b: 'source-over' });
   await mergeFolder(doc.layer(id));
   if (doc !== d) return;
-  S.undo.push(S.undo.splice(n).flat()); syncCmd();
+  S.undo.push(Object.assign(S.undo.splice(n).flat(), { n: '合併圖層' })); syncCmd();
 }
 async function mergeDown() {
   if (multi().length) { await mergePicked(); return; }
@@ -2264,7 +2293,7 @@ async function mergeDown() {
     if (!id) { undo(); return; }
     editMeta(id, { n: m.n, b: m.b, a: m.a, cl: m.cl });
     await mergeFolder(doc.layer(id));
-    if (doc === d) { S.undo.push(S.undo.splice(n).flat()); syncCmd(); }
+    if (doc === d) { S.undo.push(Object.assign(S.undo.splice(n).flat(), { n: '合併圖層' })); syncCmd(); }
     return;
   }
   for (const l of [a, b]) if (l.m.tn) { commit({ i: opId(), t: tick(), l: l.id, k: 'tn', tn: l.m.tn }, st); editMeta(l.id, { tn: null }, st); }
