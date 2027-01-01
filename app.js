@@ -85,6 +85,7 @@ function readSubs(text) {
     return !Array.isArray(a) ? [] : a.slice(0, 400).filter(q => Array.isArray(q) && typeof q[0] === 'string' && TOOLS.some(t => t.id === q[0]) && isBrush(q[0]) && q[2] && typeof q[2] === 'object').map(q => [q[0], cleanSub({ n: q[1], b: q[2], a: q[3], st: q[4] })]);
   } catch { return []; }
 }
+const chatCut = s => s.slice(0, s.startsWith('CHB1.') ? 2e4 : 500); // 筆刷代碼可能比較長
 const isBrush = id => !!TOOL[id].subs[0].b;
 
 /* ---------- 狀態 ---------- */
@@ -309,7 +310,7 @@ function takeLayer(id, m, r) {
 }
 function takeChat(m, live) {
   if (!m || typeof m.i !== 'string' || m.i.length > 60 || chat.has(m.i) || !isFinite(m.t)) return;
-  const q = { i: m.i, t: m.t, n: String(m.n || '訪客').slice(0, 24), c: isColor(m.c) ? m.c : '#cccccc', m: String(m.m || '').slice(0, 500) };
+  const q = { i: m.i, t: m.t, n: String(m.n || '訪客').slice(0, 24), c: isColor(m.c) ? m.c : '#cccccc', m: chatCut(String(m.m || '')) };
   chat.set(q.i, q);
   save(() => Store.putMeta(code, 'chat/' + q.i, q));
   if (live) { chatUI(); if ($('#cpan').classList.contains('shut') || !$('#cpan').offsetParent) toast(q.n + '：' + chatText(q.m)); }

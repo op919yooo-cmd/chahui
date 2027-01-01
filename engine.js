@@ -69,17 +69,17 @@ function hsv2rgb(h, s, v) {
 /* ---------- 筆刷參數 ---------- */
 const BD = { // 預設值；op 只存與此不同的欄位
   k: 'stamp', sz: 10, fl: 1, hd: 1, sp: .1, ps: 1, po: 0, tip: 'round', tx: '', ta: 0, sc: 0, ct: 1, pz: 1,
-  jt: 0, ra: 0, cj: 0, er: 0, mx: 0, ln: .5, ti: 0, to: 0, an: 0, ro: 1, fa: 0, we: 0, lq: 0
+  jt: 0, ra: 0, cj: 0, er: 0, mx: 0, ln: .5, ti: 0, to: 0, an: 0, ro: 1, fa: 0, we: 0, lq: 0, im: '' // im：自訂筆尖的圖案
 };
 const KINDS = ['pen', 'stamp', 'mix', 'blur', 'smudge', 'liq'];
-const TIPS = ['round', 'chalk', 'bristle', 'star', 'sakura', 'leaf', 'heart', 'bubble'];
+const TIPS = ['round', 'chalk', 'bristle', 'star', 'sakura', 'leaf', 'heart', 'bubble', 'img'];
 const TEX = ['', 'grain', 'canvas', 'tone'];
-function slimBrush(b) { const o = {}; for (const k in BD) if (b[k] !== undefined && b[k] !== BD[k]) o[k] = b[k]; return o; }
+function slimBrush(b) { const o = {}; for (const k in BD) if (b[k] !== undefined && b[k] !== BD[k]) o[k] = b[k]; if (o.tip !== 'img') delete o.im; return o; }
 function normBrush(b) {
   b = b && typeof b === 'object' ? b : {};
-  const n = (k, lo, hi) => num(b[k], lo, hi, BD[k]);
+  const n = (k, lo, hi) => num(b[k], lo, hi, BD[k]), im = tipImg(b.im) ? b.im : '';
   return {
-    k: KINDS.includes(b.k) ? b.k : BD.k, tip: TIPS.includes(b.tip) ? b.tip : BD.tip, tx: TEX.includes(b.tx) ? b.tx : '',
+    k: KINDS.includes(b.k) ? b.k : BD.k, tip: TIPS.includes(b.tip) && (b.tip !== 'img' || im) ? b.tip : BD.tip, im, tx: TEX.includes(b.tx) ? b.tx : '',
     sz: n('sz', .5, 1000), fl: n('fl', .005, 1), hd: n('hd', 0, 1), sp: n('sp', .03, 5), ps: n('ps', 0, 1), po: n('po', 0, 1),
     ta: n('ta', 0, 1), sc: n('sc', 0, 5), ct: Math.round(n('ct', 1, 30)), pz: n('pz', .01, 1), jt: n('jt', 0, 1), ra: n('ra', 0, 1),
     cj: n('cj', 0, 1), er: b.er ? 1 : 0, mx: n('mx', 0, 1), ln: n('ln', 0, 1), ti: n('ti', 0, 2000), to: n('to', 0, 2000),
@@ -89,6 +89,63 @@ function normBrush(b) {
 
 /* ---------- 筆尖與材質 ---------- */
 const tipCache = new Map();
+/* 自訂筆尖：正方形的濃淡圖，16 階，壓成一小段文字跟著筆劃走。第一個位元組是邊長，加 128 表示沒有用連續長度壓縮 */
+function packTip(v, n) {
+  const a = Array.from(v, x => Math.round(x / 17)), run = [n], raw = [n | 128];
+  for (let i = 0; i < a.length;) { let k = 1; while (k < 16 && i + k < a.length && a[i + k] === a[i]) k++; run.push(a[i] << 4 | k - 1); i += k; }
+  for (let i = 0; i < a.length; i += 2) raw.push(a[i] << 4 | (a[i + 1] || 0));
+  return btoa(String.fromCharCode(...(run.length < raw.length ? run : raw)));
+}
+const tipImgs = new Map();
+function tipImg(s) { // 傳回 { id, n, v, hard }；看不懂就傳回 null
+  if (!s || typeof s !== 'string' || s.length > 8000) return null;
+  let t = tipImgs.get(s);
+  if (t !== undefined) return t;
+  t = null;
+  try {
+    const u = atob(s), n = u.charCodeAt(0) & 127, v = new Uint8Array(n * n);
+    if (n >= 8 && n <= 96) {
+      let k = 0;
+      for (let i = 1; i < u.length && k < v.length; i++) { const c = u.charCodeAt(i), q = (c >> 4) * 17; if (u.charCodeAt(0) & 128) { v[k++] = q; if (k < v.length) v[k++] = (c & 15) * 17; } else { const e = Math.min(v.length, k + (c & 15) + 1); v.fill(q, k, e); k = e; } }
+      let mid = 0, on = 0;
+      for (const x of v) if (x) { on++; if (x < 238) mid++; }
+      if (k === v.length && on) t = { id: ++tipImg.n, n, v, hard: mid < on * .35 }; // hard：剪影類的圖案，放大時讓邊緣保持清楚
+    }
+  } catch { /* 不是筆尖資料 */ }
+  if (tipImgs.size > 300) tipImgs.delete(tipImgs.keys().next().value);
+  tipImgs.set(s, t);
+  return t;
+}
+tipImg.n = 0;
+/* 把 v（w × h）裡從 (x0, y0) 開始、邊長 z 的正方形縮放成 S × S；縮小取面積平均，放大取雙線性 */
+function resamp(v, w, h, x0, y0, z, S) {
+  const k = z / S, axis = (o, n) => Array.from({ length: S }, (_, i) => {
+    const r = [];
+    if (k >= 1) { const a = o + i * k, b = a + k; for (let j = Math.max(0, Math.floor(a)); j < Math.min(n, Math.ceil(b)); j++) r.push([j, (Math.min(b, j + 1) - Math.max(a, j)) / k]); }
+    else { const c = o + (i + .5) * k - .5, j = Math.floor(c), f = c - j; if (j >= 0 && j < n) r.push([j, 1 - f]); if (j + 1 >= 0 && j + 1 < n) r.push([j + 1, f]); }
+    return r;
+  }), X = axis(x0, w), Y = axis(y0, h), o = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let s = 0; for (const [j, q] of Y[y]) for (const [i, p] of X[x]) s += v[j * w + i] * p * q; o[y * S + x] = s; }
+  return o;
+}
+/* 從圖像做筆尖：越濃、越不透明的地方越明顯，圖案縮放到剛好放進圓形。wide 是圖案寬度佔筆刷尺寸的比例 */
+function makeTip(im) {
+  const d = im.data, w = im.width, h = im.height, v = new Uint8Array(w * h), lum = i => .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
+  let lo = 255;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) lo = Math.min(lo, lum(i));
+  const only = lo > 235; // 幾乎是白色的圖案：只看不透明度
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k++) if (d[k * 4 + 3]) { v[k] = Math.round(d[k * 4 + 3] * (only ? 1 : clamp((255 - lum(k * 4)) / (255 - lo), 0, 1))); if (v[k] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } }
+  if (x1 < 0) return null;
+  const cx = (x0 + x1 + 1) / 2, cy = (y0 + y1 + 1) / 2;
+  let r = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (v[y * w + x] > 24) r = Math.max(r, (Math.abs(x + .5 - cx) + .5) ** 2 + (Math.abs(y + .5 - cy) + .5) ** 2);
+  r = Math.sqrt(r);
+  const at = n => { const z = 2 * r * n / (n - 1); return packTip(resamp(v, w, h, cx - z / 2, cy - z / 2, z, n), n); };
+  let s = at(96);
+  if (s.length > 3000) s = at(64); // 太複雜的圖案用小一點的，筆劃紀錄才不會太大
+  return tipImg(s) ? { im: s, wide: (x1 - x0 + 1) / (2 * r) } : null;
+}
 function shapePath(c, tip, R) {
   c.beginPath();
   if (tip === 'star') for (let i = 0; i < 10; i++) {
@@ -111,14 +168,19 @@ function shapePath(c, tip, R) {
   c.closePath();
 }
 function getTip(b, color, size) {
-  const S = Math.max(4, Math.ceil(Math.min(size, 500))), key = [b.tip, b.hd.toFixed(2), color, S].join();
+  const S = Math.max(4, Math.ceil(Math.min(size, 500))), ti = b.tip === 'img' ? tipImg(b.im) : null, key = [ti ? 'i' + ti.id : b.tip, b.hd.toFixed(2), color, S].join();
   let c = tipCache.get(key);
   if (c) return c;
   c = mk(S + 2, S + 2);
   const x = c.ctx, m = S / 2 + 1, R = S / 2, [r, g, bl] = hex2rgb(color);
+  if (ti) {
+    const o = resamp(ti.v, ti.n, ti.n, 0, 0, ti.n, S), im = x.createImageData(S, S), e = ti.hard ? clamp(S / ti.n, 1, 5) : 1;
+    for (let i = 0; i < o.length; i++) { im.data[i * 4] = r; im.data[i * 4 + 1] = g; im.data[i * 4 + 2] = bl; im.data[i * 4 + 3] = Math.round(clamp((o[i] - 127.5) * e + 127.5, 0, 255)); }
+    x.putImageData(im, 1, 1);
+  }
   x.translate(m, m);
   x.fillStyle = color;
-  if (b.tip === 'round') {
+  if (ti) { /* 已經畫好 */ } else if (b.tip === 'round') {
     if (b.hd < .97) {
       const gr = x.createRadialGradient(0, 0, 0, 0, 0, R), rgba = a => `rgba(${r},${g},${bl},${a})`;
       gr.addColorStop(0, rgba(1));
@@ -521,7 +583,7 @@ class Stroke {
       q.drawImage(u, 0, 0, z, z, 0, 0, S, S);
     } else q.drawImage(W, sx - S / 2, sy - S / 2, S, S, 0, 0, S, S);
     q.globalCompositeOperation = 'destination-in';
-    const tip = getTip({ tip: b.tip, hd: b.hd }, '#000000', b.sz);
+    const tip = getTip(b, '#000000', b.sz);
     q.drawImage(tip, 0, 0, S, S);
     c.globalAlpha = al;
     if (b.k === 'blur' || this.pv) c.drawImage(t, 0, 0, S, S, x - S / 2, y - S / 2, S, S);
