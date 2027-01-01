@@ -1130,6 +1130,37 @@ function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左�
   for (let y = 0; y < h; y++) out.set(B.subarray(y * W * 4, y * W * 4 + w), y * w);
   return out;
 }
+/* 從 seeds 往上下左右流，碰到 m 裡等於 shut 的像素就停（m 只有 0 和 1）。傳回流到的地方 */
+function spread(m, w, h, seeds, shut) {
+  // 每次填滿兩道牆之間的一整段。先逐格走 32 格，還沒碰到才用內建搜尋：線條很密時，每段都呼叫反而慢
+  const out = new Uint8Array(w * h), st = seeds.slice(), rows = [], row = y => rows[y] || (rows[y] = m.subarray(y * w, y * w + w));
+  const next = (v, k, e, y) => { // 從 k 往右找第一個等於 v 的位置，最遠到 e
+    for (const n = Math.min(e, k + 32); k < n; k++) if (m[k] === v) return k;
+    if (k >= e) return e;
+    const o = y * w, j = row(y).indexOf(v, k - o);
+    return j < 0 ? e : Math.min(e, o + j);
+  };
+  while (st.length) {
+    const i = st.pop();
+    if (out[i] || m[i] === shut) continue;
+    const y = Math.floor(i / w), o = y * w, b = next(shut, i, o + w, y);
+    let a = i;
+    for (const n = Math.max(o, i - 32); a > n && m[a - 1] !== shut;) a--;
+    if (a > o && m[a - 1] !== shut) a = o + row(y).lastIndexOf(shut, a - o - 1) + 1;
+    if (b - a < 32) for (let k = a; k < b; k++) out[k] = 1; else out.fill(1, a, b);
+    for (let n = y - 1; n <= y + 1; n += 2) {
+      if (n < 0 || n >= h) continue;
+      const d = (n - y) * w, e = b + d;
+      for (let k = a + d; k < e;) {
+        if (m[k] === shut) { k = next(1 - shut, k, e, n); continue; }
+        if (!out[k]) st.push(k);
+        k = next(shut, k, e, n);
+      }
+    }
+  }
+  return out;
+}
+/* 填色與自動選取：從 (sx, sy) 流到顏色相近的地方 */
 function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
   const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
   const t = tol * 2.55, u = new Uint32Array(d.buffer, d.byteOffset, N), U = u[sy * w + sx];
@@ -1138,38 +1169,14 @@ function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
     if (v !== last) { last = v; const j = i * 4; on = Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t ? 1 : 0; }
     if (on) bar[i] = 1;
   }
-  let out = new Uint8Array(N);
-  if (!contiguous) for (let i = 0; i < N; i++) out[i] = bar[i] ^ 1;
+  let out;
+  if (!contiguous) out = bar.map(v => v ^ 1);
   else {
     let wall = gap ? dilate(bar, w, h, gap) : bar;
     if (wall[sy * w + sx]) { wall = bar; gap = 0; }
-    // 每次填滿兩道牆之間的一整段。先逐格走 32 格，還沒碰到才用內建搜尋：線條很密時，每段都呼叫反而慢
-    const st = [sy * w + sx], rows = [], row = y => rows[y] || (rows[y] = wall.subarray(y * w, y * w + w));
-    const next = (v, k, e, y) => { // 從 k 往右找第一個等於 v 的位置，最遠到 e
-      for (const n = Math.min(e, k + 32); k < n; k++) if (wall[k] === v) return k;
-      if (k >= e) return e;
-      const o = y * w, j = row(y).indexOf(v, k - o);
-      return j < 0 ? e : Math.min(e, o + j);
-    };
-    while (st.length) {
-      const i = st.pop();
-      if (out[i] || wall[i]) continue;
-      const y = Math.floor(i / w), o = y * w, b = next(1, i, o + w, y);
-      let a = i;
-      for (const n = Math.max(o, i - 32); a > n && !wall[a - 1];) a--;
-      if (a > o && !wall[a - 1]) a = o + row(y).lastIndexOf(1, a - o - 1) + 1;
-      if (b - a < 32) for (let k = a; k < b; k++) out[k] = 1; else out.fill(1, a, b);
-      for (let n = y - 1; n <= y + 1; n += 2) {
-        if (n < 0 || n >= h) continue;
-        const d = (n - y) * w, e = b + d;
-        for (let k = a + d; k < e;) {
-          if (wall[k]) { k = next(0, k, e, n); continue; }
-          if (!out[k]) st.push(k);
-          k = next(1, k, e, n);
-        }
-      }
-    }
-    if (gap) { out = dilate(out, w, h, gap);
+    out = spread(wall, w, h, [sy * w + sx], 1);
+    if (gap) {
+      out = dilate(out, w, h, gap);
       const n = N >> 2, o = new Uint32Array(out.buffer, 0, n), q = new Uint32Array(bar.buffer, 0, n);
       for (let k = 0; k < n; k++) o[k] &= ~q[k];
       for (let i = n * 4; i < N; i++) if (bar[i]) out[i] = 0;
@@ -1229,8 +1236,8 @@ function trace(m, w, h) { // 遮罩 → 輪廓多邊形
 function selMask(sel, w, h) {
   const c = mk(w, h), m = new Uint8Array(w * h);
   c.ctx.fill(selPath(sel), 'evenodd');
-  const d = c.ctx.getImageData(0, 0, w, h).data;
-  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+  const d = new Uint32Array(c.ctx.getImageData(0, 0, w, h).data.buffer);
+  for (let i = 0; i < m.length; i++) m[i] = d[i] >>> 31; // 不透明度 128 以上
   return m;
 }
 

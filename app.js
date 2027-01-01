@@ -1911,29 +1911,25 @@ function closedIn(M, open, W, H, gap, grow) { // M 範圍、open 可以流動的
   return out;
 }
 function closedBox(M, open, W, H, gap, grow) {
-  const N = W * H, seeds = [];
-  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (M[i] && ((x && !M[i - 1]) || (x < W - 1 && !M[i + 1]) || (y && !M[i - W]) || (y < H - 1 && !M[i + W]))) seeds.push(i);
+  const N = W * H, n = N >> 2, tail = n * 4, seeds = [], words = m => new Uint32Array(m.buffer, m.byteOffset, n); // 遮罩四個像素一組算，最後不足四個的逐個算
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0, in1 = y > 0 && y < H - 1; x < W; x++, i++) {
+    if (!M[i]) continue;
+    if (in1 && x && x < W - 1 ? !(M[i - 1] & M[i + 1] & M[i - W] & M[i + W]) : (x && !M[i - 1]) || (x < W - 1 && !M[i + 1]) || (y && !M[i - W]) || (y < H - 1 && !M[i + W])) seeds.push(i);
+  }
   if (!seeds.length) for (let i = 0; i < N; i++) if (i < W || i >= N - W || i % W === 0 || i % W === W - 1) seeds.push(i); // 圈住整張畫布：從畫布邊緣流入
-  const flow = ok => {
-    const o = new Uint8Array(N), st = [];
-    const add = i => { if (ok[i] && !o[i]) { o[i] = 1; st.push(i); } };
-    seeds.forEach(add);
-    while (st.length) { const i = st.pop(), x = i % W; if (x) add(i - 1); if (x < W - 1) add(i + 1); if (i >= W) add(i - W); if (i < N - W) add(i + W); }
+  const not = (a, b) => { // a 有、b 沒有的地方
+    const o = new Uint8Array(N), q = words(o), A = words(a), B = words(b);
+    for (let k = 0; k < n; k++) q[k] = A[k] & ~B[k];
+    for (let i = tail; i < N; i++) o[i] = a[i] & ~b[i];
     return o;
   };
-  const a = flow(open), out = new Uint8Array(N);
-  let any = false;
+  const a = spread(open, W, H, seeds, 0), out = not(open, a);
   if (gap) { // 有小縫隙的區域：把線加粗後再流一次，流不到的中心再長回去
-    const bar = new Uint8Array(N), deep = new Uint8Array(N);
-    for (let i = 0; i < N; i++) if (M[i] && !open[i]) bar[i] = 1;
-    const wall = dilate(bar, W, H, gap);
-    for (let i = 0; i < N; i++) if (open[i] && !wall[i]) deep[i] = 1;
-    const b = flow(deep), c = new Uint8Array(N);
-    for (let i = 0; i < N; i++) if (deep[i] && !b[i]) c[i] = 1;
-    const far = dilate(b, W, H, gap), near = dilate(c, W, H, gap);
-    for (let i = 0; i < N; i++) if (open[i] && (!a[i] || (near[i] && !far[i]))) { out[i] = 1; any = true; }
-  } else for (let i = 0; i < N; i++) if (open[i] && !a[i]) { out[i] = 1; any = true; }
-  return any ? dilate(out, W, H, grow) : null;
+    const deep = not(open, dilate(not(M, open), W, H, gap)), b = spread(deep, W, H, seeds, 0), near = dilate(not(deep, b), W, H, gap), far = dilate(b, W, H, gap), q = words(out), P = words(open), E = words(near), F = words(far);
+    for (let k = 0; k < n; k++) q[k] |= P[k] & E[k] & ~F[k];
+    for (let i = tail; i < N; i++) out[i] |= open[i] & near[i] & ~far[i];
+  }
+  return out.indexOf(1) < 0 ? null : dilate(out, W, H, grow);
 }
 function commonest(u, idx) { // 出現最多次的顏色
   const n = new Map();
@@ -1951,11 +1947,11 @@ function putClosed(m, put, none) {
 function encFill(p, put) {
   const O = S.opt, W = doc.w, H = doc.h, ref = O.encr;
   if (ref && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return; }
-  const M = selMask([encPoly(p)], W, H), D = doc.flat(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k)).ctx.getImageData(0, 0, W, H).data, edge = [], open = new Uint8Array(W * H);
+  const M = selMask([encPoly(p)], W, H), D = pageImage(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k)).data, edge = [], open = new Uint8Array(W * H);
   closed(p).forEach((q, i, a) => { if (!i) return; const r = a[i - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - r[0], q[1] - r[1]))); for (let j = 0; j < n; j++) { const x = Math.floor(r[0] + (q[0] - r[0]) * j / n), y = Math.floor(r[1] + (q[1] - r[1]) * j / n); if (x >= 0 && y >= 0 && x < W && y < H) edge.push(y * W + x); } });
   if (!edge.length) for (let x = 0; x < W; x++) edge.push(x);
-  const like = likeAt(D, commonest(new Uint32Array(D.buffer), edge), O.tol * 2.55); // 圈線經過最多的顏色就是還沒塗的底色
-  for (let i = 0; i < open.length; i++) if (M[i] && like(i * 4)) open[i] = 1;
+  const u = new Uint32Array(D.buffer), like = likeAt(D, commonest(u, edge), O.tol * 2.55); // 圈線經過最多的顏色就是還沒塗的底色
+  for (let i = Math.max(0, M.indexOf(1)), last = -1, on = false; i < open.length; i++) if (M[i]) { if (u[i] !== last) { last = u[i]; on = like(i * 4); } if (on) open[i] = 1; }
   putClosed(closedIn(M, open, W, H, O.gap, O.grow), put, '圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
 }
 function gapPen(d, put) { // 塗過的地方裡，把完全包在裡面的漏塗處補滿
@@ -1970,7 +1966,7 @@ function gapPen(d, put) { // 塗過的地方裡，把完全包在裡面的漏塗
     move: q => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
     end: () => {
       off();
-      const O = S.opt, W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = doc.flat(doc.bg, q => q === l).ctx.getImageData(0, 0, W, H).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, M = new Uint8Array(W * H), open = new Uint8Array(W * H), idx = [];
+      const O = S.opt, W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = pageImage(doc.bg, q => q === l).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, M = new Uint8Array(W * H), open = new Uint8Array(W * H), idx = [];
       for (let i = 0; i < W * H; i += 37) idx.push(i);
       const like = likeAt(D, commonest(new Uint32Array(D.buffer), idx), O.tol * 2.55); // 其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
       for (let i = 0; i < M.length; i++) if (a[i * 4 + 3] > 127) { M[i] = 1; if (A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1; }
@@ -1988,9 +1984,12 @@ function refImage(d, rf) { // 填充與自動選取要參照的畫面
   if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
   if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
   if (rf === 'cur') return l ? l.cv.ctx.getImageData(0, 0, doc.w, doc.h) : null;
-  const c = doc.tmp(), bg = rf === 'ref' ? '' : doc.bg; // 沿用暫存畫布，不必每次配置一整張
+  return pageImage(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k));
+}
+function pageImage(bg, skip) { // 合成好的整張畫面。沿用暫存畫布，不必每次配置一整張
+  const c = doc.tmp();
   if (bg) { c.ctx.fillStyle = bg; c.ctx.fillRect(0, 0, doc.w, doc.h); }
-  doc.paintStack(c.ctx, { x: 0, y: 0, w: doc.w, h: doc.h }, k => rf === 'ref' && !k.m.fo && !inRef(k));
+  doc.paintStack(c.ctx, { x: 0, y: 0, w: doc.w, h: doc.h }, skip);
   const im = c.ctx.getImageData(0, 0, doc.w, doc.h);
   doc.release(c);
   return im;
