@@ -860,15 +860,15 @@ class Stroke {
       if (b.k === 'mix') tip = this.mixTip(px, py, ps);
       else tip = tipFor(b, col, b.sz * b.pz, ps);
       const half = ps / 2 * (tip.width / (tip.width - 2)), f = () => {
-        c.save();
         c.translate(px, py);
         if (ang) c.rotate(ang);
         if (b.ro < 1) c.scale(1, b.ro);
         c.globalAlpha = al;
         c.drawImage(tip, -half, -half, half * 2, half * 2);
-        c.restore();
+        c.setTransform(1, 0, 0, 1, 0, 0); // 筆劃用的畫布平常不帶變形；比 save／restore 省時間
+        c.globalAlpha = 1;
       };
-      if (this.mats) for (const m of this.mats) { c.save(); c.transform(...m); f(); c.restore(); } else f();
+      if (this.mats) for (const m of this.mats) { c.transform(...m); f(); } else f();
       this.mark(px, py, half + 1, half * 1.42 + 2); // 方形筆尖轉向時四角會超出去
     }
   }
@@ -886,17 +886,20 @@ class Stroke {
       const k = (1 - b.ln * .92) * Math.min(1, a / 2295), t = [r / a, g / a, bl / a];
       this.car = this.car.map((v, i) => v + (t[i] - v) * k);
     }
-    const col = own.map((v, i) => v + (this.car[i] - v) * b.mx), base = tipFor(b, '#000000', b.sz, s), t = this.doc.dab(base.width), q = t.ctx;
+    const col = own.map((v, i) => v + (this.car[i] - v) * b.mx), base = tipFor(b, '#000000', b.sz, s), t = this.doc.dab(base.width), q = t.ctx, ink = rgb2hex(...col);
+    if (t.of === base && t.ink === ink) return t; // 和上一個筆印同色：沿用上好色的筆尖
+    t.of = base; t.ink = ink;
     q.globalCompositeOperation = 'copy';
     q.drawImage(base, 0, 0);
     q.globalCompositeOperation = 'source-in';
-    q.fillStyle = rgb2hex(...col);
+    q.fillStyle = ink;
     q.fillRect(0, 0, t.width, t.height);
     return t;
   }
   /* 指尖塗抹與模糊 */
   drag(x, y, s, al) {
     const b = this.b, S = Math.max(4, Math.ceil(s)), t = this.doc.dab(S), q = t.ctx, W = this.W, c = W.ctx, pv = this.pv || [x, y];
+    t.of = null;
     const sx = b.k === 'smudge' ? pv[0] : x, sy = b.k === 'smudge' ? pv[1] : y;
     q.globalCompositeOperation = 'copy';
     if (b.k === 'blur') {
