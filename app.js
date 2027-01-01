@@ -583,6 +583,7 @@ function frame(now) {
   if (PL && PL.dirty) plDraw();
   doc.focus = S.lay;
   if (doc.render()) navDirty = true;
+  qbSync();
   if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
   if (navDirty && now - navAt > 160) { navAt = now; navDirty = false; drawNav(); }
 }
@@ -606,7 +607,7 @@ function can() {
   return M || l;
 }
 view.addEventListener('pointerdown', e => {
-  if (!doc || e.target.closest('#tbar,#load,#slb,#ref')) return;
+  if (!doc || e.target.closest('#tbar,#load,#slb,#ref,#qbar')) return;
   e.preventDefault();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   document.querySelectorAll('.dock.show').forEach(d => d.classList.remove('show'));

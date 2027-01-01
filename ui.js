@@ -15,9 +15,12 @@ function dlg(title, body, btns, o = {}) {
   if (i) i.focus();
   return close;
 }
+function scale(lo, hi, o) { // 滑桿位置與數值的換算；log 用對數刻度，小數值才容易調準
+  const step = o.log ? 1 : o.step || 1;
+  return { up: x => o.log ? lo * Math.pow(hi / lo, x / 1000) : +x, dn: x => o.log ? 1000 * Math.log(clamp(x, lo, hi) / lo) / Math.log(hi / lo) : x, rd: x => o.log && x < 10 ? Math.round(x * 10) / 10 : +(Math.round(x / step) * step).toFixed(3) };
+}
 function slider(n, lo, hi, v, on, o = {}) {
-  const step = o.step || 1, up = x => o.log ? lo * Math.pow(hi / lo, x / 1000) : +x, dn = x => o.log ? 1000 * Math.log(clamp(x, lo, hi) / lo) / Math.log(hi / lo) : x;
-  const rd = x => o.log && x < 10 ? Math.round(x * 10) / 10 : +(Math.round(x / step) * step).toFixed(3);
+  const step = o.step || 1, { up, dn, rd } = scale(lo, hi, o);
   const r = h('input', { type: 'range', min: o.log ? 0 : lo, max: o.log ? 1000 : hi, step: o.log ? 1 : step, 'aria-label': n }), t = h('input', { type: 'number', min: lo, max: hi, step: o.log ? .1 : step, value: rd(v), 'aria-label': n });
   const fill = () => r.style.setProperty('--f', (r.value - r.min) / (r.max - r.min) * 100 + '%');
   r.value = dn(v);
@@ -511,8 +514,8 @@ function launchUI() {
     slSel = S.sel; slBox = [1e9, 1e9, -1e9, -1e9];
     for (const s of S.sel) { const a = dec(s, 2); for (let i = 0; i < a.length; i += 2) { const x = clamp(a[i] / 2, 0, doc.w), y = clamp(a[i + 1] / 2, 0, doc.h); slBox = [Math.min(slBox[0], x), Math.min(slBox[1], y), Math.max(slBox[2], x), Math.max(slBox[3], y)]; } }
   }
-  const [a, b, c, d] = slBox, q = [toScreen(a, b), toScreen(c, b), toScreen(c, d), toScreen(a, d)], xs = q.map(p => p[0]), ys = q.map(p => p[1]), w = slb.offsetWidth, H = slb.offsetHeight;
-  const x = clamp((Math.min(...xs) + Math.max(...xs)) / 2 - w / 2, 6, Math.max(6, viewW - w - 6)), y = clamp(Math.max(...ys) + 10, 6, viewH - H - 8), t = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  const I = QB.in || { l: 0, r: 0, b: 0 }, [a, b, c, d] = slBox, q = [toScreen(a, b), toScreen(c, b), toScreen(c, d), toScreen(a, d)], xs = q.map(p => p[0]), ys = q.map(p => p[1]), w = slb.offsetWidth, H = slb.offsetHeight;
+  const x = clamp((Math.min(...xs) + Math.max(...xs)) / 2 - w / 2, 6 + I.l, Math.max(6 + I.l, viewW - w - 6 - I.r)), y = clamp(Math.max(...ys) + 10, 6, Math.max(6, viewH - H - 8 - I.b)), t = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
   if (slb.style.transform !== t) slb.style.transform = t;
 }
 
@@ -905,6 +908,111 @@ function sizesUI() {
 }
 function setSize(v) { const s = cur(); v = clamp(Math.round(v * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt[penKey()] = v; }
 function sizeStep(d) { const z = tipSize(); if (!z) return; setSize(d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)); propsUI(); saveCfg(); ovDirty = true; }
+
+/* ---------- 畫布上的快速控制列：粗細與不透明度 ---------- */
+/* 數值直接讀寫目前的筆刷，不另外存一份；面板、快速鍵、換筆刷造成的改變由 qbSync 每幀比對 */
+const QB = { el: null, rows: [], ring: null, ringT: 0, key: '', hold: null, drag: null, ...ls.get('qbar', { shut: false, side: 'left' }) };
+const figLine = () => S.tool === 'fig' && !!(cur().pl || cur().ng || !(S.sub.fig > 2));
+const QROW = [
+  { n: '粗細', u: 'px', lo: 1, log: 1, hi: () => figLine() ? 200 : 800, has: () => isBrush(S.tool) || !!penKey() || figLine(),
+    get: () => figLine() ? S.opt.fig.sz : isBrush(S.tool) ? cur().b.sz : S.opt[penKey()],
+    set: v => { if (figLine()) { S.opt.fig.sz = v; if (PL) PL.dirty = true; } else setSize(v); qbRing(); },
+    step: (x, d) => { // 10 以下 0.1、10～100 為 1、超過 100 為 5；跨過界線時先停在界線上
+      if (d > 0) return x < 10 ? Math.min(10, x + .1) : x < 100 ? Math.min(100, x + 1) : x + 5;
+      return x > 100 ? Math.max(100, x - 5) : x > 10 ? Math.max(10, x - 1) : x - .1;
+    } },
+  { n: '不透明度', u: '%', lo: 1, hi: () => 100, has: () => figLine() || (isBrush(S.tool) && !cur().vx && !['blur', 'smudge', 'liq', 'mix'].includes(cur().b.k)),
+    get: () => Math.round((figLine() ? S.opt.fig.a : cur().a) * 100),
+    set: v => { if (figLine()) { S.opt.fig.a = v / 100; if (PL) PL.dirty = true; } else cur().a = v / 100; },
+    step: (x, d) => x + d }
+];
+const qbSave = () => ls.set('qbar', { shut: QB.shut, side: QB.side });
+const qbDone = () => { propsUI(); saveCfg(); }; // 調整途中只改數值，放開後才重建面板並儲存
+function qbPut(q, v) { q.set(clamp(Math.round(v * 10) / 10, q.lo, q.hi())); ovDirty = true; qbSync(); }
+function qbRing() { // 在畫布中央顯示實際大小
+  const d = QROW[0].get() * S.v.z, r = QB.ring;
+  r.style.width = r.style.height = d + 'px'; r.hidden = false;
+  clearTimeout(QB.ringT); QB.ringT = setTimeout(() => { r.hidden = true; }, 800);
+}
+function qbStop() { const H = QB.hold; if (!H) return; QB.hold = null; clearTimeout(H.t); qbDone(); }
+function qbHold(q, d, e) { // 按下立即改一格，按住 400 毫秒後連續調整並逐漸加快
+  qbStop();
+  const H = QB.hold = { id: e.pointerId, t: 0, n: 0 }, go = () => { const x = q.get(); qbPut(q, q.step(x, d)); return q.get() !== x; };
+  const run = () => {
+    if (QB.hold !== H) return;
+    for (let i = H.n++ > 45 ? 3 : 1; i; i--) if (!go()) { qbStop(); return; }
+    H.t = setTimeout(run, Math.max(30, 140 * Math.pow(.9, H.n)));
+  };
+  go(); H.t = setTimeout(run, 400);
+}
+function qbRow(q) {
+  const S1 = (t, d) => {
+    const b = h('button', { type: 'button', 'aria-label': (d > 0 ? '增加' : '減少') + q.n }, t), inside = e => { const r = b.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
+    b.addEventListener('pointerdown', e => { if (e.button) return; try { b.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ } qbHold(q, d, e); });
+    b.addEventListener('pointermove', e => { if (QB.hold && QB.hold.id === e.pointerId && !inside(e)) qbStop(); });
+    for (const k of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(k, e => { if (QB.hold && QB.hold.id === e.pointerId) qbStop(); });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); qbPut(q, q.step(q.get(), d)); qbDone(); } });
+    return b;
+  };
+  const less = S1('−', -1), more = S1('＋', 1), bar = h('i.qt', { tabIndex: 0, role: 'slider', 'aria-label': q.n, 'aria-valuemin': q.lo }, h('b')), num = h('input', { type: 'number', inputMode: 'decimal', min: q.lo, step: q.log ? .1 : 1, 'aria-label': q.n + '數值' });
+  const at = e => {
+    const r = bar.getBoundingClientRect(), v = QB.el.classList.contains('bot') ? (e.clientX - r.left - 9) / (r.width - 18) : (r.bottom - e.clientY - 9) / (r.height - 18), m = scale(q.lo, q.hi(), { log: q.log });
+    qbPut(q, m.rd(m.up(clamp(v, 0, 1) * (q.log ? 1000 : q.hi() - q.lo) + (q.log ? 0 : q.lo))));
+  };
+  bar.addEventListener('pointerdown', e => { if (e.button || QB.drag) return; try { bar.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ } QB.drag = { id: e.pointerId }; at(e); });
+  bar.addEventListener('pointermove', e => { if (QB.drag && QB.drag.id === e.pointerId) at(e); });
+  for (const k of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(k, e => { if (QB.drag && QB.drag.id === e.pointerId) { QB.drag = null; qbDone(); } });
+  bar.addEventListener('keydown', e => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); qbPut(q, q.step(q.get(), d)); qbDone(); });
+  num.onchange = () => { const v = parseFloat(num.value); if (isFinite(v)) { qbPut(q, q.log ? v : Math.round(v)); qbDone(); } QB.key = ''; qbSync(); };
+  num.onfocus = () => num.select();
+  num.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') num.blur(); };
+  num.onblur = () => setTimeout(qbPlace, 300); // 螢幕鍵盤收起後再重新排列
+  const el = h('div.qr', { role: 'group', 'aria-label': q.n }, less, h('div.qm', null, h('small', null, q.n), bar), more, h('label.qn', null, num, h('span', null, q.u)));
+  return { q, el, less, more, bar, num };
+}
+function qbSync() {
+  if (!QB.el) return;
+  const on = QROW.map(q => q.has()), v = QROW.map((q, i) => on[i] ? q.get() : 0), tool = S.tool + S.sub[S.tool], key = tool + '|' + v + '|' + on;
+  if (key === QB.key) return;
+  if (QB.tool !== tool) { QB.tool = tool; QB.drag = null; if (QB.hold) { clearTimeout(QB.hold.t); QB.hold = null; } } // 換了工具就停止調整，不改到別支筆
+  QB.key = key;
+  QB.rows.forEach((r, i) => {
+    if (r.el.hidden === on[i]) { r.el.hidden = !on[i]; QB.lay = ''; }
+    if (!on[i]) return;
+    const q = r.q, hi = q.hi(), m = scale(q.lo, hi, { log: q.log }), x = m.rd(v[i]), f = q.log ? m.dn(v[i]) / 1000 : (v[i] - q.lo) / (hi - q.lo);
+    r.bar.style.setProperty('--f', clamp(f, 0, 1)); r.bar.setAttribute('aria-valuemax', hi); r.bar.setAttribute('aria-valuenow', x); r.bar.setAttribute('aria-valuetext', x + q.u);
+    r.num.max = hi; if (document.activeElement !== r.num || QB.drag || QB.hold) r.num.value = Math.round(v[i] * 10) / 10;
+    r.less.setAttribute('aria-disabled', v[i] <= q.lo); r.more.setAttribute('aria-disabled', v[i] >= hi);
+  });
+  if (!QB.lay) qbPlace();
+}
+function qbPlace() { // 手機直向放底部，其他放側邊；同時告訴其他工具列要讓開多少
+  const E = QB.el;
+  if (!E || (document.activeElement && E.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) return; // 輸入數值時螢幕鍵盤會改變版面，先不動
+  const W = view.clientWidth, H = view.clientHeight, n = QB.rows.filter(r => !r.el.hidden).length, bot = innerWidth <= 620 && H > W;
+  E.hidden = !n; QB.lay = 'ok';
+  E.className = (QB.shut ? 'shut ' : '') + (bot ? 'bot' : 'side ' + QB.side + (n > 1 && H < 600 ? ' two' : ''));
+  QB.fold.setAttribute('aria-label', QB.shut ? '展開粗細與不透明度' : '收合粗細與不透明度'); QB.fold.title = QB.fold.getAttribute('aria-label'); QB.fold.setAttribute('aria-expanded', !QB.shut);
+  QB.swap.setAttribute('aria-label', QB.side === 'left' ? '移到右側' : '移到左側'); QB.swap.title = QB.swap.getAttribute('aria-label');
+  const in_ = QB.in = { l: 0, r: 0, b: 0 };
+  if (n) { if (bot) in_.b = E.offsetHeight + 8; else in_[QB.side === 'left' ? 'l' : 'r'] = E.offsetWidth + 8; }
+  for (const k in in_) view.style.setProperty('--q' + k, in_[k] + 'px');
+}
+function qbBuild() {
+  QB.rows = QROW.map(qbRow);
+  QB.fold = h('button.qf', { type: 'button', svg: 'M4 8h9M17 8h3M4 16h3M11 16h9M15 5.500v5M9 13.500v5', onclick: () => { QB.shut = !QB.shut; qbSave(); qbPlace(); } });
+  QB.swap = h('button.qs', { type: 'button', svg: 'M4 9h14l-3.500-3.500M20 15H6l3.500 3.500', onclick: () => { QB.side = QB.side === 'left' ? 'right' : 'left'; qbSave(); qbPlace(); } });
+  QB.el = h('div', { id: 'qbar', role: 'toolbar', 'aria-label': '粗細與不透明度' }, h('div.qh', null, QB.fold, QB.swap), QB.rows.map(r => r.el));
+  QB.ring = h('div', { id: 'qring', hidden: true });
+  for (const k of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'dblclick']) QB.el.addEventListener(k, e => e.stopPropagation()); // 不傳到畫布：不會畫出筆跡，也不會縮放
+  QB.el.addEventListener('pointerenter', () => { hover = null; ovDirty = true; });
+  QB.el.addEventListener('mousedown', e => { if (e.target.tagName !== 'INPUT') { e.preventDefault(); if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur(); } }); // 不搶走鍵盤焦點，空白鍵仍是移動畫布
+  QB.el.addEventListener('contextmenu', e => e.preventDefault());
+  addEventListener('blur', qbStop); document.addEventListener('visibilitychange', () => { if (document.hidden) qbStop(); });
+  view.append(QB.ring, QB.el);
+  new ResizeObserver(qbPlace).observe(view);
+  qbSync(); qbPlace();
+}
 
 /* ---------- 顏色 ---------- */
 let hsv = [0, 0, 0], hc = [];
@@ -1385,7 +1493,7 @@ async function checkShell() {
 
 /* ---------- 啟動 ---------- */
 (async () => {
-  loadCfg(); build(); requestAnimationFrame(frame);
+  loadCfg(); build(); qbBuild(); requestAnimationFrame(frame);
   await Store.open();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const q = location.hash.slice(1), last = ls.get('last', '');
