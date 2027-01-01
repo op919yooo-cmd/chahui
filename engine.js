@@ -192,12 +192,19 @@ function getTip(b, color, size) {
     }
     x.beginPath(); x.arc(0, 0, R, 0, 7); x.fill();
   } else if (b.tip === 'chalk') {
-    const rnd = rng(11), n = S * S / 3;
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * 6.283, q = Math.sqrt(rnd()) * R * .96, s = .6 + rnd() * Math.max(.6, S / 26);
-      x.globalAlpha = rnd() * (1 - .5 * q / R);
-      x.fillRect(Math.cos(a) * q - s / 2, Math.sin(a) * q - s / 2, s, s);
+    const rnd = rng(11), v0 = Math.max(.6, S / 26), v1 = Math.max(1.1, S / 20), sq = (a, b) => a * a + a * b + b * b / 3, n = S * S / 3 * sq(.6, v0) / sq(1.3, v1), N = S + 2, A = new Float32Array(N * N), im = x.createImageData(N, N);
+    for (let i = 0; i < n; i++) { // 不規則的小橢圓，邊緣 1px 漸淡；總面積和濃淡的分布和方塊時一樣，顆粒大一點、少一點，疊起來才看得出粗糙
+      const a = rnd() * 6.283, q = Math.sqrt(rnd()) * R * .96, s = 1.3 + rnd() * v1, al = rnd() * (1 - .5 * q / R) * .8, k = .6 + rnd() * .4, w = rnd() * 3.1416;
+      const cx = m + Math.cos(a) * q, cy = m + Math.sin(a) * q, p = s * .5642 / Math.sqrt(k), u = p * k, c = Math.cos(w), v = Math.sin(w), e = p + 1, f = Math.min(1, 2 * u), far = (1 + 1 / (p + u)) ** 2;
+      for (let Y = Math.max(0, Math.floor(cy - e)); Y < Math.min(N, cy + e); Y++) for (let X = Math.max(0, Math.floor(cx - e)); X < Math.min(N, cx + e); X++) {
+        const g = X + .5 - cx, h = Y + .5 - cy, i0 = (g * c + h * v) / p, i1 = (h * c - g * v) / u, t = i0 * i0 + i1 * i1;
+        if (t >= far) continue;
+        const z = Math.min(1, (1 - Math.sqrt(t)) * (p + u) / 2 + .5) * f * al, o = Y * N + X;
+        A[o] += (1 - A[o]) * z;
+      }
     }
+    for (let i = 0; i < A.length; i++) { im.data[i * 4] = r; im.data[i * 4 + 1] = g; im.data[i * 4 + 2] = bl; im.data[i * 4 + 3] = A[i] * 255 + .5; }
+    x.putImageData(im, 0, 0);
   } else if (b.tip === 'bristle') {
     const rnd = rng(5), n = clamp(S * 1.4, 8, 150);
     for (let i = 0; i < n; i++) {
@@ -214,25 +221,63 @@ function getTip(b, color, size) {
   tipCache.set(key, c);
   return c;
 }
+/* 筆壓輕時筆尖會縮得很小：先逐級縮成一半，再畫到實際大小，顆粒才不會閃爍或漏掉 */
+function tipFor(b, col, size, s) {
+  let t = getTip(b, col, size);
+  if (b.tip === 'round') { let z = Math.ceil(Math.min(size, 500)); while (z >= s * 2 && z > 8) z = Math.ceil(z / 2); return z < t.width - 2 ? getTip(b, col, z) : t; }
+  while (t.width - 2 >= s * 2 && t.width > 10) t = t.half || (t.half = halfTip(t));
+  return t;
+}
+function halfTip(t) {
+  const n = t.width - 2, S = Math.ceil(n / 2), d = t.ctx.getImageData(1, 1, n, n).data, v = new Uint8Array(n * n), c = mk(S + 2, S + 2), im = c.ctx.createImageData(S, S);
+  let r = 0, g = 0, b = 0, m = 0;
+  for (let i = 0; i < v.length; i++) { v[i] = d[i * 4 + 3]; if (v[i] > m) { m = v[i]; r = d[i * 4]; g = d[i * 4 + 1]; b = d[i * 4 + 2]; } }
+  resamp(v, n, n, 0, 0, n, S).forEach((a, i) => { im.data[i * 4] = r; im.data[i * 4 + 1] = g; im.data[i * 4 + 2] = b; im.data[i * 4 + 3] = a + .5; });
+  c.ctx.putImageData(im, 1, 1);
+  return c;
+}
 const texCache = {};
+/* 可以無縫拼接的平滑亂數：白雜訊做幾次方框平均。過程都是整數，每台裝置算出來都一樣。平均 0、標準差 1 */
+function noiseTile(n, seed, R, times) {
+  const rnd = rng(seed);
+  const a = Float64Array.from({ length: n * n }, () => Math.floor(rnd() * 65536) - 32768), b = new Float64Array(n * n);
+  const c = new Float64Array(n), at = i => (i + n) % n;
+  for (let k = 0; k < times; k++) {
+    for (let j = 0; j < n; j++) { // 橫向
+      const o = j * n;
+      let v = 0;
+      for (let q = -R; q <= R; q++) v += a[o + at(q)];
+      for (let i = 0; i < n; i++) { b[o + i] = v; v += a[o + at(i + R + 1)] - a[o + at(i - R)]; }
+    }
+    c.fill(0);
+    for (let q = -R; q <= R; q++) for (let i = 0, o = at(q) * n; i < n; i++) c[i] += b[o + i];
+    for (let j = 0; j < n; j++) for (let i = 0, o = j * n, p = at(j + R + 1) * n, q = at(j - R) * n; i < n; i++) { a[o + i] = c[i]; c[i] += b[p + i] - b[q + i]; } // 直向，逐列處理
+  }
+  let m = 0, d = 0;
+  for (const v of a) m += v; m /= a.length;
+  for (const v of a) d += (v - m) * (v - m); d = Math.sqrt(d / a.length);
+  return a.map(v => (v - m) / d);
+}
+const paper = {};
+function paperOf(name) { // 紙的高低起伏 0～1，256 × 256
+  if (paper[name]) return paper[name];
+  const n = 256, f = noiseTile(n, 77, 1, name === 'grain' ? 1 : 2), g = noiseTile(n, 78, 2, 3), h = noiseTile(n, 79, 5, 3), o = new Float32Array(n * n), q = Math.PI * 2 * 43 / n; // 布紋一格約 6px
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) o[i] = name === 'grain' ? clamp(.53 + .33 * (f[i] * .96 + g[i] * .27 + h[i] * .07), 0, 1)
+    : clamp(.5 + .3 * Math.sin((x + h[i] * 1.3 + g[i] * .45) * q) * Math.sin((y + h[(i + 7919) % o.length] * 1.3 + g[(i + 7919) % o.length] * .45) * q) + .17 * f[i], 0, 1);
+  return paper[name] = o;
+}
 function getTex(name, amt) {
   const key = name + Math.round(amt * 10);
   if (texCache[key]) return texCache[key];
-  const n = name === 'tone' ? 8 : 256, c = mk(n, n), im = c.ctx.createImageData(n, n), d = im.data, rnd = rng(77);
-  let base = null;
-  if (name === 'grain') {
-    const a = Float32Array.from({ length: n * n }, () => rnd());
-    base = (x, y) => { let s = 0; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) s += a[((y + j) & 255) * n + ((x + i) & 255)]; return clamp((s / 4 - .3) * 2.6, 0, 1); };
-  }
+  const n = name === 'tone' ? 8 : 256, c = mk(n, n), im = c.ctx.createImageData(n, n), d = im.data, p = name === 'tone' ? null : paperOf(name);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    let v;
-    if (name === 'grain') v = base(x, y);
-    else if (name === 'canvas') v = .5 + .5 * Math.sin(x * Math.PI / 4) * Math.sin(y * Math.PI / 4);
-    else {
-      const q = (px, py) => Math.hypot(x + .5 - px, y + .5 - py);
-      v = clamp(2.6 - Math.min(q(4, 4), q(0, 0), q(8, 0), q(0, 8), q(8, 8)), 0, 1);
+    let v = 0;
+    if (p) v = 1 - amt * (1 - p[y * n + x]);
+    else for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { // 網點：每個像素被圓蓋住多少面積
+      const X = x + (i + .5) / 16, Y = y + (j + .5) / 16, a = Math.min(X, 8 - X), b = Math.min(Y, 8 - Y);
+      if (Math.min((X - 4) ** 2 + (Y - 4) ** 2, a * a + b * b) < 4.45) v += 1 / 256;
     }
-    d[(y * n + x) * 4 + 3] = 255 * (name === 'tone' ? v : 1 - amt * (1 - v));
+    d[(y * n + x) * 4 + 3] = 255 * v + .5;
   }
   c.ctx.putImageData(im, 0, 0);
   return texCache[key] = c;
@@ -508,6 +553,7 @@ function symMats(y) {
 }
 
 /* ---------- 一筆 ---------- */
+const fogT = new Float64Array(4097);
 class Stroke {
   constructor(doc, op, src) {
     this.doc = doc; this.op = op;
@@ -526,6 +572,13 @@ class Stroke {
     this.cells = new Cells(this.W.width, this.W.height); this.span = new Cells(this.W.width, this.W.height); // 還沒更新到畫面的格子、這一筆碰過的所有格子
     this.all.cells = this.span;
     this.car = null; this.pend = null;
+    const chisel = b.k === 'stamp' && b.tip === 'round' && b.hd >= .8 && b.fl > .99 && !b.po && b.sp <= .3 && b.ct === 1 && b.pz === 1 && !b.sc && !b.jt && !b.ra && !b.cj && (!b.fa || b.ro === 1);
+    this.hard = b.k === 'pen' || chisel; // 邊緣由距離算出，重疊不會變硬
+    this.nib = chisel && b.ro < 1 ? (this.mats || [[1, 0, 0, 1, 0, 0]]).map(m => { // 畫面座標 → 把橢圓筆尖拉回正圓的座標
+      const a = b.an * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), k = 1 / (m[0] * m[3] - m[1] * m[2]), p = m[3] * k, q = -m[2] * k, u = -m[1] * k, v = m[0] * k;
+      return [c * p + s * u, c * q + s * v, (c * u - s * p) / b.ro, (c * v - s * q) / b.ro];
+    }) : null;
+    this.fog = b.k === 'stamp' && b.tip === 'round' && b.hd < .97 && b.fl < .6 && b.ro === 1 && !b.cj ? doc.fog() : null; // 很淡、要疊很多次的柔邊筆刷：用 16 位元累積濃度，色階才平順
     if (this.direct) this.W.ctx.drawImage(src, 0, 0);
     this.prep(this.W.ctx);
   }
@@ -556,9 +609,11 @@ class Stroke {
     this.ink();
     const V = this.doc.V || (this.doc.V = mk(W.width, W.height)), x = V.ctx, r = this.K = K.int(W.width, W.height);
     x.clearRect(r.x, r.y, r.w, r.h); blit(x, W, r); this.prep(x);
+    const keep = this.fog && r.w > 0 && r.h > 0 ? Array.from({ length: r.h }, (_, j) => this.fog.slice((r.y + j) * W.width + r.x, (r.y + j) * W.width + r.x + r.w)) : null; // 尾段不能留在累積裡
     this.W = V; this.dirty = new Rect(); this.cells = tail;
     if (n > 1 || Math.hypot(p[0] - l[0], p[1] - l[1]) > .25) { this.add(...p); this.end(); } else if (!b.ti) this.end();
     this.ink();
+    if (keep) keep.forEach((a, j) => this.fog.set(a, (r.y + j) * W.width + r.x));
     Object.assign(this, { W, f, m, l, q, n, len, gap, ang, begun, car, pv, total, dirty, cells }); this.R.a = a;
     x.restore();
     this.doc.cells.or(tail);
@@ -608,7 +663,7 @@ class Stroke {
     if (this.dry) { this.len += d; this.q = [x, y, p]; if (this.tr && d) this.tr.push(x, y, p, this.len); return; }
     if (d < 1e-6) { this.q = [x, y, p]; return; }
     this.ang = Math.atan2(y - q[1], x - q[0]);
-    if (this.b.k === 'pen') {
+    if (this.hard) {
       const ra = Math.max(.175, this.size(q[2], this.len) / 2), rb = Math.max(.175, this.size(p, this.len + d) / 2), w = Math.max(ra, rb) * 2;
       let x0 = q[0], y0 = q[1], x1 = x, y1 = y, r0 = ra, r1 = rb;
       if (this.vr) {
@@ -640,16 +695,54 @@ class Stroke {
       const l = Math.min(a, c) - e, t = Math.min(b, d) - e, r = Math.max(a, c) + e, u = Math.max(b, d) + e;
       let g = P[i];
       if (g && (Math.max(g.r, r) - Math.min(g.l, l)) * (Math.max(g.u, u) - Math.min(g.t, t)) > 3e4 + 3 * (r - l) * (u - t)) { this.fillSegs(g); g = null; }
-      if (!g) g = P[i] = { s: [], l, t, r, u };
+      if (!g) g = P[i] = { s: [], l, t, r, u, E: this.nib && this.nib[i] };
       g.s.push(a, b, r0, c, d, r1); g.l = Math.min(g.l, l); g.t = Math.min(g.t, t); g.r = Math.max(g.r, r); g.u = Math.max(g.u, u);
     }
   }
-  ink() { if (this.pend) { for (const g of this.pend) this.fillSegs(g); this.pend = null; } }
+  ink() { if (this.pend) { for (const g of this.pend) g.al ? this.fillFog(g) : this.fillSegs(g); this.pend = null; } }
+  mist(x, y, r, al) { // 一個筆印
+    const P = this.pend || (this.pend = []), ms = this.mats, e = r + 2;
+    for (let i = 0, n = ms ? ms.length : 1; i < n; i++) {
+      const m = ms && ms[i], a = m ? m[0] * x + m[2] * y + m[4] : x, b = m ? m[1] * x + m[3] * y + m[5] : y;
+      let g = P[i];
+      if (g && (Math.max(g.r, a + e) - Math.min(g.l, a - e)) * (Math.max(g.u, b + e) - Math.min(g.t, b - e)) > 3e4 + 12 * e * e) { this.fillFog(g); g = null; }
+      if (!g) g = P[i] = { al: 1, l: a - e, t: b - e, r: a + e, u: b + e };
+      this.fogDab(a, b, r, al); // 立刻依順序累積，每個人算出來才會完全一樣；畫到 W 的部分可以晚一點一起做
+      g.l = Math.min(g.l, a - e); g.t = Math.min(g.t, b - e); g.r = Math.max(g.r, a + e); g.u = Math.max(g.u, b + e);
+    }
+  }
+  fogDab(x, y, r, al) {
+    const W = this.W.width, H = this.W.height, F = this.fog, hd = this.b.hd, c = r * (1 + hd) / 2, q = Math.max(.5, r * (1 - hd) / 2), a = al * Math.min(1, r * 2), R = c + q, lo = c - q, T = fogT, K = 4096 / (R * R);
+    if (r >= 40) for (let i = 0; i < 4097; i++) { const t = (Math.sqrt((i + .5) / K) - lo) / (2 * q); T[i] = t <= 0 ? a : t >= 1 ? 0 : a * (1 - t * t * (3 - 2 * t)); } // 大筆印：依距離平方查表，不用每個像素開根號
+    for (let j = Math.max(0, Math.floor(y - R)), J = Math.min(H, Math.ceil(y + R)); j < J; j++) {
+      const v = j + .5 - y, z = R * R - v * v;
+      if (z <= 0) continue;
+      const d = Math.sqrt(z), o = j * W;
+      for (let i = Math.max(0, Math.ceil(x - d - .5)), I = Math.min(W, Math.floor(x + d - .5) + 1); i < I; i++) {
+        const u = i + .5 - x, d2 = u * u + v * v;
+        let f = a;
+        if (r >= 40) f = T[d2 * K | 0]; else { const e = Math.sqrt(d2); if (e > lo) { const t = (e - lo) / (2 * q); if (t >= 1) continue; f = a * (1 - t * t * (3 - 2 * t)); } }
+        const p = F[o + i]; F[o + i] = p + (65535 - p) * f + .5;
+      }
+    }
+  }
+  fillFog(g) {
+    const W = this.W.width, F = this.fog, we = this.b.we, X = Math.max(0, Math.floor(g.l)), Y = Math.max(0, Math.floor(g.t)), w = Math.min(W, Math.ceil(g.r)) - X, h = Math.min(this.W.height, Math.ceil(g.u)) - Y;
+    if (w <= 0 || h <= 0) return;
+    const im = new ImageData(w, h), o = new Uint32Array(im.data.buffer), col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16;
+    for (let j = 0, k = 0; j < h; j++) for (let i = 0, p = (Y + j) * W + X; i < w; i++, k++, p++) {
+      let a = F[p]; if (!a) continue;
+      a *= 1 / 65535;
+      if (we) a = a < .3 ? a / .3 : 1 - we * .62 * Math.min(1, (a - .3) / .35); // 水彩邊緣：在降成 256 階之前就算
+      o[k] = (col | (a * 255 + .5 | 0) << 24) >>> 0;
+    }
+    this.W.ctx.putImageData(im, X, Y);
+  }
   /* 每個像素的覆蓋率由它到線段的距離算出，同一筆內取最大值：重疊再多次，邊緣也不會變硬 */
   fillSegs(g) {
     const c = this.W.ctx, X = Math.max(0, Math.floor(g.l)), Y = Math.max(0, Math.floor(g.t)), w = Math.min(this.W.width, Math.ceil(g.r)) - X, h = Math.min(this.W.height, Math.ceil(g.u)) - Y;
     if (w <= 0 || h <= 0) return;
-    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0;
+    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0, E = g.E, hd = this.b.k === 'stamp' && this.b.hd < .97 ? this.b.hd : 1, ex = E ? .5 / this.b.ro : 0;
     const A = new Int32Array(h), B = new Int32Array(h); // 每一列已經填滿的範圍，後面的線段可以跳過
     let lo, hi;
     for (let k = 0; k < s.length; k += 6) {
@@ -675,17 +768,52 @@ class Stroke {
           if (n > o[i + x] >>> 24) o[i + x] = (col | (n > 255 ? 255 : n) << 24) >>> 0;
         }
       };
+      let ax, ay, bx, by, sx, sy, M, px, py;
+      if (E) { [ax, bx, ay, by] = E; sx = ax * dx + bx * dy; sy = ay * dx + by * dy; M = Math.hypot(sx, sy); px = M ? sx / M : 0; py = M ? sy / M : 0; }
+      const spanE = (v, q) => { // 同 span，但在拉成正圓的座標裡算
+        lo = Infinity; hi = -Infinity;
+        const c = bx * v, d = by * v, z = ax * ax + ay * ay, disc = (e, f) => { const j = (ax * e + ay * f) / z, k = j * j - (e * e + f * f - q * q) / z; if (k >= 0) { const w = Math.sqrt(k); lo = Math.min(lo, x0 - j - w); hi = Math.max(hi, x0 - j + w); } };
+        disc(c, d); if (!M) return; disc(c - sx, d - sy);
+        let a = -Infinity, b = Infinity;
+        const cut = (k, o, m, n) => { if (Math.abs(k) < 1e-9) { if (o < m || o > n) b = -Infinity; return; } const e = (m - o) / k, f = (n - o) / k; a = Math.max(a, Math.min(e, f)); b = Math.min(b, Math.max(e, f)); };
+        cut(ax * px + ay * py, c * px + d * py, 0, M); cut(ay * px - ax * py, d * px - c * py, -q, q);
+        if (a <= b) { lo = Math.min(lo, x0 + a); hi = Math.max(hi, x0 + b); }
+      };
+      const putS = (a, b, v, i) => { // 邊緣稍軟的圓
+        for (let x = a; x < b; x++) {
+          const p = x + .5 - x0;
+          let t = L ? (p * ux + v * uy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const e = p - t * dx, f = v - t * dy, W = r0 + dr * t, c = W * (1 + hd) / 2, h = Math.max(.5, W * (1 - hd) / 2), z = clamp((Math.sqrt(e * e + f * f) - c + h) / (2 * h), 0, 1), n = ((1 - z * z * (3 - 2 * z)) * Math.min(1, W * 2) * 255 + .5) | 0;
+          if (n > o[i + x] >>> 24) o[i + x] = (col | n << 24) >>> 0;
+        }
+      };
+      const putE = (a, b, v, i) => {
+        for (let x = a; x < b; x++) {
+          const p = x + .5 - x0, e = ax * p + bx * v, f = ay * p + by * v;
+          let t = M ? (e * px + f * py) / M : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          let j = e - t * sx, k = f - t * sy, q = Math.sqrt(j * j + k * k);
+          const r = r0 + dr * t;
+          if (q > 1e-6) { j /= q; k /= q; } else { j = -py; k = px || 1; q = 0; }
+          const u = ax * j + ay * k, w = bx * j + by * k, G = Math.sqrt(u * u + w * w), D = q / G, W = r / G; // 換回畫面上的距離
+          let n;
+          if (hd === 1) n = Math.min(D + .5, W) - Math.max(D - .5, -W);
+          else { const c = W * (1 + hd) / 2, h = Math.max(.5, W * (1 - hd) / 2), t = clamp((D - c + h) / (2 * h), 0, 1); n = (1 - t * t * (3 - 2 * t)) * Math.min(1, W * 2); }
+          n = (n * 255 + .5) | 0;
+          if (n > o[i + x] >>> 24) o[i + x] = (col | (n > 255 ? 255 : n) << 24) >>> 0;
+        }
+      };
+      const sp = E ? spanE : span, pt = E ? putE : hd < 1 ? putS : put, Ro = E ? Math.max(r0, r0 + dr) + ex : R, Ri = E ? Math.min(r0, r0 + dr) * hd - ex : hd < 1 ? Math.min(r0, r0 + dr) * hd - .5 : I;
       for (let y = Math.max(0, Math.floor(Math.min(y0, y0 + dy) - R)), E = Math.min(h, Math.ceil(Math.max(y0, y0 + dy) + R) + 1); y < E; y++) {
         const v = y + .5 - y0, i = y * w;
-        span(v, R);
+        sp(v, Ro);
         if (lo > hi) continue;
         const a = clamp(Math.ceil(lo - .5), 0, w), b = clamp(Math.floor(hi - .5) + 1, 0, w);
-        if (I > 0) span(v, I); else lo = Infinity;
+        if (Ri > 0) sp(v, Ri); else lo = Infinity;
         const p = A[y], q = B[y];
         let m = b, n = b;
         if (lo <= hi && lo !== Infinity) { m = clamp(Math.ceil(lo - .5), a, b); n = clamp(Math.floor(hi - .5) + 1, m, b); }
-        if (m > p && m < q) put(a, Math.min(m, p), v, i); else if (a < p || a >= q) put(a, m, v, i); else put(Math.max(a, q), m, v, i);
-        if (n < q && n > p) put(q, b, v, i); else put(n, b, v, i);
+        if (m > p && m < q) pt(a, Math.min(m, p), v, i); else if (a < p || a >= q) pt(a, m, v, i); else pt(Math.max(a, q), m, v, i);
+        if (n < q && n > p) pt(q, b, v, i); else pt(n, b, v, i);
         if (n <= m) continue;
         if (m <= q && n >= p && q > p) { // 和填過的範圍相連：只補多出來的兩側
           if (m < p) { o.fill(full, i + m, i + p); A[y] = m; }
@@ -699,7 +827,7 @@ class Stroke {
   dot(x, y, p, solo, len = this.len) {
     const b = this.b, c = this.W.ctx, s = solo ? b.sz * (1 - b.ps + b.ps * p) : this.size(p, len);
     if (s < .2) return;
-    if (b.k === 'pen') {
+    if (this.hard) {
       const r = Math.max(.4, s / 2);
       this.cover(x, y, r, x, y, r);
       this.mark(x, y, s);
@@ -719,9 +847,10 @@ class Stroke {
         col = rgb2hex(...hsv2rgb((h + k * b.cj * 60 + 360) % 360, clamp(sa * (1 + k * b.cj * .4), 0, 1), clamp(v * (1 - Math.abs(k) * b.cj * .25), 0, 1)));
       }
       if (hide) continue;
+      if (this.fog) { this.mist(px, py, ps / 2, al); this.mark(px, py, ps / 2 + 1); continue; }
       let tip;
       if (b.k === 'mix') tip = this.mixTip(px, py, ps);
-      else tip = getTip(b, col, b.sz * b.pz);
+      else tip = tipFor(b, col, b.sz * b.pz, ps);
       const half = ps / 2 * (tip.width / (tip.width - 2)), f = () => {
         c.save();
         c.translate(px, py);
@@ -749,7 +878,7 @@ class Stroke {
       const k = (1 - b.ln * .92) * Math.min(1, a / 2295), t = [r / a, g / a, bl / a];
       this.car = this.car.map((v, i) => v + (t[i] - v) * k);
     }
-    const col = own.map((v, i) => v + (this.car[i] - v) * b.mx), base = getTip(b, '#000000', b.sz), t = this.doc.dab(base.width), q = t.ctx;
+    const col = own.map((v, i) => v + (this.car[i] - v) * b.mx), base = tipFor(b, '#000000', b.sz, s), t = this.doc.dab(base.width), q = t.ctx;
     q.globalCompositeOperation = 'copy';
     q.drawImage(base, 0, 0);
     q.globalCompositeOperation = 'source-in';
@@ -833,10 +962,11 @@ class Stroke {
     const b = this.b, op = this.op, m = op.s && op.sf ? softMask(op.s, op.sf, this.W.width, this.W.height) : null;
     if (this.direct) { if (m) softMix(ctx, this, m, r, this.doc.T); else this.put(ctx, r); return; }
     let src = this.W;
-    if (b.tx || b.we || m || (this.K && meet(r, this.K))) {
+    const wet = b.we && !this.fog;
+    if (b.tx || wet || m || (this.K && meet(r, this.K))) {
       const T = this.doc.T, t = T.ctx;
       this.put(t, r);
-      if (b.we) {
+      if (wet) {
         const im = t.getImageData(r.x, r.y, r.w, r.h), d = im.data, lut = this.lut || (this.lut = Uint8Array.from({ length: 256 }, (_, i) => {
           const a = i / 255, w = a < .3 ? a / .3 : 1 - b.we * .62 * Math.min(1, (a - .3) / .35);
           return 255 * w;
@@ -867,7 +997,9 @@ class Stroke {
     this.W.ctx.restore();
     const D = this.doc, r = new Rect().join(this.all).join(this.dirty); // 只清畫過的格子
     this.span.or(this.cells);
-    D.release(this.W, this.direct ? undefined : r.empty ? [] : this.span.runs(r.int(D.w, D.h)).map(q => D.grow(q, 2)));
+    const rs = r.empty ? [] : this.span.runs(r.int(D.w, D.h)).map(q => D.grow(q, 2));
+    if (this.fog) { for (const q of rs) for (let y = q.y; y < q.y + q.h; y++) this.fog.fill(0, y * D.w + q.x, y * D.w + q.x + q.w); if (D.fogs.length < 2) D.fogs.push(this.fog); this.fog = null; }
+    D.release(this.W, this.direct ? undefined : rs);
   }
 }
 function opPoints(op) { return op._p || (op._p = dec(op.p, 3)); }
@@ -1320,6 +1452,7 @@ class Doc {
   release(c, rs = [{ x: 0, y: 0, w: this.w, h: this.h }]) { c.ctx.setTransform(1, 0, 0, 1, 0, 0); c.ctx.globalCompositeOperation = 'source-over'; c.ctx.globalAlpha = 1; for (const r of rs) c.ctx.clearRect(r.x, r.y, r.w, r.h); if (this.pool.length < 4) this.pool.push(c); }
   dabOf(tag, n) { const k = tag + n; let c = this.dabs.get(k); if (!c) { if (this.dabs.size > 60) this.dabs.clear(); this.dabs.set(k, c = mk(n, n)); } return c; }
   dab(n) { return this.dabOf('a', n); }
+  fog() { this.fogs = this.fogs || []; return this.fogs.pop() || new Uint16Array(this.w * this.h); } // 每個格子都是 0
   dab2(n) { return this.dabOf('b', n); }
   layer(id) { let l = this.layers.get(id); if (!l) this.layers.set(id, l = new Layer(this, id)); return l; }
   /* 圖層樹：上層資料夾 id（最外層為 ''）→ 由下到上的圖層。資料夾不存在或循環時視為在最外層 */
