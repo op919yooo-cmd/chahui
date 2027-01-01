@@ -1063,17 +1063,31 @@ function paint(d, e) {
 
 /* 預覽用：在暫存層套用操作後疊在圖層上 */
 let pvc = null;
-function preview(ops, box) { // box：只重畫這個範圍
-  const l = layerOf(ops[0].l);
+/* 圖形、漸層、對話框等拖曳時的預覽。只清除上一次畫到的地方、只更新有變的格子 */
+function preview(ops) {
+  const l = layerOf(ops[0].l), whole = ops.some(o => o.c === ''), all = { x: 0, y: 0, w: doc.w, h: doc.h }; // whole：擦除類要連同原內容一起預覽
   if (!pvc || pvc.width !== doc.w || pvc.height !== doc.h) pvc = mk(doc.w, doc.h);
-  pvc.ctx.clearRect(0, 0, doc.w, doc.h);
-  const whole = ops.some(o => o.c === ''); // 擦除類要連同原內容一起預覽
-  if (whole) pvc.ctx.drawImage(l.cv, 0, 0);
-  for (const op of ops) { const o = { ...op }; delete o.al; doc.apply({ cv: pvc }, o); }
-  doc.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
-  doc.touch(box);
+  const was = pvc.st, c = pvc.ctx, same = was && was.whole === whole && (!whole || (was.doc === doc && was.l === l && was.cv === l.cv && was.rev === l.rev)), old = doc.over, on = old && was && old === was.over;
+  pvc.st = null; // 中途出錯的話，下一次整張重來
+  for (const r of same ? was.rs : [all]) { c.clearRect(r.x, r.y, r.w, r.h); if (whole) blit(c, l.cv, r); }
+  const st = { doc, l, whole, cv: l.cv, rev: l.rev, rs: [], at: [] };
+  for (const op of ops) {
+    const o = { ...op }; delete o.al;
+    const a = doc.apply({ cv: pvc }, o) || Rect.full(doc.w, doc.h);
+    if (a.empty) continue;
+    st.at.push(a); st.rs.push(...(a.cells ? a.cells.runs(a.int(doc.w, doc.h)) : [a.int(doc.w, doc.h)]));
+  }
+  pvc.st = st;
+  doc.over = st.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
+  if (on && same && was.l === l) was.at.forEach(a => doc.touch(a)); else if (old) doc.touch();
+  st.at.forEach(a => doc.touch(a));
 }
-const noPreview = () => { doc.over = null; doc.touch(); };
+const noPreview = () => {
+  const s = pvc && pvc.st, on = s && s.over && doc.over === s.over;
+  doc.over = null;
+  if (on) s.at.forEach(a => doc.touch(a)); else doc.touch();
+  if (s) pvc.st = s.whole ? null : { whole: false, rs: s.rs }; // 不要一直抓著圖層和畫布
+};
 
 const ellipse = (x, y, a, b) => { const n = clamp(Math.round((a + b) / 2), 24, 160); return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * Math.PI * 2; return [x + Math.cos(t) * a, y + Math.sin(t) * b]; }); };
 const ortho = (a, b) => { const r = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 12)) * Math.PI / 12, L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + Math.cos(r) * L, a[1] + Math.sin(r) * L]; };
@@ -1296,8 +1310,7 @@ function plDraw() {
   const shut = PL.near === 0 && P.length > 2;
   if (PL.sel) { lasso = shut || P.length < 2 ? closed(P) : P; return; }
   if (P.length < 2) { if (PL.box) { noPreview(); PL.box = null; } return; }
-  const b = new Rect(), r = S.opt.fig.sz / 2 + 3;
-  plLay(() => { const o = plOps(P, shut); for (const p of plPath(P, shut)) b.add(p[0], p[1], r); const box = sym().y ? Rect.full(doc.w, doc.h) : b; preview(o, new Rect().join(box).join(PL.box)); PL.box = box; });
+  plLay(() => { preview(plOps(P, shut)); PL.box = true; }); // box：有預覽要收
 }
 function plLay(f) { const l = S.lay, m = S.mk; S.lay = PL.lay; S.mk = PL.mk; try { return f(); } finally { S.lay = l; S.mk = m; } }
 function plDots(c) {
