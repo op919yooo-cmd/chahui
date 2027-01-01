@@ -46,7 +46,12 @@ const Store = {
     await this.run('ops', 'readwrite', s => s.delete(this.range(id)));
     await this.run('meta', 'readwrite', s => s.delete(this.range(id)));
     await this.run('rooms', 'readwrite', s => s.delete(id));
-  }
+  },
+  /* 素材：每台裝置共用一份。縮圖 t/ 與原圖 d/ 分開放，開面板時不必讀進所有原圖 */
+  mats() { return this.run('meta', 'readonly', s => s.getAll(IDBKeyRange.bound(['~mat', 't/'], ['~mat', 't/\uffff']))).then(r => (r || []).sort((a, b) => b.t - a.t)); },
+  matData(id) { return this.run('meta', 'readonly', s => s.get(['~mat', 'd/' + id])); },
+  putMat(m, d) { return this.run('meta', 'readwrite', s => { s.put(m, ['~mat', 't/' + m.id]); if (d) s.put(d, ['~mat', 'd/' + m.id]); }); },
+  delMat(id) { return this.run('meta', 'readwrite', s => { s.delete(['~mat', 't/' + id]); s.delete(['~mat', 'd/' + id]); }); }
 };
 
 class P2P {

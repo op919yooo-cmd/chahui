@@ -2179,11 +2179,16 @@ async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一�
   if (clip) { await paste(); S.undo.push(Object.assign(S.undo.splice(n).flat(), { n: cut ? '剪下並貼上' : '複製並貼上' })); syncCmd(); } else clip = old;
 }
 let clip = null;
-function copy(cut, quiet) {
+function layerCut() { // 目前圖層（或選擇範圍內）的圖案，裁掉四周的空白
   const l = layerOf(S.lay), b = l && bounds((doc.tree(), l.mask) && l.mask.m.v ? doc.src(l, { x: 0, y: 0, w: doc.w, h: doc.h }) : l.cv, S.sel);
-  if (!b) { toast('沒有可以複製的內容。'); return; }
+  if (!b) return null;
   const c = mk(b.w, b.h); c.ctx.drawImage(b.cut, -b.x, -b.y);
-  clip = { c, x: b.x, y: b.y };
+  return { c, x: b.x, y: b.y };
+}
+function copy(cut, quiet) {
+  const b = layerCut();
+  if (!b) { toast('沒有可以複製的內容。'); return; }
+  clip = b;
   if (cut) clearLayer(); else if (!quiet) toast('已複製。');
 }
 async function paste(src) {
@@ -2192,7 +2197,35 @@ async function paste(src) {
   const st = [], id = addLayer(q.n || '貼上', st), op = { i: opId(), t: tick(), l: id, k: 'im', r: [Math.round(q.x), Math.round(q.y), q.c.width, q.c.height], d: q.c.toDataURL(q.photo ? 'image/jpeg' : 'image/png', .9) };
   await loadImg(op);
   commit(op, st);
+  if (q.sn) st.n = q.sn;
   pushUndo(st);
+}
+/* ---------- 素材：把圖案存在這台裝置，任何一張畫布都能再拿來用 ---------- */
+const MATMAX = 300;
+async function addMat(c, n) { // 存成素材；成功傳回 true
+  const k = Math.min(1, 132 / Math.max(c.width, c.height)), t = mk(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k)));
+  t.ctx.imageSmoothingQuality = 'high'; t.ctx.drawImage(c, 0, 0, t.width, t.height);
+  try {
+    if (!Store.db) throw 0;
+    if ((await Store.mats()).length >= MATMAX) { toast('素材最多 ' + MATMAX + ' 個，請先刪除用不到的。'); return false; }
+    await Store.putMat({ id: rid(12), n: String(n || '素材').slice(0, 40), t: Date.now(), w: c.width, h: c.height, th: t.toDataURL('image/png') }, c.toDataURL('image/png'));
+    return true;
+  } catch { toast('無法儲存素材，裝置的儲存空間可能不足。'); return false; }
+}
+async function useMat(m) { // 放到目前看得到的畫面中央，接著就能調整大小與角度
+  if (doc.loading || act) return;
+  if (PL) plOff();
+  if (T) await endTransform(true);
+  const D = doc, d = await Store.matData(m.id).catch(() => null), im = new Image();
+  try { if (!d) throw 0; im.src = d; await im.decode(); } catch { toast('讀不到這個素材。'); return; }
+  if (doc !== D || doc.loading) return;
+  const k = Math.min(1, doc.w / im.width, doc.h / im.height), c = mk(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k)));
+  c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(im, 0, 0, c.width, c.height);
+  const r = view.getBoundingClientRect(), p = toDoc(r.width / 2, r.height / 2), at = (v, s, all) => clamp(v - s / 2, 0, all - s);
+  deselect();
+  await paste({ c, x: at(p[0], c.width, doc.w), y: at(p[1], c.height, doc.h), n: m.n, sn: '貼上素材' });
+  if (doc !== D) return;
+  setTool('move'); startTransform(true);
 }
 async function importImage(file) {
   if (file && /\.psd$/i.test(file.name || '')) { openPSD(file); return; }

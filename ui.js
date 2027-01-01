@@ -436,7 +436,7 @@ function gridDlg() {
 }
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['開啟 PSD…', () => $('#psdf').click()], ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg], ['匯出縮時影片…', videoDlg]],
-  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], ['網格變形', () => startTransform('mesh')], 0, ['將圖案登錄為筆刷…', tipDlg], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
+  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], ['網格變形', () => startTransform('mesh')], 0, ['將圖案登錄為筆刷…', tipDlg], ['將圖案登錄為素材', regMat], ['素材…', matDlg, 'Shift+M'], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['邊界暈開…', featherDlg], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['lw', 'blur', 'mb', 'rb', 'sharp', 'mo', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
@@ -594,6 +594,49 @@ function tipDlg() {
   show();
   dlg('將圖案登錄為筆刷', [pv, n, seg(KIND.map(q => q[0]), 0, i => { k = i; show(); }), tip, note('會用目前的描繪色畫出來，圖案越深的地方越濃。建立後放在「裝飾」工具，其他設定都能再調整。')],
     [['取消'], ['建立', () => { D.subs.push(make()); setTool('deco', D.subs.length - 1); showSub(); saveCfg(); }, 1]], { nofocus: true });
+}
+/* 素材 */
+async function regMat() {
+  const b = layerCut();
+  if (!b) { toast('目前圖層沒有可以登錄的內容。'); return false; }
+  const ok = await addMat(b.c, layerOf(S.lay).m.n);
+  if (ok) toast('已登錄為素材。從「編輯 → 素材」就能貼到任何畫布。');
+  return ok;
+}
+let matOpen = false;
+async function matDlg() {
+  if (!Store.db) { toast('這個瀏覽器無法使用本機儲存，不能使用素材。'); return; }
+  if (matOpen) return;
+  matOpen = true;
+  const box = h('div.mats'), find = h('input', { type: 'search', placeholder: '搜尋名稱', 'aria-label': '搜尋素材', oninput: () => draw() }), hint = note('');
+  let list = [], edit = false;
+  const load = async () => { list = await Store.mats().catch(() => []); draw(); };
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), a = list.filter(m => !q || m.n.toLowerCase().includes(q));
+    find.hidden = list.length < 9 && !q;
+    hint.textContent = !list.length ? '還沒有素材。在圖層上畫好圖案（或用選擇範圍圈起來），再按「登錄目前圖層」。' : !a.length ? '找不到符合的素材。' : edit ? '改好名稱後會自動儲存。' : '點一下貼到畫面中央，接著可以調整大小和角度。素材只存在這台裝置。';
+    box.replaceChildren(...a.map(m => {
+      const img = h('img', { src: m.th, alt: '' });
+      if (!edit) return h('button', { type: 'button', title: m.n + '（' + m.w + ' × ' + m.h + '）', onclick: () => { close(); useMat(m); } }, img, h('span', null, m.n));
+      const name = h('input', { type: 'text', value: m.n, maxLength: 40, 'aria-label': '素材名稱', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } }, onchange: () => { m.n = name.value.trim() || m.n; name.value = m.n; Store.putMat(m).catch(() => toast('無法儲存名稱。')); } });
+      return h('div', null, img, name, h('button', { type: 'button', onclick: e => { const b = e.currentTarget; if (!b.dataset.y) { b.dataset.y = 1; b.textContent = '確定刪除？'; return; } Store.delMat(m.id).then(load, () => toast('無法刪除。')); } }, '刪除'));
+    }));
+    eb.textContent = edit ? '完成整理' : '整理'; eb.disabled = !list.length;
+  };
+  const eb = h('button', { type: 'button', onclick: () => { edit = !edit; draw(); } }, '整理');
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
+    let n = 0;
+    for (const f of [...file.files].slice(0, 50)) {
+      let b; try { b = await createImageBitmap(f); } catch { continue; }
+      const k = Math.min(1, Math.sqrt(MAXPX / (b.width * b.height))), c = mk(Math.max(1, Math.round(b.width * k)), Math.max(1, Math.round(b.height * k)));
+      c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(b, 0, 0, c.width, c.height);
+      if (!await addMat(c, f.name.replace(/\.\w+$/, ''))) break;
+      n++;
+    }
+    file.value = ''; if (n) toast('已加入 ' + n + ' 個素材。'); load();
+  } });
+  const close = dlg('素材', [find, box, hint, h('div.grr', null, h('button', { type: 'button', onclick: async () => { if (await regMat()) load(); } }, '登錄目前圖層'), h('button', { type: 'button', onclick: () => file.click() }, '從圖片加入'), eb), file], [['關閉']], { side: true, nofocus: true, close: () => { matOpen = false; } });
+  load();
 }
 /* 分享與匯入筆刷 */
 function addSubs(list) { // 已經有一模一樣的就不重複加；回傳實際加入的數量
@@ -1277,6 +1320,7 @@ addEventListener('keydown', e => {
   else if (e.shiftKey && !e.altKey && k === 'r') { if (!e.repeat) refToggle(); }
   else if (e.shiftKey && !e.altKey && k === 'l') { if (!e.repeat) snapRuler(); }
   else if (e.shiftKey && !e.altKey && k === 'g') { if (!e.repeat) gridSnap(); }
+  else if (e.shiftKey && !e.altKey && k === 'm') { if (!e.repeat) matDlg(); }
   else if (e.shiftKey && !e.altKey && k === 'h') { if (!e.repeat) gridShow(); }
   else if (k === ' ') { space = true; view.style.cursor = 'grab'; ovDirty = true; }
   else if (k === '[' || k === ']') sizeStep(k === ']' ? 1 : -1);
