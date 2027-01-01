@@ -6,6 +6,7 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const num = (v, a, b, d) => typeof v === 'number' && isFinite(v) ? clamp(v, a, b) : d;
 const isColor = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
+const SNAP = (navigator.deviceMemory || 8) <= 4 ? 40e6 : 100e6; // 復原快照總像素數（每像素 4 位元組）
 function mk(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -667,25 +668,30 @@ function cleanAdj(a) {
 }
 
 /* ---------- 遮罩與輪廓 ---------- */
-function dilate(m, w, h, r) {
+function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左右、再上下，上下一次處理四個像素
   if (r <= 0) return m;
-  const pass = (s, n, k, st, sl) => {
-    const o = new Uint8Array(s.length);
-    for (let j = 0; j < k; j++) {
-      let last = -1e9;
-      for (let i = 0; i < n; i++) { const q = j * sl + i * st; if (s[q]) last = i; if (i - last <= r) o[q] = 1; }
-      last = 1e9;
-      for (let i = n - 1; i >= 0; i--) { const q = j * sl + i * st; if (s[q]) last = i; if (last - i <= r) o[q] = 1; }
-    }
-    return o;
-  };
-  return pass(pass(m, w, h, 1, w), h, w, w, 1);
+  const W = Math.ceil(w / 4), B = new Uint8Array(W * 4 * (h + r * 2)), A = new Uint32Array(B.buffer), out = new Uint8Array(w * h), E = w * h;
+  let e = -1; // 下一個空格的位置；跨列時沿用，不重複掃描
+  for (let i = m.indexOf(1); i >= 0 && i < E;) {
+    const y = Math.floor(i / w), o = y * w, q = (y + r) * W * 4;
+    if (e < i) { e = m.indexOf(0, i); if (e < 0) e = E; }
+    const b = Math.min(e, o + w); // 一段連續的像素
+    B.fill(1, q + Math.max(0, i - o - r), q + Math.min(w, b - o + r));
+    i = b < E && m[b] ? b : m.indexOf(1, b);
+  }
+  for (let n = 1, L = r * 2 + 1; n < L;) { // 視窗長度倍增：a[y] |= a[y + t]
+    const t = Math.min(n, L - n), d = t * W;
+    for (let k = 0, e = A.length - d; k < e; k++) A[k] |= A[k + d];
+    n += t;
+  }
+  for (let y = 0; y < h; y++) out.set(B.subarray(y * W * 4, y * W * 4 + w), y * w);
+  return out;
 }
 function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
   const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
-  const t = tol * 2.55;
+  const t = tol * 2.55, u = new Uint32Array(d.buffer, d.byteOffset, N), U = u[sy * w + sx];
   for (let i = 0, j = 0; i < N; i++, j += 4)
-    if (Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t) bar[i] = 1;
+    if (u[i] !== U && (Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t)) bar[i] = 1;
   let out = new Uint8Array(N);
   if (!contiguous) for (let i = 0; i < N; i++) out[i] = bar[i] ^ 1;
   else {
@@ -931,19 +937,30 @@ class Doc {
     const n = l.ops.length;
     if (n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
     l.cost = 0;
-    const c = mk(this.w, this.h);
-    c.ctx.drawImage(l.cv, 0, 0);
-    l.keys.push({ n, c });
+    const r = l.box.empty ? { w: 0 } : l.box.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null; // 只存有內容的範圍
+    if (c) c.ctx.drawImage(l.cv, -r.x, -r.y);
+    l.keys.push({ n, c, x: r.x, y: r.y });
     // 保留最近 3 個，以及每 240 筆一個的稀疏快照（最多 2 個）
     const k = this.w * this.h > 2.5e6 ? 2 : 3, near = l.keys.slice(-k), far = l.keys.slice(0, -k).filter(k => k.n % 240 === 0).slice(-2);
     l.keys = [...far, ...near];
+    this.trim(l);
+  }
+  /* 快照用的記憶體上限：超過時從最久沒動的圖層開始，只留一張，再不夠才全部丟掉（復原時會重畫） */
+  trim(cur) {
+    cur.used = this.clock = (this.clock || 0) + 1;
+    const px = l => l.pre.reduce((n, p) => n + (p.c ? p.n : 0), 0) + l.keys.reduce((n, k) => n + (k.c ? k.c.width * k.c.height : 0), 0), ls = [...this.layers.values()].filter(l => l !== cur).sort((a, b) => (a.used || 0) - (b.used || 0));
+    let sum = px(cur) + ls.reduce((n, l) => n + px(l), 0);
+    for (const [max, n] of [[SNAP, 1], [SNAP * 2, 0]]) for (const l of ls) {
+      if (sum <= max) break;
+      sum -= px(l); l.pre = []; l.keys = n ? l.keys.slice(-n) : []; sum += px(l);
+    }
   }
   rebuild(l, i) {
     l.keys = l.keys.filter(k => k.n <= i); l.pre = [];
     const k = l.keys[l.keys.length - 1], c = l.cv.ctx, rest = l.ops.slice(k ? k.n : 0);
     l.cost = 0;
     c.clearRect(0, 0, this.w, this.h);
-    if (k) c.drawImage(k.c, 0, 0);
+    if (k && k.c) c.drawImage(k.c, k.x, k.y);
     l.ops = l.ops.slice(0, k ? k.n : 0);
     const alive = rest.map((o, j) => o.u ? -1 : j).filter(j => j >= 0), near = alive.length ? alive[Math.max(0, alive.length - 12)] : 0; // 最後幾步留下區塊紀錄，接著復原才會快
     rest.forEach((op, j) => { l.ops.push(op); if (!op.u) this.run(l, op, null, j >= near); this.key(l); });

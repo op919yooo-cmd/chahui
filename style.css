@@ -145,3 +145,4 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 #mixc{display:none;margin:6px auto 2px;width:184px;touch-action:none;cursor:crosshair}.mixr{display:none;width:184px;margin:3px auto;grid-template-columns:1fr 1fr 52px;gap:3px;align-items:center}.mixr select{appearance:none;min-width:0;padding:2px 0;font-size:12px;height:24px;text-align:center;text-align-last:center;cursor:pointer}.mixr input{width:100%;min-width:0}
 #kpan[data-t="1"] #wheel,#kpan[data-t="2"] #wheel{display:none}#kpan[data-t="1"] #mixc,#kpan[data-t="2"] #mixc{display:block}#kpan[data-t="2"] .mixr{display:grid}
 @media(max-width:1080px){#mixc,.mixr{width:166px}}
+.own{display:flex;gap:6px;align-items:center}.own input{width:90px}.own[hidden]{display:none}

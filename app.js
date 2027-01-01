@@ -196,7 +196,8 @@ const changed = debounce(() => { // 房間清單縮圖
 
 /* ---------- 房間 ---------- */
 const CODE = /^([a-z0-9]{6,20})-(\d{2,4})x(\d{2,4})$/;
-const okCode = s => { const m = CODE.exec(s || ''); return !!m && +m[2] >= 64 && +m[3] >= 64 && m[2] * m[3] <= 4.3e6; };
+const MAXPX = 12e6; // 一張畫布最多的像素數（A4 350 dpi 約 1185 萬）
+const okCode = s => { const m = CODE.exec(s || ''); return !!m && +m[2] >= 64 && +m[3] >= 64 && m[2] * m[3] <= MAXPX; };
 const newCode = (w, hh) => `${rid(10)}-${w}x${hh}`;
 const link = () => location.origin + location.pathname + '#' + code;
 
@@ -1139,7 +1140,7 @@ function textTo(h, v) { // 畫面上移動 v 之後的定位點
 }
 function textTrial(l, old) { // 即時預覽：把圖層重播到文字之前，換上新的文字，再接著重播後面的紀錄
   const i = l.ops.indexOf(old), k = l.keys.filter(k => k.n <= i).pop(), A = mk(doc.w, doc.h), B = mk(doc.w, doc.h), run = (cv, ops) => { for (const o of ops) if (!o.u) doc.apply({ cv }, o); }, rest = l.ops.slice(i + 1).filter(o => !o.u), d = doc;
-  if (k) A.ctx.drawImage(k.c, 0, 0);
+  if (k && k.c) A.ctx.drawImage(k.c, k.x, k.y);
   run(A, l.ops.slice(k ? k.n : 0, i));
   let C = null, op = null, stale = false; // 後面若只是一般筆畫，先畫成一張疊上去就好
   if (rest.every(o => !o.al && o.c !== '' && (o.k === 'f' || o.k === 't' || (o.k === 'b' && !o.b.er && (o.b.k === 'pen' || o.b.k === 'stamp'))))) { C = mk(doc.w, doc.h); run(C, rest); }
@@ -1712,6 +1713,7 @@ async function saveBlob(name, blob) {
 const fname = () => (room.n || '茶繪').replace(/[\\/:*?"<>|]/g, '_');
 function exportAs(k) {
   if (k === 'psd') { toast('正在產生 PSD…'); setTimeout(() => saveBlob(fname() + '.psd', toPSD(doc)), 50); return; }
+  if (doc.w * doc.h > 4e6) toast('正在匯出大畫布，請稍候…');
   const j = k === 'jpg', c = doc.flat(j ? doc.bg || '#ffffff' : k === 'png' ? doc.bg : '', l => !!l.m.dr);
   c.toBlob(b => saveBlob(fname() + (j ? '.jpg' : '.png'), b), j ? 'image/jpeg' : 'image/png', .94);
 }

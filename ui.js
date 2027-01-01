@@ -179,7 +179,9 @@ function textDlg(d, h0) { // h0：重新編輯已放好的文字
 }
 async function roomsDlg() {
   const list = await Store.rooms().catch(() => []), name = h('input', { type: 'text', placeholder: '例如：週五茶繪', maxLength: 40 }), join = h('input', { type: 'text', placeholder: '貼上邀請連結或房間代碼' });
-  const sizes = [['1600 × 1200（橫幅插畫）', 1600, 1200], ['1920 × 1080（桌布）', 1920, 1080], ['1200 × 1600（直幅插畫）', 1200, 1600], ['1080 × 1920（手機）', 1080, 1920], ['1500 × 1500（方形）', 1500, 1500], ['2400 × 1700（大尺寸，需要較好的裝置）', 2400, 1700], ['1000 × 750（輕量，適合舊平板）', 1000, 750]];
+  const sizes = [['1600 × 1200（橫幅插畫）', 1600, 1200], ['1920 × 1080（桌布）', 1920, 1080], ['1200 × 1600（直幅插畫）', 1200, 1600], ['1080 × 1920（手機）', 1080, 1920], ['1500 × 1500（方形）', 1500, 1500], ['1000 × 750（輕量，適合舊平板）', 1000, 750], ['2400 × 1700（大尺寸）', 2400, 1700], ['1754 × 2480（A4・210 dpi）', 1754, 2480], ['2150 × 3035（B5・300 dpi）', 2150, 3035], ['2480 × 3508（A4・300 dpi）', 2480, 3508], ['2894 × 4093（A4・350 dpi）', 2894, 4093], ['自訂尺寸…', 0, 0]];
+  const dim = (n, v) => h('input', { type: 'number', min: 64, max: 8000, value: v, 'aria-label': n, oninput: () => hint() }), cw = dim('寬', 2000), ch = dim('高', 2000), own = h('div.own', { hidden: true }, cw, '×', ch, 'px'), big = note(''), pair = () => { const s = sizes[+sz.value]; return s[1] ? [s[1], s[2]] : [Math.round(+cw.value), Math.round(+ch.value)]; };
+  const hint = () => { const [a, b] = pair(), n = a * b; own.hidden = !!sizes[+sz.value][1]; big.hidden = true; if (!okCode('abcdefghij-' + a + 'x' + b)) { big.hidden = false; big.textContent = '每邊至少 64，寬乘高最多 ' + MAXPX / 1e4 + ' 萬像素。'; } else if (n > 5e6) { big.hidden = false; big.textContent = '大畫布比較吃記憶體：每個圖層約 ' + Math.round(n * 4 / 1e6) + ' MB。平板建議選 A4・210 dpi 以下，一起畫的朋友也要用最新版。'; } };
   const sz = pick1(sizes.map((s, i) => [String(i), s[0]]), '0'), bg = pick1(PAPER, '#ffffff');
   const go = (id, init) => { close(); openRoom(id, init); };
   const rm = r => h('button.rm', { type: 'button', title: '從這台裝置刪除', onclick: e => { const b = e.currentTarget; if (b.dataset.y) Store.delRoom(r.id).then(() => b.parentNode.remove()); else { b.dataset.y = 1; b.textContent = '確定刪除？'; } } }, '×');
@@ -188,8 +190,9 @@ async function roomsDlg() {
     list.length ? h('div.rooms', null, list.map(r => h('div', null, h('button', { type: 'button', onclick: () => go(r.id) }, h('img', { src: r.th || '', alt: '' }), r.n || '未命名'), r.id === code ? null : rm(r)))) : null,
     h('label', null, '加入朋友的茶繪', join),
     h('button', { type: 'button', onclick: () => { const c = join.value.trim().split('#').pop().trim(); if (okCode(c)) go(c); else toast('代碼不正確。格式像 abcd1234ef-1600x1200。'); } }, '加入'),
-    h('label', null, '建立新畫布', name), h('label', null, '尺寸', sz), h('label', null, '紙張顏色', bg)
-  ], [['關閉'], ['建立', () => { const s = sizes[+sz.value]; setTimeout(() => openRoom(newCode(s[1], s[2]), { n: name.value.trim() || '未命名茶繪', bg: bg.value })); }, 1]], { nofocus: true });
+    h('label', null, '建立新畫布', name), h('label', null, '尺寸', sz), own, big, h('label', null, '紙張顏色', bg)
+  ], [['關閉'], ['建立', () => { const s = pair(); if (!okCode(newCode(...s))) { hint(); toast('畫布尺寸不正確。'); return false; } setTimeout(() => openRoom(newCode(...s), { n: name.value.trim() || '未命名茶繪', bg: bg.value })); }, 1]], { nofocus: true });
+  sz.addEventListener('change', hint); hint();
 }
 function inviteDlg() {
   const u = h('input', { type: 'text', value: link(), readOnly: true, onclick: e => e.target.select() });
