@@ -36,10 +36,9 @@ const note = t => h('p', { style: { margin: 0, color: 'var(--dim)' } }, t);
 const PAPER = [['#ffffff', '白色'], ['#f6efe0', '米色'], ['#2b2d33', '深灰'], ['', '透明']];
 
 /* 色調曲線編輯器：點曲線新增控制點，拖出框外刪除 */
-function curveEd(v, im, on) {
+function curveEd(v, src, on) { // src：統計色階分佈用的畫布
   const N = 256, P = 10, cv = h('canvas.cved', { width: N + P * 2, height: N + P * 2, 'aria-label': '色調曲線' }), c = cv.getContext('2d'), COL = ['#e8e8ea', '#ef6a5f', '#6cc26a', '#6fa0f0'];
-  const H = [0, 1, 2, 3].map(() => new Float64Array(256)), d = im.data;
-  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { H[1][d[i]]++; H[2][d[i + 1]]++; H[3][d[i + 2]]++; H[0][Math.round(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2])]++; }
+  const H = [0, 1, 2, 3].map(() => new Float64Array(256));
   let ch = 0, drag = -1, gone = null;
   const draw = () => {
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.translate(P, P);
@@ -75,6 +74,7 @@ function curveEd(v, im, on) {
   };
   cv.onpointerup = cv.onpointercancel = () => { drag = -1; gone = null; draw(); };
   draw();
+  bands({ x: 0, y: 0, w: src.width, h: src.height }, b => { const d = src.ctx.getImageData(b.x, b.y, b.w, b.h).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { H[1][d[i]]++; H[2][d[i + 1]]++; H[3][d[i + 2]]++; H[0][Math.round(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2])]++; } }).then(draw);
   return [seg(['RGB', '紅', '綠', '藍'], 0, i => { ch = i; drag = -1; draw(); }), cv, note('點曲線新增控制點，拖到框外可刪除。'), h('button', { type: 'button', onclick: () => { v[ch] = [0, 0, 255, 255]; draw(); on(); } }, '重設這條曲線')];
 }
 const GMS = [['夕陽', ...GM0], ['懷舊', '#2a1a10', '#a9794b', '#fff3da'], ['夜晚', '#050a24', '#2f5aa8', '#d8f0ff'], ['櫻花', '#5a2a4a', '#f08fb0', '#fff4f7'], ['森林', '#10241c', '#5b9a5a', '#f4f7cf'], ['黑白', '#000000', '#808080', '#ffffff']];
@@ -108,20 +108,20 @@ function adjPick() {
 function adjDlg(k, l0) { // l0：修改已有的色調補償圖層
   if (doc.loading || T || (l0 && lockedIn([l0]))) return;
   const D = doc, F = l0 ? l0.m.aj : null, kind = l0 ? F.k : k, v = l0 ? JSON.parse(JSON.stringify(F.v)) : adjInit(kind), m0 = l0 && l0.m, sel = S.sel;
-  const img = doc.comp.ctx.getImageData(0, 0, doc.w, doc.h), id = l0 ? l0.id : 'L' + rid(9), M = 'M' + rid(9);
-  let ok = false, q = 0;
+  const img = doc.comp, id = l0 ? l0.id : 'L' + rid(9), M = 'M' + rid(9);
+  let ok = false, q = 0, shut = false;
   if (!l0) { // 預覽只在自己的畫面上，按確定才送出
     const l = doc.layer(id), x = doc.layer(M);
     l.m = spotMeta({ n: FILTERS[kind].n, aj: { k: kind, v } }); x.m = cleanMeta({ n: '蒙版', mo: id });
     if (sel) { doc.apply(x, { i: 'x', k: 'f', c: '#000000', ...hideBy(sel) }); x.rev++; }
   }
-  const run = () => { if (doc !== D) return; const l = doc.layer(id); l.m = { ...l.m, aj: { k: kind, v: JSON.parse(JSON.stringify(v)) } }; doc.touch(); }, later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
-  run();
+  const run = () => { if (doc !== D) return; const l = doc.layer(id); l.m = { ...l.m, aj: { k: kind, v: JSON.parse(JSON.stringify(v)) } }; doc.touchSoon(); }, later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  D.warm().then(() => { if (!shut) run(); });
   dlg(FILTERS[kind].n, [...filterCtl(kind, v, img, later), kind === 'gray' || kind === 'inv' ? note('這種色調沒有可以調整的數值，可以用圖層的不透明度改變強度。') : null], [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => {
-    cancelAnimationFrame(q);
+    cancelAnimationFrame(q); shut = true;
     if (doc !== D) return;
-    if (l0) { const now = doc.layer(id).m; doc.layer(id).m = { ...now, aj: m0.aj }; if (ok && JSON.stringify(m0.aj.v) !== JSON.stringify(v)) { const st = []; editMeta(id, { aj: { k: kind, v } }, st); pushUndo(st); } doc.touch(); layersUI(); return; }
-    doc.layers.delete(id); doc.layers.delete(M); doc.touch();
+    if (l0) { const now = doc.layer(id).m; doc.layer(id).m = { ...now, aj: m0.aj }; if (ok && JSON.stringify(m0.aj.v) !== JSON.stringify(v)) { const st = []; editMeta(id, { aj: { k: kind, v } }, st); pushUndo(st); } doc.touchSoon(); layersUI(); return; }
+    doc.layers.delete(id); doc.layers.delete(M); doc.touchSoon();
     if (!ok) return;
     const st = [], L = makeLayer({ n: FILTERS[kind].n, aj: { k: kind, v } }, st), m = cleanMeta({ n: '蒙版', mo: L });
     putMeta(M, m); st.push({ l: M, a: { ...m, del: 1 }, b: m });
@@ -129,27 +129,91 @@ function adjDlg(k, l0) { // l0：修改已有的色調補償圖層
     pushUndo(st); layersUI(); propsUI();
   } });
 }
-function filterDlg(k) {
+function filterDlg(k) { // 計算都在背景：拖曳時看縮小版，停下來 200 毫秒後算原尺寸，套用時直接沿用
+  if (doc.busy) return afterFx(() => filterDlg(k));
   const l = can();
   if (!l || T) return;
-  const F = FILTERS[k], CU = k === 'curve', v = adjInit(k), op = mkOp('fl', { n: k, fv: v });
+  const F = FILTERS[k], CU = k === 'curve', v = adjInit(k), D = doc, W = D.w, H = D.h, op = mkOp('fl', { n: k, fv: v });
   if (!F.p.length && !CU && k !== 'gm') { commit(op); return; }
-  const c = mk(doc.w, doc.h), base = l.cv.ctx.getImageData(0, 0, doc.w, doc.h), sel = S.sel;
-  const big = k === 'mb' || k === 'rb';
-  let ok = false, q = 0, half = null, tid = 0;
-  const run = fast => { // 較花時間的濾鏡：調整途中先用一半解析度，停下來再算清楚
-    if (fast === true && !half) { const t = mk(Math.ceil(doc.w / 2), Math.ceil(doc.h / 2)); t.ctx.imageSmoothingQuality = 'high'; t.ctx.drawImage(l.cv, 0, 0, doc.w / 2, doc.h / 2); half = { t, d: t.ctx.getImageData(0, 0, t.width, t.height) }; }
-    const B = fast === true ? half.d : base, im = new ImageData(new Uint8ClampedArray(B.data), B.width, B.height);
-    runFilter(im, k, fast === true ? k === 'mb' ? [v[0], v[1] / 2, v[2]] : [v[0], v[1], v[2] / 2, v[3] / 2] : v, hash(op.i));
-    if (fast === true) { half.t.ctx.putImageData(im, 0, 0); c.ctx.clearRect(0, 0, doc.w, doc.h); c.ctx.drawImage(half.t, 0, 0, B.width * 2, B.height * 2); } else c.ctx.putImageData(im, 0, 0);
-    doc.over = { l: l.id, draw: (x, r) => { blit(x, l.cv, r); if (sel && sel.f) { softMix(x, c, softMask(sel, sel.f, doc.w, doc.h), r, doc.T); return; } x.save(); if (sel) x.clip(selPath(sel), 'evenodd'); x.clearRect(r.x, r.y, r.w, r.h); blit(x, c, r); x.restore(); } };
-    doc.touch();
+  const s = op.s, sf = op.sf || 0, seed = hash(op.i), local = ['lw', 'noise', 'sharp'].includes(k), blurry = ['blur', 'mb', 'rb'].includes(k);
+  let ok = false, off = false, A = null, B = null, base = null, want = 0, shown = 0, run = false, full = null, tid = 0, mask = null, was = null;
+  const key = () => JSON.stringify(v), copy = () => JSON.parse(key());
+  const open = () => { // 讀出圖層內容交給背景；圖層被別人改過就重讀
+    if (base && base.rev === l.rev) return base.ready;
+    if (A) A.kill();
+    drop();
+    const a = A = new FxLine(), rev = l.rev, r = l.box.empty ? null : l.box.int(W, H);
+    base = { rev };
+    return base.ready = (async () => {
+      await D.warm();
+      if (sf && !mask) mask = await softMaskBg(s, sf, W, H, a);
+      if (!await sendBase([a], l.cv, r, () => (!off || (full && full.kept)) && A === a && l.rev === rev)) throw new Error('已取消');
+      return a;
+    })();
   };
-  const later = () => { cancelAnimationFrame(q); clearTimeout(tid); q = requestAnimationFrame(() => run(big)); if (big) tid = setTimeout(run, 260); };
-  run();
+  const drop = () => { clearTimeout(tid); if (full && full.line && !full.kept) full.line.kill(); full = null; B = null; };
+  const show = (q, cv) => {
+    if (off || doc !== D) return;
+    const o = q && { x: q.x, y: q.y, w: q.k ? W : q.w, h: q.k ? H : q.h, k: q.k, cv }, all = new Rect();
+    D.over = { l: l.id, draw: (x, r) => { blit(x, l.cv, r); const p = o && meet(r, o); if (p) putOut(x, o, p, s, mask, D.T); } };
+    for (const p of [was, o]) if (p) { all.a = Math.min(all.a, p.x); all.b = Math.min(all.b, p.y); all.c = Math.max(all.c, p.x + p.w); all.d = Math.max(all.d, p.y + p.h); }
+    was = o; D.touchSoon(all);
+  };
+  const ask = async (line, t, sel) => { const q = await line.ask({ t, W, H, k, v: copy(), seed, sel }); return q; };
+  const quick = async () => { // 一次只算一個，算完如果數值又變了，就直接算最新的
+    if (run) return;
+    run = true;
+    try {
+      while (!off && shown !== want) {
+        const n = want, a = await open(), e = eyeRect(), see = meet(e, { x: 0, y: 0, w: W, h: H }) || { x: 0, y: 0, w: W, h: H };
+        const near = local || (!blurry && see.w * see.h <= FXMAX); // 看得到的範圍不大，或縮小會失真的濾鏡：只算看得到的地方，用原尺寸
+        let sel = near ? see : null;
+        if (sel && s) { const q = selRect(s, sf, W, H); sel = q && meet(sel, q); }
+        const q = near && !sel ? null : await ask(a, near ? 'full' : 'small', sel);
+        if (off) return;
+        if (full && full.done && full.n >= n) { shown = n; continue; } // 原尺寸的結果已經在畫面上
+        const cv = q && await (q.k ? putBands : putTiles)(q.d, q, () => !off);
+        if (off) return;
+        shown = n; show(q, cv);
+      }
+    } catch (e) { if (!off) console.warn('濾鏡預覽', e); } finally { run = false; }
+  };
+  const exact = () => { // 原尺寸；另外開一條，數值一變就能立刻中止
+    if (full && full.key === key() && full.rev === l.rev) return full;
+    drop();
+    const f = full = { key: key(), rev: l.rev, n: want, v: copy() };
+    f.res = (async () => {
+      const a = await open();
+      if (f !== full && !f.kept) throw new Error('已取消');
+      const b = f.line = new FxLine(), c = new MessageChannel();
+      a.post({ t: 'give', to: c.port1 }, [c.port1]);
+      await b.ask({ t: 'port', port: c.port2 }, [c.port2]);
+      const q = await b.ask({ t: 'full', W, H, k, v: f.v, seed, sel: s && selRect(s, sf, W, H) }), cv = q && await putTiles(q.d, q, () => f.kept || f === full);
+      b.kill();
+      if (q && !cv) throw new Error('已取消');
+      f.done = true;
+      const o = q && { x: q.x, y: q.y, w: q.w, h: q.h, cv };
+      if (f === full && !off) show(o, cv);
+      return o;
+    })();
+    f.res.catch(() => {});
+    return f;
+  };
+  const later = () => { want++; drop(); quick(); tid = setTimeout(exact, 200); };
+  later();
   if (k === 'rb') { const pin = d => { v[2] = Math.round(clamp(d[0], -2e4, 2e4)); v[3] = Math.round(clamp(d[1], -2e4, 2e4)); fxPin = [v[2], v[3]]; ovDirty = true; }; pin([v[2], v[3]]); fxMove = d => { pin(d); later(); }; }
-  dlg(F.n, filterCtl(k, v, base, later), [['取消'], ['套用', () => { ok = true; }, 1]],
-    { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); clearTimeout(tid); fxMove = fxPin = null; ovDirty = true; noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
+  dlg(F.n, filterCtl(k, v, l.cv, later), [['取消'], ['套用', () => { ok = true; }, 1]],
+    { side: true, nofocus: true, close: () => {
+      clearTimeout(tid); fxMove = fxPin = null; ovDirty = true;
+      ok = ok && doc === D && !(CU && v.every(c => c.join() === '0,0,255,255'));
+      const f = ok && exact(), see = D.over;
+      if (f) { f.kept = true; f.res.catch(() => {}).then(() => { if (A) A.kill(); if (f.line) f.line.kill(); }); } else { off = true; drop(); if (A) A.kill(); }
+      off = true;
+      if (D.over && D.over.l === l.id) D.over = null;
+      if (!f) { D.touchSoon(); return; }
+      op._pre = { rev: f.rev, res: f.res }; op._show = see; // 算好之前先留著預覽
+      op.t = tick(); commit(op);
+    } });
 }
 function featherDlg() { // 選擇範圍的邊緣漸漸變淡
   if (!S.sel) { toast('請先建立選擇範圍。'); return; }
@@ -239,6 +303,7 @@ async function roomsDlg() {
 }
 /* 變更畫布尺寸（裁切或加大）與影像解析度（整張縮放）。box：依選擇範圍裁切 [寬, 高, 位移] */
 function sizeDlg(box, scale) {
+  if (doc.busy) return afterFx(() => sizeDlg(box, scale));
   const W0 = doc.w, H0 = doc.h, num = (n, v, f) => h('input', { type: 'number', min: 1, max: 8000, value: v, 'aria-label': n, oninput: f });
   let ax = 1, ay = 1; // 九宮格：原本的圖要靠在哪裡
   const cw = num('寬', box ? box[0] : W0, () => show(0)), ch = num('高', box ? box[1] : H0, () => show(1)), pc = num('縮放比例', 100, () => show(2)), pv = h('canvas', { width: 440, height: 300 }), msg = note(''), go = () => [Math.round(+cw.value), Math.round(+ch.value)];
@@ -316,6 +381,7 @@ function replayer(draft) {
   };
 }
 function replayDlg() {
+  if (doc.busy) return afterFx(() => replayDlg());
   const P = replayer(true), d = P.d, ops = P.ops;
   if (!ops.length) { toast('還沒有可以重播的筆劃。'); return; }
   const bar = h('input', { type: 'range', min: 0, max: ops.length, value: 0, disabled: true, 'aria-label': '進度' }), per = Math.max(1, ops.length / 1200);
@@ -359,7 +425,6 @@ async function h264(W, H) { // 找出這台裝置可用的編碼設定
   }
   return null;
 }
-const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); }); // 讓出畫面；分頁在背景時也不會變慢
 async function makeVideo(o, tell, job) { // o：秒數、長邊、比例
   const P = replayer(false), d = P.d, n = P.ops.length, N = o.sec * FPS, D = N - 2 * FPS, ev = v => Math.max(2, Math.round(v / 2) * 2); // 最後兩秒停在完成圖
   const ar = o.ar || d.w / d.h, W = ev(ar >= 1 ? o.px : o.px * ar), H = ev(ar >= 1 ? o.px / ar : o.px), c = h('canvas', { width: W, height: H }), x = c.getContext('2d', { alpha: false }), k = Math.min(W / d.w, H / d.h), w = d.w * k, hh = d.h * k, part = mk(d.w, d.h);
@@ -411,6 +476,7 @@ async function makeVideo(o, tell, job) { // o：秒數、長邊、比例
   return job.stop ? null : new Blob(got, { type: type.split(';')[0] });
 }
 function videoDlg() {
+  if (doc.busy) return afterFx(() => videoDlg());
   const V = S.opt.vid, AR = [0, 1, 9 / 16, 16 / 9], job = { stop: false }, bar = h('progress', { max: 1, value: 0, hidden: true, 'aria-label': '匯出進度' }), msg = note('從第一筆到完成，最後兩秒停在完成圖。草稿圖層不會出現在影片裡。');
   if (!replayer(false).ops.length) { toast('還沒有可以匯出的筆劃。'); return; }
   const SEC = [15, 30, 60], PX = [1280, 1920], opts = h('div.vop', null, h('p', null, '影片長度'), seg(['15 秒', '30 秒', '60 秒'], V.s, v => { V.s = v; saveCfg(); }), h('p', null, '畫質'), seg(['標準（1280）', '高（1920）'], V.p, v => { V.p = v; saveCfg(); }), h('p', null, '畫面比例'), seg(['原比例', '1:1', '9:16', '16:9'], V.r, v => { V.r = v; saveCfg(); }));
@@ -585,6 +651,7 @@ function tipFrom() { // 目前圖層（或選擇範圍內）的內容
   return t;
 }
 function tipDlg() {
+  if (doc.busy) return afterFx(() => tipDlg());
   const t = tipFrom();
   if (!t) return;
   const D = TOOL.deco, n = h('input', { type: 'text', value: '我的圖案', maxLength: 30, 'aria-label': '筆刷名稱' }), pv = h('div.pv'), sp = +t.wide.toFixed(3);
@@ -600,6 +667,7 @@ function tipDlg() {
 }
 /* 素材 */
 async function regMat() {
+  if (doc.busy) return afterFx(() => regMat());
   const b = layerCut();
   if (!b) { toast('目前圖層沒有可以登錄的內容。'); return false; }
   const ok = await addMat(b.c, layerOf(S.lay).m.n);

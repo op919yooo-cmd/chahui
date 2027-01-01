@@ -50,12 +50,18 @@ class Page:
         for _ in range(100):
             if os.path.exists(f) and os.path.getsize(f): break
             time.sleep(.1)
-        time.sleep(.3); port = open(f).read().split()[0]
+        for i in range(20): # Chrome 正在寫這個檔案時會打不開，再試
+            time.sleep(.3)
+            try: port = open(f).read().split()[0]; break
+            except (PermissionError, IndexError):
+                if i == 19: raise
         t = [x for x in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json')) if x['type'] == 'page'][0]
         s.ws = w = WS(t['webSocketDebuggerUrl']); w.call('Runtime.enable'); w.call('Page.enable')
         w.call('Emulation.setDeviceMetricsOverride', width=view[0], height=view[1], deviceScaleFactor=dpr, mobile=mobile)
         w.call('Page.navigate', url=f'http://127.0.0.1:{s.srv.server_port}/index.html#{code}-{size}'); time.sleep(1.5)
-        w.js('while(typeof doc==="undefined"||!doc||doc.loading)await new Promise(r=>setTimeout(r,50));S.me.n="bench";for(let i=0;i<20&&!document.querySelector(".dlg");i++)await new Promise(r=>setTimeout(r,50));document.querySelectorAll(".dlg").forEach(d=>d.remove());')
+        w.k.settimeout(90)
+        w.js('for(let i=0;i<900&&(typeof doc==="undefined"||!doc||doc.loading);i++)await new Promise(r=>setTimeout(r,50));S.me.n="bench";for(let i=0;i<20&&!document.querySelector(".dlg");i++)await new Promise(r=>setTimeout(r,50));document.querySelectorAll(".dlg").forEach(d=>d.remove());')
+        w.k.settimeout(600)
         w.js(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bench.js'), encoding='utf-8').read())
         if throttle > 1: w.call('Emulation.setCPUThrottlingRate', rate=throttle)
     def shot(s, path): open(path, 'wb').write(base64.b64decode(s.ws.call('Page.captureScreenshot', format='png')['data']))

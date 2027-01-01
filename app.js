@@ -277,7 +277,8 @@ async function openRoom(id, init) {
   ls.set('last', id);
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
   const [, , w, hh] = CODE.exec(id);
-  doc = new Doc(+w, +hh, '#ffffff');
+  if (doc) doc.close();
+  doc = new Doc(+w, +hh, '#ffffff'); doc.bg2 = true;
   Object.assign(S, { mk: false, ms: null, sel: null, undo: [], redo: [], ruler: loadRuler(id), lay: 'l1' });
   metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
   room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
@@ -598,6 +599,23 @@ function drawOver(now, box) { // box：只重畫這塊（已裁切）
   }
 }
 let navAt = 0;
+function eyeRect() { // 畫面上看得到的範圍（畫布座標）
+  const w = view.clientWidth, h = view.clientHeight, p = [[0, 0], [w, 0], [0, h], [w, h]].map(q => toDoc(...q)), X = p.map(q => q[0]), Y = p.map(q => q[1]), x = Math.floor(Math.min(...X)), y = Math.floor(Math.min(...Y));
+  return { x, y, w: Math.ceil(Math.max(...X)) - x, h: Math.ceil(Math.max(...Y)) - y };
+}
+let fxEl = null;
+function fxTip() { // 濾鏡在背景計算時的小提示
+  const on = doc.busy && [...doc.layers.values()].some(l => l.wait && performance.now() - (l.wait.at || 0) > 150);
+  if (!fxEl) { if (!on) return; fxEl = h('div#fxb', { role: 'status' }, '濾鏡處理中…'); view.append(fxEl); }
+  if (fxEl.hidden === on) fxEl.hidden = !on;
+}
+/* 會讀取圖層內容的指令：濾鏡還在算時，等算完再做 */
+function afterFx(f) {
+  if (!doc || !doc.busy) return f();
+  const d = doc;
+  toast('濾鏡處理中，完成後會接著執行。');
+  d.idle().then(() => { if (d === doc) f(); });
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (!doc) return;
@@ -605,7 +623,9 @@ function frame(now) {
   if (PL && PL.dirty) plDraw();
   doc.focus = S.lay;
   if (act && act.rest) act.rest();
-  if (doc.render()) navDirty = true;
+  if (doc.lazy.on) doc.eye = eyeRect(); // 量版面有成本，要用到才量
+  if (doc.render(true)) navDirty = true;
+  fxTip();
   qbSync();
   if (posDirty && pos) { posDirty = false; $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`; }
   if (ovDirty || S.sel) { ovDirty = curDirty = false; drawOver(now); } else if (curDirty) { curDirty = false; drawCur(now); }
@@ -666,7 +686,8 @@ view.addEventListener('pointerdown', e => {
   else if (gridTool()) {
     act = HAND[S.tool](gridPt(d), e, p);
     if (act && act.move) { const f = act.move; act.move = (q, v, s) => f(gridPt(q), v, s); }
-  } else act = (HAND[S.tool] || paint)(d, e, p);
+  } else if (doc.busy && !(isBrush(S.tool) && !cur().vx) && !['hand', 'zoom', 'eye', 'ruler'].includes(S.tool)) { toast('濾鏡處理中，請稍等一下。筆刷可以先畫。'); return; }
+  else act = (HAND[S.tool] || paint)(d, e, p);
   if (PL) PL.dirty = true;
   if (hold) hold.used = true; // 按住快速鍵畫過，放開就換回原本的工具
   if (act) { act.id = e.pointerId; act.pen = e.pointerType === 'pen'; }
@@ -1463,7 +1484,7 @@ function textTo(h, v) { // 畫面上移動 v 之後的定位點
 }
 function textTrial(l, old) { // 即時預覽：把圖層重播到文字之前，換上新的文字，再接著重播後面的紀錄
   const i = l.ops.indexOf(old), k = l.keys.filter(k => k.n <= i).pop(), A = mk(doc.w, doc.h), B = mk(doc.w, doc.h), run = (cv, ops) => { for (const o of ops) if (!o.u) doc.apply({ cv }, o); }, rest = l.ops.slice(i + 1).filter(o => !o.u), d = doc;
-  if (k && k.c) A.ctx.drawImage(k.c, k.x, k.y);
+  if (k) drawKey(A.ctx, k);
   run(A, l.ops.slice(k ? k.n : 0, i));
   let C = null, op = null, stale = false; // 後面若只是一般筆畫，先畫成一張疊上去就好
   if (rest.every(o => !o.al && o.c !== '' && (o.k === 'f' || o.k === 't' || (o.k === 'b' && !o.b.er && (o.b.k === 'pen' || o.b.k === 'stamp'))))) { C = mk(doc.w, doc.h); run(C, rest); }
@@ -1992,6 +2013,7 @@ function xfTargets() { // 要一起變形的圖層與蒙版
   return doc.loading || lockedIn(ls) ? null : ls.flatMap(l => [l.m.fo ? null : l, l.mask]).filter(Boolean);
 }
 function startTransform(box) {
+  if (doc.busy) return afterFx(() => startTransform(box));
   if (PL) plEnd(false);
   if (T) return false;
   const ls = xfTargets();
@@ -2208,6 +2230,7 @@ function grabLayer(d, p) { // 圖層移動工具：點到哪個圖層就選取�
   return { move: (q, e, s) => { if (!mv && !dead && Math.hypot(s[0] - p[0], s[1] - p[1]) > 4) { mv = moveLayer(d); dead = !mv; } if (mv) mv.move(q); }, end: () => { if (mv) mv.end(); }, cancel: () => { if (mv) mv.cancel(); } };
 }
 function moveLayer(d) {
+  if (doc.busy) { toast('濾鏡處理中，請稍等一下。'); return null; }
   if (!startTransform(false)) return null;
   return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); xfTouch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
 }
@@ -2225,6 +2248,7 @@ function growSel(n) {
   setSel(softly(trace(m, doc.w, doc.h)));
 }
 function layerSel() {
+  if (doc.busy) return afterFx(() => layerSel());
   const l = layerOf(S.lay), d = l.cv.ctx.getImageData(0, 0, doc.w, doc.h).data, m = new Uint8Array(doc.w * doc.h);
   for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 100 ? 1 : 0;
   const f = trace(m, doc.w, doc.h);
@@ -2236,6 +2260,7 @@ function clearOutside() {
   if (s.length) commit({ ...mkOp('clr', {}), s });
 }
 async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一步復原
+  if (doc.busy) return afterFx(() => selToLayer(cut));
   if (cut && !can()) return;
   const n = S.undo.length, old = clip;
   clip = null; copy(cut, true);
@@ -2249,6 +2274,7 @@ function layerCut() { // 目前圖層（或選擇範圍內）的圖案，裁掉�
   return { c, x: b.x, y: b.y };
 }
 function copy(cut, quiet) {
+  if (doc.busy) return afterFx(() => copy(cut, quiet));
   const b = layerCut();
   if (!b) { toast('沒有可以複製的內容。'); return; }
   clip = b;
@@ -2422,6 +2448,7 @@ async function resizeCopy(W, H, ox, oy, [kx, ky] = [1, 1]) { // 原本的內容�
   } catch (e) { console.warn(e); toast('無法建立新的畫布，可能是儲存空間不足。', 6000); return null; } finally { if (my === opened) loading(); }
 }
 function cropToSel() { // 依選擇範圍的外框裁切
+  if (doc.busy) return afterFx(() => cropToSel());
   if (!S.sel) { toast('請先用「選取範圍」選出要留下的部分。'); return; }
   let [a, b, c, d] = [1e9, 1e9, -1e9, -1e9];
   for (const s of S.sel) { const p = dec(s, 2); for (let i = 0; i + 1 < p.length; i += 2) { a = Math.min(a, p[i] / 2); b = Math.min(b, p[i + 1] / 2); c = Math.max(c, p[i] / 2); d = Math.max(d, p[i + 1] / 2); } }
@@ -2469,6 +2496,7 @@ function delLayer() {
   pushUndo(st);
 }
 function dupLayer() {
+  if (doc.busy) return afterFx(() => dupLayer());
   const l = layerOf(S.lay), st = [], copyInto = (src, id) => {
     if (src.mask) { const n = 'L' + rid(9), m = { ...src.mask.m, mo: id }, k = src.mask; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
     for (const o of src.ops.filter(o => !o.u)) { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
@@ -2487,6 +2515,7 @@ function dupLayer() {
   S.mk = false; S.lay = ids.pop(); pushUndo(st); setMulti(ids);
 }
 async function mergePicked() { // 合併選到的圖層：先放進同一個資料夾再合成，整個過程算一步復原
+  if (doc.busy) return afterFx(() => mergePicked());
   const ls = picked(), n = S.undo.length, d = doc, name = ls[ls.length - 1].m.n;
   if (lockedIn(ls.flatMap(l => [l, ...(l.m.fo ? inside(l.id) : [])]))) return;
   const id = addFolder(true);
@@ -2497,6 +2526,7 @@ async function mergePicked() { // 合併選到的圖層：先放進同一個資�
   S.undo.push(Object.assign(S.undo.splice(n).flat(), { n: '合併圖層' })); syncCmd();
 }
 async function mergeDown() {
+  if (doc.busy) return afterFx(() => mergeDown());
   if (multi().length) { await mergePicked(); return; }
   const a = layerOf(S.lay), st = [];
   if (a.m.fo) { await mergeFolder(a); return; }
@@ -2565,6 +2595,7 @@ function addMask(inside) {
 }
 function bakeMask(l, st) { const k = l.mask; if (k.m.v) commit({ i: opId(), t: tick(), l: l.id, k: 'am', ma: k.id }, st); editMeta(k.id, { del: 1 }, st); }
 function dropMask(bake) {
+  if (doc.busy) return afterFx(() => dropMask(bake));
   const l = layerOf(S.lay), st = [];
   doc.tree();
   if (!l.mask) { toast('這個圖層沒有蒙版。'); return; }
@@ -2599,6 +2630,7 @@ async function saveBlob(name, blob) {
 }
 const fname = () => (room.n || '茶繪').replace(/[\\/:*?"<>|]/g, '_');
 function exportAs(k) {
+  if (doc.busy) return afterFx(() => exportAs(k));
   if (k === 'psd') { toast('正在產生 PSD…'); setTimeout(() => saveBlob(fname() + '.psd', toPSD(doc)), 50); return; }
   if (doc.w * doc.h > 4e6) toast('正在匯出大畫布，請稍候…');
   const j = k === 'jpg', c = doc.flat(j ? doc.bg || '#ffffff' : k === 'png' ? doc.bg : '', l => !!l.m.dr);

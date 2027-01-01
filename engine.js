@@ -2,8 +2,6 @@
    同一組 op 依 (t, i) 排序後重播，所有人得到相同的畫面。 */
 'use strict';
 
-const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-const num = (v, a, b, d) => typeof v === 'number' && isFinite(v) ? clamp(v, a, b) : d;
 const isColor = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
 const SNAP = (navigator.deviceMemory || 8) <= 4 ? 40e6 : 100e6; // 復原快照總像素數（每像素 4 位元組）
@@ -15,15 +13,6 @@ function mk(w, h) {
 }
 /* 從大畫布複製一塊出來後馬上畫完。否則複製還排在佇列裡時去改那張大畫布，瀏覽器會先把它整張複製一份（1200 萬像素約 10 毫秒） */
 const settled = c => { c.ctx.getImageData(0, 0, 1, 1); return c; };
-function rng(s) { return rngOf({ a: s }); }
-function rngOf(R) { // R.a 是目前的狀態，可以先記下來再還原
-  return () => {
-    const a = R.a = R.a + 0x6D2B79F5 | 0;
-    let t = Math.imul(a ^ a >>> 15, 1 | a);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
 function hash(s) { let h = 7; for (let i = 0; i < s.length; i++) h = Math.imul(h, 31) + s.charCodeAt(i) | 0; return h; }
 
 /* ---------- 座標壓縮：差分 + varint + base64 ---------- */
@@ -57,18 +46,6 @@ function dec(str, st) {
 /* ---------- 顏色 ---------- */
 const hex2rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const rgb2hex = (r, g, b) => '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
-function rgb2hsv(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const M = Math.max(r, g, b), d = M - Math.min(r, g, b);
-  let h = 0;
-  if (d) h = M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [h * 60, M ? d / M : 0, M];
-}
-function hsv2rgb(h, s, v) {
-  const f = n => { const k = (n + h / 60) % 6; return (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255; };
-  return [f(5), f(3), f(1)];
-}
-
 /* ---------- 筆刷參數 ---------- */
 const BD = { // 預設值；op 只存與此不同的欄位
   k: 'stamp', sz: 10, fl: 1, hd: 1, sp: .1, ps: 1, po: 0, tip: 'round', tx: '', ta: 0, sc: 0, ct: 1, pz: 1,
@@ -391,6 +368,25 @@ function softMix(ctx, src, m, r, T) { // 範圍內換成 src，邊緣漸漸過�
   softKeep(T.ctx, m, r);
   softKeep(ctx, m, r, true);
   ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter'; blit(ctx, T, r); ctx.restore();
+}
+async function softMaskBg(sel, f, w, h, line) { // 先在背景算好放進快取
+  const key = [w, h, f, ...sel].join('|'), r = selRect(sel, f, w, h);
+  if (softCache.has(key)) return softMask(sel, f, w, h);
+  if (!r || r.w <= 0 || r.h <= 0) return softMask(sel, f, w, h);
+  const cv = mk(r.w, r.h), d = new Uint8ClampedArray(r.w * r.h * 4);
+  cv.ctx.translate(-r.x, -r.y); cv.ctx.fill(selPath(sel), 'evenodd'); cv.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  await bands({ x: 0, y: 0, w: r.w, h: r.h }, b => d.set(cv.ctx.getImageData(b.x, b.y, b.w, b.h).data, b.y * r.w * 4));
+  const q = await line.ask({ t: 'soft', d, w: r.w, h: r.h, R: Math.max(1, Math.round(f / 3)) }, [d.buffer]), m = { cv: await putBands(q.d, r), x: r.x, y: r.y };
+  while (softCache.size > 3) softCache.delete(softCache.keys().next().value);
+  softCache.set(key, m);
+  return m;
+}
+/* 把濾鏡結果 o 畫進 c 的 r 這塊（r 在 o 之內）。有選擇範圍 s 時只畫範圍內；m：柔邊遮罩。o.k：縮小版的比例 */
+function putOut(c, o, r, s, m, T) {
+  const put = (x, r) => { x.clearRect(r.x, r.y, r.w, r.h); if (o.cv instanceof Tiles) { o.cv.draw(x, r.x - o.x, r.y - o.y, r.w, r.h, r.x, r.y); return; } if (!o.k) { x.drawImage(o.cv, r.x - o.x, r.y - o.y, r.w, r.h, r.x, r.y, r.w, r.h); return; } x.save(); x.beginPath(); x.rect(r.x, r.y, r.w, r.h); x.clip(); x.drawImage(o.cv, o.x, o.y, o.w, o.h); x.restore(); };
+  if (m) { softMix(c, { put }, m, r, T); return; }
+  c.save(); if (s) c.clip(selPath(s), 'evenodd');
+  put(c, r); c.restore();
 }
 const okSel = s => Array.isArray(s) && s.length && s.every(q => typeof q === 'string') ? s : null;
 
@@ -1025,279 +1021,67 @@ function runStroke(doc, op, src) {
   return s;
 }
 
-/* ---------- 濾鏡 ---------- */
-function boxBlur(d, w, h, r) {
-  const f = new Float32Array(w * h * 4), g = new Float32Array(w * h * 4);
-  for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; f[i] = d[i] * a; f[i + 1] = d[i + 1] * a; f[i + 2] = d[i + 2] * a; f[i + 3] = d[i + 3]; }
-  const pass = (s, o, n, m, st, sl) => {
-    const k = 1 / (2 * r + 1);
-    for (let j = 0; j < m; j++) for (let c = 0; c < 4; c++) {
-      const b = j * sl + c;
-      let v = s[b] * r;
-      for (let i = 0; i <= r; i++) v += s[b + Math.min(i, n - 1) * st];
-      for (let i = 0; i < n; i++) {
-        o[b + i * st] = v * k;
-        v += s[b + Math.min(i + r + 1, n - 1) * st] - s[b + Math.max(i - r, 0) * st];
-      }
-    }
-  };
-  for (let i = 0; i < 2; i++) { pass(f, g, w, h, 4, w * 4); pass(g, f, h, w, w * 4, 4); }
-  for (let i = 0; i < d.length; i += 4) { const a = f[i + 3] / 255; d[i + 3] = f[i + 3]; if (a > .002) { d[i] = f[i] / a; d[i + 1] = f[i + 1] / a; d[i + 2] = f[i + 2] / a; } }
-}
-/* 色調曲線：控制點 [x, y, x, y…]（0–255，x 遞增）→ 256 階對照表，用不會過衝的三次曲線連接 */
-function cleanCurve(p) {
-  const o = [];
-  if (Array.isArray(p)) for (let i = 0; i + 1 < p.length && o.length < 32; i += 2) { const x = Math.round(num(p[i], 0, 255, 0)), y = Math.round(num(p[i + 1], 0, 255, 0)); if (!o.length || x > o[o.length - 2]) o.push(x, y); }
-  return o.length < 4 ? [0, 0, 255, 255] : o;
-}
-function curveLut(p) {
-  const q = cleanCurve(p), n = q.length / 2, X = i => q[i * 2], Y = i => q[i * 2 + 1], s = [], m = [], o = new Uint8ClampedArray(256);
-  for (let i = 0; i < n - 1; i++) s.push((Y(i + 1) - Y(i)) / (X(i + 1) - X(i)));
-  for (let i = 0; i < n; i++) m.push(i === 0 ? s[0] : i === n - 1 ? s[n - 2] : s[i - 1] * s[i] <= 0 ? 0 : 2 * s[i - 1] * s[i] / (s[i - 1] + s[i]));
-  for (let x = 0, k = 0; x < 256; x++) {
-    if (x <= X(0)) { o[x] = Y(0); continue; }
-    if (x >= X(n - 1)) { o[x] = Y(n - 1); continue; }
-    while (x > X(k + 1)) k++;
-    const w = X(k + 1) - X(k), t = (x - X(k)) / w, a = t * t, b = a * t;
-    o[x] = (2 * b - 3 * a + 1) * Y(k) + (b - 2 * a + t) * w * m[k] + (3 * a - 2 * b) * Y(k + 1) + (b - a) * w * m[k + 1];
+/* ---------- 濾鏡在背景計算。讀寫大畫布也要分段，主執行緒才不會卡住 ---------- */
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+/* 由上到下分段處理 r：f(一段矩形)。每段約 8 毫秒，段落之間讓畫面和筆先走。ok() 傳回 false 就中止 */
+async function bands(r, f, ok) {
+  let n = 32, t0 = performance.now();
+  for (let y = r.y; y < r.y + r.h;) {
+    const h = Math.min(n, r.y + r.h - y), t = performance.now();
+    f({ x: r.x, y, w: r.w, h });
+    y += h;
+    const e = performance.now();
+    n = clamp(Math.round(h * 8 / Math.max(.2, e - t)), 8, h * 2);
+    if (e - t0 > 8) { await breathe(); if (ok && !ok()) return false; t0 = performance.now(); }
   }
-  return o;
+  return true;
 }
-const FILTERS = {
-  curve: { n: '色調曲線', p: [] },
-  hsl: { n: '色相・彩度・明度', p: [['色相', -180, 180, 0], ['彩度', -100, 100, 0], ['明度', -100, 100, 0]] },
-  bc: { n: '亮度・對比度', p: [['亮度', -100, 100, 0], ['對比度', -100, 100, 0]] },
-  lv: { n: '色調補償', p: [['陰影輸入', 0, 254, 0], ['中間調 ×100', 10, 400, 100], ['亮部輸入', 1, 255, 255]] },
-  cb: { n: '色彩平衡', p: [['青 — 紅', -100, 100, 0], ['洋紅 — 綠', -100, 100, 0], ['黃 — 藍', -100, 100, 0]] },
-  blur: { n: '高斯模糊', p: [['模糊範圍', 1, 60, 6]] },
-  sharp: { n: '銳利化', p: [['強度', 10, 300, 80]] },
-  post: { n: '色調分離', p: [['階調數', 2, 20, 4]] },
-  gm: { n: '漸層對應', p: [] },
-  thr: { n: '二值化', p: [['臨界值', 1, 254, 128]] },
-  l2a: { n: '將亮度轉換為不透明度', p: [] },
-  inv: { n: '反轉色調', p: [] },
-  gray: { n: '灰階', p: [] },
-  noise: { n: '雜訊', p: [['強度', 1, 100, 20]] },
-  lw: { n: '線寬修正', p: [['方向', 0, 1, 0], ['變化量', .5, 10, 1], ['保留細線', 0, 1, 1]] }, // 0 加粗、1 變細
-  mb: { n: '動態模糊', p: [['角度', -180, 180, 0], ['距離', 2, 400, 40], ['方向', 0, 1, 0]] }, // 0 兩側、1 單側
-  rb: { n: '放射狀模糊', p: [['方式', 0, 1, 0], ['強度', 1, 100, 30], ['中心 X', -3e4, 3e4, 0], ['中心 Y', -3e4, 3e4, 0]] }, // 0 放射、1 旋轉
-  mo: { n: '馬賽克', p: [['方塊大小', 2, 200, 16]] }
+const wake = c => { c.ctx.clearRect(0, 0, 1, 1); settled(c); };
+const fresh = async (w, h) => { await breathe(); const c = mk(w, h); wake(c); await breathe(); return c; }; // 新的大畫布第一次使用要配置記憶體，單獨佔一段
+/* 直向切成 512 列一塊的畫布。一次配置一大片記憶體會卡住，切開就能分段做 */
+class Tiles {
+  constructor(w, h) { this.width = w; this.height = h; this.t = []; for (let y = 0; y < h; y += 512) this.t.push(null); }
+  at(i) { return this.t[i] || (this.t[i] = mk(this.width, Math.min(512, this.height - i * 512))); }
+  each(r, f) { for (let i = r.y >> 9; i << 9 < r.y + r.h; i++) { const y = i << 9, a = Math.max(r.y, y), b = Math.min(r.y + r.h, y + 512); f(this.at(i), a, b - a, y); } } // f(畫布, 起始列, 列數, 這塊的上緣)
+  draw(c, sx, sy, w, h, x, y) { this.each({ y: sy, h }, (t, a, n, o) => c.drawImage(t, sx, a - o, w, n, x, y + a - sy, w, n)); }
+}
+const putTiles = async (d, r, ok) => {
+  const T = new Tiles(r.w, r.h);
+  return await bands({ x: 0, y: 0, w: r.w, h: r.h }, q => T.each(q, (t, a, n, o) => t.ctx.putImageData(new ImageData(d.subarray(a * r.w * 4, (a + n) * r.w * 4), r.w, n), 0, a - o)), ok) ? T : null;
 };
-/* 每個有內容的像素到最近空白處的距離 */
-function depthMap(d, w, h, th) {
-  const N = w * h, far = w + h, g = new Int32Array(N), o = new Float32Array(N), v = new Int32Array(w), f = new Float64Array(w), z = new Float64Array(w + 1);
-  for (let i = 0; i < N; i++) g[i] = d[i * 4 + 3] < th ? 0 : i < w ? far : g[i - w] + 1;
-  for (let i = N - w - 1; i >= 0; i--) if (g[i + w] + 1 < g[i]) g[i] = g[i + w] + 1;
-  for (let y = 0; y < h; y++) {
-    const r = y * w;
-    let k = -1;
-    for (let x = 0; x < w; x++) {
-      const q = g[r + x] * g[r + x] + x * x;
-      let t = -1e9;
-      while (k >= 0) { t = (q - f[k]) / (2 * (x - v[k])); if (t > z[k]) break; k--; t = -1e9; }
-      k++; v[k] = x; f[k] = q; z[k] = t;
-    }
-    for (let x = 0, j = 0; x < w; x++) { while (j < k && z[j + 1] < x) j++; const a = g[r + v[j]], b = x - v[j]; o[r + x] = Math.sqrt(a * a + b * b); }
+const drawKey = (c, k) => { if (k.c instanceof Tiles) k.c.draw(c, 0, 0, k.c.width, k.c.height, k.x, k.y); else if (k.c) c.drawImage(k.c, k.x, k.y); };
+const putBands = async (d, r, ok) => { // 像素 → 畫布
+  const c = await fresh(r.w, r.h);
+  return await bands({ x: 0, y: 0, w: r.w, h: r.h }, q => c.ctx.putImageData(new ImageData(d.subarray(q.y * r.w * 4, (q.y + q.h) * r.w * 4), r.w, q.h), 0, q.y), ok) ? c : null;
+};
+/* 一條背景工作線。Worker 不能用時改在主執行緒算，結果相同 */
+class FxLine {
+  constructor() {
+    this.n = 0; this.wait = new Map(); this.q = []; this.on = null;
+    const local = () => { if (this.on || this.dead) return; FxLine.bad = true; if (this.w) this.w.terminate(); this.w = null; const f = fxServer(m => this.got(m)); this.on = m => setTimeout(() => { if (!this.dead) f(m); }); this.flush(); };
+    if (FxLine.bad || typeof Worker === 'undefined') { local(); return; }
+    try {
+      const w = this.w = new Worker(FxLine.url || 'filters.js');
+      w.onmessage = e => { if (e.data.ready) { if (this.on) return; clearTimeout(this.t); this.on = (m, tr) => w.postMessage(m, tr); this.flush(); } else this.got(e.data); };
+      w.onerror = e => { if (e.preventDefault) e.preventDefault(); if (this.on) this.kill('背景計算中斷'); else local(); };
+      this.t = setTimeout(local, 8000);
+    } catch { local(); }
   }
-  return o;
+  flush() { for (const [m, t] of this.q.splice(0)) this.on(m, t); }
+  post(m, t = []) { if (this.dead) return; if (this.on) this.on(m, t); else this.q.push([m, t]); }
+  ask(m, t) { return new Promise((ok, no) => { if (this.dead) { no(new Error('已取消')); return; } m.n = ++this.n; this.wait.set(m.n, { ok, no }); this.post(m, t); }); }
+  got(m) { const p = this.wait.get(m.n); if (!p) return; this.wait.delete(m.n); if (m.err) p.no(new Error(m.err)); else p.ok(m.q); }
+  kill(why) { if (this.dead) return; this.dead = true; clearTimeout(this.t); if (this.w) this.w.terminate(); this.q = []; for (const p of this.wait.values()) p.no(new Error(why || '已取消')); this.wait.clear(); }
 }
-/* 線寬修正：邊緣的像素往外（或往內）推 r 像素，邊緣保持平滑。keep：變細時，太細的線留下中心線而不是消失 */
-function lineWidth(d, w, h, thin, r, keep) {
-  const N = w * h, A = new Uint8Array(N), R = Math.ceil(r), K = [];
-  for (let i = 0; i < N; i++) A[i] = thin ? 255 - d[i * 4 + 3] : d[i * 4 + 3];
-  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) { const q = Math.round(Math.min(1, r + 1 - Math.sqrt(x * x + y * y)) * 256); if ((x || y) && q > 0) K.push([x, y, q]); }
-  K.sort((a, b) => b[2] - a[2] || a[1] - b[1] || a[0] - b[0]);
-  const O = A.slice(), from = thin ? null : new Int32Array(N).fill(-1);
-  const sets = Array.from({ length: 16 }, (_, m) => { // 某個方向的鄰居一樣濃或更濃時，那個方向由鄰居負責（1 右 2 左 4 下 8 上）
-    const k = K.filter(([x, y]) => !(m & 1 && x > 0) && !(m & 2 && x < 0) && !(m & 4 && y > 0) && !(m & 8 && y < 0));
-    return [0, 1, 2].map(c => Int32Array.from(k, v => v[c])).concat([Int32Array.from(k, v => v[1] * w + v[0])]);
-  });
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-    const a = A[i];
-    if (!a) continue;
-    const m = (x < w - 1 && A[i + 1] >= a ? 1 : 0) | (x && A[i - 1] >= a ? 2 : 0) | (y < h - 1 && A[i + w] >= a ? 4 : 0) | (y && A[i - w] >= a ? 8 : 0);
-    if (m === 15) continue;
-    const [kx, ky, kq, ko] = sets[m], n = kq.length, safe = x >= R && y >= R && x < w - R && y < h - R;
-    for (let k = 0; k < n; k++) {
-      if (!safe) { const X = x + kx[k], Y = y + ky[k]; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; }
-      const t = (a * kq[k] + 128) >> 8, j = i + ko[k];
-      if (t > O[j]) { O[j] = t; if (from) from[j] = i; }
-    }
-  }
-  if (!thin) {
-    const s = new Uint32Array(d.buffer, d.byteOffset, N), c = s.slice();
-    for (let i = 0; i < N; i++) if (from[i] >= 0) s[i] = ((c[from[i]] & 0xffffff) | O[i] << 24) >>> 0;
-    return;
-  }
-  const D = keep ? depthMap(d, w, h, 64) : null, U = [[1, 0, 1], [0, 1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2]];
-  const ridge = (i, x, y) => { // 是不是一條細線的中心
-    const c = D[i], at = (a, b) => x + a < 0 || y + b < 0 || x + a >= w || y + b >= h ? c : D[i + b * w + a];
-    if (!c || c > r + 1) return false;
-    for (const [a, b] of U) if (at(3 * a, 3 * b) > c + 1.5 || at(-3 * a, -3 * b) > c + 1.5) return false; // 粗塊的尖角，不是細線
-    for (const [a, b, l] of U) {
-      const m = Math.min(c, l * .8);
-      if (at(-a, -b) < c && at(a, b) <= c && c - at(-2 * a, -2 * b) >= m && c - at(2 * a, 2 * b) >= m) return true;
-    }
-    return false;
-  };
-  if (D) for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (O[i] !== A[i] && ridge(i, x, y)) { // 中心線留原本的濃度，兩旁帶一點淡邊，看起來才平滑
-    const a = 255 - A[i], e = j => { const v = Math.max(255 - (a * 90 >> 8), A[j]); if (v < O[j]) O[j] = v; };
-    O[i] = A[i];
-    if (x) e(i - 1); if (x < w - 1) e(i + 1); if (y) e(i - w); if (y < h - 1) e(i + w);
-  }
-  for (let i = 0; i < N; i++) if (O[i] !== A[i]) d[i * 4 + 3] = 255 - O[i];
+/* 把畫布的 r 這塊分段送給工作線當底圖 */
+async function sendBase(lines, cv, r, ok) {
+  const q = r || { x: 0, y: 0, w: 1, h: 1 };
+  for (const l of lines) l.post({ t: 'base', x: q.x, y: q.y, w: q.w, h: q.h });
+  if (!r) return true;
+  return bands(r, b => { const d = cv.ctx.getImageData(b.x, b.y, b.w, b.h).data, o = (b.y - r.y) * r.w * 4; lines.forEach((l, i) => { const e = i < lines.length - 1 ? d.slice() : d; l.post({ t: 'rows', d: e, o }, [e.buffer]); }); }, ok);
 }
-/* 動態模糊：沿著斜線累加，再用前後相減求平均，距離再長速度也一樣。位置誤差在 1/8 像素內 */
-function motionBlur(d, w, h, deg, len, one) {
-  const a = deg * Math.PI / 180, dx = Math.abs(deg) === 90 ? 0 : Math.cos(a), dy = deg % 180 ? -Math.sin(a) : 0, X = Math.abs(dx) >= Math.abs(dy), n = X ? w : h, m = X ? h : w, su = X ? 4 : w * 4, sv = X ? w * 4 : 4, sl = X ? dy / dx : dx / dy, K = sl ? 4 : 1;
-  const e = Math.max(0, len - 1) * Math.abs(X ? dx : dy), fw = (X ? dx : dy) > 0, lo = one ? fw ? e : 0 : e / 2, hi = one ? fw ? 0 : e : e / 2; // 單側：痕跡往角度的方向延伸
-  const S = d.slice(), P = new Float64Array((n + 2) * 4), far = sl * (n - 1);
-  for (let q = Math.floor((Math.min(0, -far) - .5) * K) - 1, Q = Math.ceil((Math.max(0, -far) + m) * K) + 1; q <= Q; q++) {
-    const o = q / K;
-    let x0 = 0, x1 = n - 1;
-    while (x0 < n && !(o + sl * x0 >= -.5 && o + sl * x0 < m - .5)) x0++;
-    while (x1 >= x0 && !(o + sl * x1 >= -.5 && o + sl * x1 < m - .5)) x1--;
-    if (x1 < x0) continue;
-    let r = 0, g = 0, b = 0, s = 0, i = x0 * 4;
-    P[i] = P[i + 1] = P[i + 2] = P[i + 3] = 0;
-    for (let x = x0; x <= x1; x++) {
-      const y = o + sl * x, j = Math.floor(y), f = y - j;
-      if (f < 1) { const t = x * su + (j < 0 ? 0 : j) * sv, A = S[t + 3] * (1 - f); if (A) { r += S[t] * A; g += S[t + 1] * A; b += S[t + 2] * A; s += A; } }
-      if (f > 0) { const t = x * su + (j + 1 >= m ? m - 1 : j + 1) * sv, A = S[t + 3] * f; if (A) { r += S[t] * A; g += S[t + 1] * A; b += S[t + 2] * A; s += A; } }
-      i += 4; P[i] = r; P[i + 1] = g; P[i + 2] = b; P[i + 3] = s;
-    }
-    if (!s) continue;
-    for (let x = x0; x <= x1; x++) {
-      const y = Math.ceil((q - .5) / K + sl * x);
-      if (y < 0 || y >= m || Math.floor((y - sl * x) * K + .5) !== q) continue;
-      const u = Math.max(x0, x - lo), v = Math.min(x1 + 1, x + 1 + hi), ui = Math.min(x1, Math.floor(u)), vi = Math.min(x1, Math.floor(v)), uf = u - ui, vf = v - vi, c = ui * 4, e1 = vi * 4, t = x * su + y * sv;
-      const at = k => P[e1 + k] + (P[e1 + 4 + k] - P[e1 + k]) * vf - P[c + k] - (P[c + 4 + k] - P[c + k]) * uf, A = at(3), al = A / (v - u);
-      if (al < .5) { d[t] = d[t + 1] = d[t + 2] = d[t + 3] = 0; continue; }
-      d[t] = at(0) / A; d[t + 1] = at(1) / A; d[t + 2] = at(2) / A; d[t + 3] = al;
-    }
-  }
-}
-/* 放射狀模糊：分幾次疊加，每次的間隔放大 m 倍，少量取樣就有細密的結果 */
-function radialBlur(d, w, h, rot, pow, cx, cy) {
-  if (w * h > 3.2e6) { // 大畫布：模糊的部分用一半解析度計算，中心附近幾乎不模糊的地方沿用原圖
-    const W = Math.ceil(w / 2), H = Math.ceil(h / 2), e = new Uint8ClampedArray(W * H * 4), span = rot ? pow / 100 * Math.PI / 3 : pow / 100 * .6, P = new Float64Array(4);
-    for (let y = 0, t = 0; y < H; y++) for (let x = 0; x < W; x++, t += 4) {
-      let r = 0, g = 0, b = 0, s = 0, n = 0;
-      for (let j = y * 2; j < Math.min(h, y * 2 + 2); j++) for (let i = x * 2; i < Math.min(w, x * 2 + 2); i++) { const k = (j * w + i) * 4, A = d[k + 3]; r += d[k] * A; g += d[k + 1] * A; b += d[k + 2] * A; s += A; n++; }
-      if (s) { e[t] = r / s; e[t + 1] = g / s; e[t + 2] = b / s; e[t + 3] = s / n; }
-    }
-    radialBlur(e, W, H, rot, pow, cx / 2, cy / 2);
-    for (let y = 0, t = 0; y < h; y++) {
-      const v = (y + .5) / 2 - .5, fv = Math.floor(v), vy = v - fv, y0 = Math.max(0, fv) * W, y1 = Math.min(H - 1, fv + 1) * W, Y = (y + .5 - cy) ** 2;
-      for (let x = 0; x < w; x++, t += 4) {
-        const f = Math.min(1, (Math.sqrt((x + .5 - cx) ** 2 + Y) * span - 1) / 4);
-        if (!(f > 0)) continue;
-        const u = (x + .5) / 2 - .5, fu = Math.floor(u), ux = u - fu, x0 = Math.max(0, fu), x1 = Math.min(W - 1, fu + 1), A = d[t + 3] * (1 - f);
-        P[0] = d[t] * A; P[1] = d[t + 1] * A; P[2] = d[t + 2] * A; P[3] = A;
-        for (let q = 0; q < 4; q++) { const k = ((q & 2 ? y1 : y0) + (q & 1 ? x1 : x0)) * 4, B = e[k + 3] * (q & 1 ? ux : 1 - ux) * (q & 2 ? vy : 1 - vy) * f; if (B) { P[0] += e[k] * B; P[1] += e[k + 1] * B; P[2] += e[k + 2] * B; P[3] += B; } }
-        const s = P[3];
-        if (s < .5) { d[t] = d[t + 1] = d[t + 2] = d[t + 3] = 0; } else { d[t] = P[0] / s; d[t + 1] = P[1] / s; d[t + 2] = P[2] / s; d[t + 3] = s; }
-      }
-    }
-    return;
-  }
-  const R = Math.sqrt(Math.max(cx * cx, (w - cx) ** 2) + Math.max(cy * cy, (h - cy) ** 2)), k = pow / 100, span = rot ? k * Math.PI / 3 : k * .6, tot = Math.max(2, Math.min(1700, R * span)), ps = tot <= 9 ? 1 : tot <= 100 ? 2 : 3, m = Math.ceil(Math.pow(tot, 1 / ps) - 1e-9), last = Math.pow(m, ps) - 1, N = w * h;
-  let F = new Float32Array(N * 4), G = new Float32Array(N * 4);
-  const C = new Uint8Array(N);
-  for (let i = 0; i < N * 4; i += 4) { const a = d[i + 3] / 255; F[i] = d[i] * a; F[i + 1] = d[i + 1] * a; F[i + 2] = d[i + 2] * a; F[i + 3] = d[i + 3]; }
-  for (let p = 0, step = 1; p < ps; p++, step *= m) {
-    G.fill(0); C.fill(0);
-    for (let j = 0; j < m; j++) {
-      const t = (rot ? j - (m - 1) / 2 : j) * step / last, sc = rot ? 1 : Math.pow(1 - span, t), A = rot ? Math.cos(span * t) : sc, B = rot ? Math.sin(span * t) : 0;
-      const edge = (x, y) => { // 取樣點靠近畫布邊緣時
-        const X = x + .5 - cx, Y = y + .5 - cy, u = A * X - B * Y + cx - .5, v = B * X + A * Y + cy - .5;
-        if (!(u >= -.5 && v >= -.5 && u < w - .5 && v < h - .5)) return;
-        const fu = Math.floor(u), fv = Math.floor(v), ux = u - fu, vy = v - fv, o = (y * w + x) * 4, a = (Math.max(0, fv) * w + Math.max(0, fu)) * 4, b = fu < 0 || fu + 1 >= w ? a : a + 4, e = fv < 0 || fv + 1 >= h ? 0 : w * 4;
-        C[y * w + x]++;
-        for (let k = 0; k < 4; k++) G[o + k] += F[a + k] * (1 - ux) * (1 - vy) + F[b + k] * ux * (1 - vy) + F[a + e + k] * (1 - ux) * vy + F[b + e + k] * ux * vy;
-      };
-      const w4 = w * 4, cut = (p, s, hi) => s > 1e-12 ? [(1e-6 - p) / s, (hi - p) / s] : s < -1e-12 ? [(hi - p) / s, (1e-6 - p) / s] : p >= 0 && p < hi ? [0, w] : [1, 0]; // 整列裡不必檢查邊界的範圍
-      for (let y = 0; y < h; y++) {
-        const Y = y + .5 - cy, u0 = A * (.5 - cx) - B * Y + cx - .5, v0 = B * (.5 - cx) + A * Y + cy - .5, [a0, a1] = cut(u0, A, w - 1.001), [b0, b1] = cut(v0, B, h - 1.001);
-        const xs = Math.min(w, Math.max(0, Math.ceil(Math.max(a0, b0)))), xe = Math.max(xs, Math.min(w, Math.floor(Math.min(a1, b1))));
-        for (let x = 0; x < xs; x++) edge(x, y);
-        for (let x = xs, o = (y * w + xs) * 4, c = y * w + xs; x < xe; x++, o += 4, c++) {
-          const u = u0 + A * x, v = v0 + B * x, fu = u | 0, fv = v | 0, a = (fv * w + fu) * 4, e = a + w4, s0 = F[a + 3], s1 = F[a + 7], s2 = F[e + 3], s3 = F[e + 7];
-          C[c]++;
-          if (s0 + s1 + s2 + s3 === 0) continue;
-          const ux = u - fu, vy = v - fv, k3 = ux * vy, k1 = ux - k3, k2 = vy - k3, k0 = 1 - ux - k2;
-          G[o] += F[a] * k0 + F[a + 4] * k1 + F[e] * k2 + F[e + 4] * k3;
-          G[o + 1] += F[a + 1] * k0 + F[a + 5] * k1 + F[e + 1] * k2 + F[e + 5] * k3;
-          G[o + 2] += F[a + 2] * k0 + F[a + 6] * k1 + F[e + 2] * k2 + F[e + 6] * k3;
-          G[o + 3] += s0 * k0 + s1 * k1 + s2 * k2 + s3 * k3;
-        }
-        for (let x = xe; x < w; x++) edge(x, y);
-      }
-    }
-    for (let c = 0, o = 0; c < N; c++, o += 4) { const q = C[c]; if (q) { G[o] /= q; G[o + 1] /= q; G[o + 2] /= q; G[o + 3] /= q; } else { G[o] = F[o]; G[o + 1] = F[o + 1]; G[o + 2] = F[o + 2]; G[o + 3] = F[o + 3]; } }
-    [F, G] = [G, F];
-  }
-  for (let i = 0; i < N * 4; i += 4) { const a = F[i + 3]; if (a < .5) { d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 0; continue; } const s = 255 / a; d[i] = F[i] * s; d[i + 1] = F[i + 1] * s; d[i + 2] = F[i + 2] * s; d[i + 3] = a; }
-}
-function mosaic(d, w, h, s) {
-  for (let y = 0; y < h; y += s) for (let x = 0; x < w; x += s) {
-    const xe = Math.min(w, x + s), ye = Math.min(h, y + s);
-    let r = 0, g = 0, b = 0, a = 0;
-    for (let j = y; j < ye; j++) for (let i = (j * w + x) * 4, e = (j * w + xe) * 4; i < e; i += 4) { const A = d[i + 3]; if (A) { r += d[i] * A; g += d[i + 1] * A; b += d[i + 2] * A; a += A; } }
-    if (!a) continue;
-    r = Math.round(r / a); g = Math.round(g / a); b = Math.round(b / a); a = Math.round(a / ((xe - x) * (ye - y)));
-    for (let j = y; j < ye; j++) for (let i = (j * w + x) * 4, e = (j * w + xe) * 4; i < e; i += 4) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; }
-  }
-}
-function runFilter(im, k, v, seed) {
-  const d = im.data, w = im.width, h = im.height, N = d.length;
-  if (k === 'blur') return boxBlur(d, w, h, Math.round(v[0]));
-  if (k === 'mb') return motionBlur(d, w, h, v[0], v[1], v[2] >= .5);
-  if (k === 'rb') return radialBlur(d, w, h, v[0] >= .5, v[1], v[2], v[3]);
-  if (k === 'mo') return mosaic(d, w, h, Math.round(v[0]));
-  if (k === 'lw') return lineWidth(d, w, h, v[0] >= .5, v[1], v[2] >= .5);
-  if (k === 'sharp') {
-    const o = new Uint8ClampedArray(d);
-    boxBlur(o, w, h, 1);
-    for (let i = 0; i < N; i += 4) for (let c = 0; c < 3; c++) d[i + c] += (d[i + c] - o[i + c]) * v[0] / 50;
-    return;
-  }
-  const f = pixFilter(k, v, seed);
-  for (let i = 0; i < N; i += 4) if (d[i + 3]) f(d, i);
-}
-/* 只看單一像素的濾鏡：傳回 (資料, 位置) 的函式，直接改寫。色調補償圖層也用同一套 */
-function pixFilter(k, v, seed) {
-  if (k === 'curve') { // v：[RGB, 紅, 綠, 藍]
-    const [A, R, G, B] = [0, 1, 2, 3].map(i => curveLut(Array.isArray(v) ? v[i] : null)), L = [R, G, B].map(c => c.map(x => A[x]));
-    return (d, i) => { d[i] = L[0][d[i]]; d[i + 1] = L[1][d[i + 1]]; d[i + 2] = L[2][d[i + 2]]; };
-  }
-  const lum = (d, i) => .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2], lut = new Uint8ClampedArray(256);
-  if (k === 'bc') { const c = Math.tan((clamp(v[1], -99, 99) + 100) / 400 * Math.PI); for (let i = 0; i < 256; i++) lut[i] = (i - 128) * c + 128 + v[0] * 1.28; }
-  if (k === 'lv') for (let i = 0; i < 256; i++) lut[i] = 255 * Math.pow(clamp((i - v[0]) / Math.max(1, v[2] - v[0]), 0, 1), 100 / v[1]);
-  if (k === 'post') { const n = Math.round(v[0]); for (let i = 0; i < 256; i++) lut[i] = Math.min(n - 1, Math.floor(i * n / 256)) * 255 / (n - 1); }
-  if (k === 'bc' || k === 'lv' || k === 'post') return (d, i) => { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; };
-  if (k === 'gm') { // 漸層對應：[暗部, 中間, 亮部]
-    const C = v.map(s => [1, 3, 5].map(j => parseInt(s.slice(j, j + 2), 16))), L = [0, 1, 2].map(j => Uint8ClampedArray.from({ length: 256 }, (_, i) => { const t = i / 255 * 2, n = t < 1 ? 0 : 1; return Math.round(C[n][j] + (C[n + 1][j] - C[n][j]) * (t - n)); }));
-    return (d, i) => { const y = Math.round(lum(d, i)); d[i] = L[0][y]; d[i + 1] = L[1][y]; d[i + 2] = L[2][y]; };
-  }
-  if (k === 'inv') return (d, i) => { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; };
-  if (k === 'gray') return (d, i) => { d[i] = d[i + 1] = d[i + 2] = lum(d, i); };
-  if (k === 'cb') return (d, i) => { d[i] = d[i] + v[0] * .8; d[i + 1] = d[i + 1] + v[1] * .8; d[i + 2] = d[i + 2] + v[2] * .8; };
-  if (k === 'thr') return (d, i) => { d[i] = d[i + 1] = d[i + 2] = lum(d, i) >= v[0] ? 255 : 0; };
-  if (k === 'l2a') return (d, i) => { d[i + 3] = d[i + 3] * (255 - lum(d, i)) / 255; d[i] = d[i + 1] = d[i + 2] = 0; };
-  if (k === 'noise') { const rnd = rng(seed); return (d, i) => { const n = (rnd() - .5) * v[0] * 2.5; d[i] = d[i] + n; d[i + 1] = d[i + 1] + n; d[i + 2] = d[i + 2] + n; }; }
-  if (k === 'hsl') return (d, i) => {
-    let [H, S, V] = rgb2hsv(d[i], d[i + 1], d[i + 2]);
-    H = (H + v[0] + 360) % 360;
-    S = clamp(v[1] > 0 ? S + (1 - S) * S * v[1] / 50 : S * (1 + v[1] / 100), 0, 1);
-    const q = hsv2rgb(H, S, V), l = v[2] / 100;
-    for (let j = 0; j < 3; j++) d[i + j] = l > 0 ? q[j] + (255 - q[j]) * l : q[j] * (1 + l);
-  };
-  return () => {};
-}
-/* 濾鏡參數檢查；曲線與漸層對應不是滑桿數值 */
-const GM0 = ['#2b1d4a', '#d9607a', '#ffe9b8'];
-const filterVals = (k, v) => k === 'curve' ? v : k === 'gm' ? GM0.map((c, i) => Array.isArray(v) && /^#[0-9a-f]{6}$/i.test(v[i]) ? v[i] : c) : FILTERS[k].p.map((q, i) => num((v || [])[i], q[1], q[2], q[3]));
+const selRect = (s, f, w, h) => { const q = new Rect(), n = f ? Math.max(1, Math.round(f / 3)) * 3 + 1 : 1; for (const p of s) { const a = dec(p, 2); for (let i = 0; i + 1 < a.length; i += 2) q.add(a[i] / 2, a[i + 1] / 2, n); } return q.empty ? null : q.int(w, h); };
+
 /* 色調補償圖層 aj = { k: 種類, v: 參數 } */
 const ADJ = ['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'thr', 'gray', 'inv'];
 function cleanAdj(a) {
@@ -1446,6 +1230,8 @@ class Doc {
     this.active = new Set(); // 進行中的筆劃 {l, s}
     this.over = null;        // 變形 / 濾鏡預覽 {l, draw(ctx, r)}
     this.dirty = Rect.full(w, h); this.cells = new Cells(w, h); this.whole = true;
+    this.bg2 = false;        // 濾鏡是否在背景計算（只有正在編輯的畫布）
+    this.lazy = new Cells(w, h); this.turn = 0; this.px = 1.3e5; // 可以分幾幀慢慢更新的格子
     this.show = null;        // 畫面上看到的畫布；comp 留在記憶體負責合成與取色
   }
   tmp() { return this.pool.pop() || mk(this.w, this.h); }
@@ -1485,6 +1271,18 @@ class Doc {
     return c;
   }
   touch(r) { if (!r) this.whole = true; else if (r.cells) this.cells.or(r.cells); else if (!r.empty) this.cells.box(r.a, r.b, r.c, r.d); this.dirty.join(r || Rect.full(this.w, this.h)); }
+  touchSoon(r) { if (r && r.empty) return; if (r) this.lazy.box(r.a, r.b, r.c, r.d); else { this.lazy.f.fill(1); this.lazy.on = true; } } // 整張都要更新，但可以分幾幀做：看得到的先
+  some(all) { // 把排隊的格子搬一部分到這一幀。從上次停下的地方繼續，一直有新的更新時下半部才不會輪不到
+    const z = this.lazy, { n, m, f } = z;
+    if (!z.on) return;
+    if (all) { this.cells.or(z); this.dirty.join(Rect.full(this.w, this.h)); z.clear(); return; }
+    const e = this.eye, see = e && meet(e, { x: 0, y: 0, w: this.w, h: this.h }), X0 = see ? see.x >> CZ : 0, X1 = see ? see.x + see.w - 1 >> CZ : n - 1, Y0 = see ? see.y >> CZ : 0, Y1 = see ? see.y + see.h - 1 >> CZ : m - 1;
+    let left = this.px;
+    const q = new Rect(), row = (y, a, b) => { for (let x = a; x <= b; x++) if (f[y * n + x]) { if (left <= 0) return false; f[y * n + x] = 0; this.cells.f[y * n + x] = 1; left -= 1 << CZ * 2; q.add((x << CZ) + 64, (y << CZ) + 64, 62); } return true; }; // 傳回這一列做完了沒
+    for (let i = 0, H = Y1 - Y0 + 1, s = this.turn > Y0 && this.turn <= Y1 ? this.turn : Y0; i < H && left > 0; i++) { const y = Y0 + (s - Y0 + i) % H; this.turn = row(y, X0, X1) ? y + 1 : y; }
+    for (let y = 0; y < m && left > 0; y++) row(y, 0, n - 1);
+    if (!q.empty) { this.cells.on = true; this.dirty.join(q); } else z.on = false;
+  }
   take(s, d) { // 把進行中筆劃剛畫好的範圍 d 記到要更新的格子
     if (d.empty) return;
     this.cells.or(s.cells); this.dirty.join(d); s.cells.clear();
@@ -1578,13 +1376,14 @@ class Doc {
         c.drawImage(t, 0, 0);
         this.release(t);
       } else if (op.k === 'fl' && FILTERS[op.n]) {
-        const im = c.getImageData(0, 0, W, H);
-        runFilter(im, op.n, filterVals(op.n, op.fv), hash(op.i));
-        const t = this.tmp();
-        t.ctx.putImageData(im, 0, 0);
-        if (op.s) c.clip(selPath(op.s), 'evenodd');
-        c.clearRect(0, 0, W, H); c.drawImage(t, 0, 0);
-        this.release(t);
+        let o = op._out; // 背景已經算好的結果 { cv, x, y, w, h }；null 代表沒有內容
+        if (o === undefined) {
+          const r = l.box ? l.box.empty ? null : l.box.int(W, H) : { x: 0, y: 0, w: W, h: H }, q = r && fxFull({ d: c.getImageData(r.x, r.y, r.w, r.h).data, x: r.x, y: r.y, w: r.w, h: r.h }, W, H, op.n, filterVals(op.n, op.fv), hash(op.i), op.s && selRect(op.s, 0, W, H));
+          o = q && { ...q, cv: mk(q.w, q.h) };
+          if (q) o.cv.ctx.putImageData(new ImageData(q.d, q.w, q.h), 0, 0);
+          fxFree();
+        }
+        if (o) { if (op.s) c.clip(selPath(op.s), 'evenodd'); c.clearRect(o.x, o.y, o.w, o.h); drawKey(c, { c: o.cv, x: o.x, y: o.y }); }
       } else if (op.k === 't') {
         paint();
         drawText(c, op);
@@ -1635,8 +1434,19 @@ class Doc {
     for (const r of rs) { c.ctx.drawImage(l.cv, r.x, r.y, r.w, r.h, 0, y, r.w, r.h); y += r.h; }
     if (c) settled(c);
     l.pre.push({ op, rs, c, all: new Rect().join(all), n: w * h });
+    this.slim(l);
+  }
+  async blank(ok) { // 一張空白的整張畫布：有換下來的就清乾淨再用
+    const c = this.spare;
+    this.spare = null;
+    if (!c) return fresh(this.w, this.h);
+    await bands({ x: 0, y: 0, w: this.w, h: this.h }, b => { c.ctx.clearRect(b.x, b.y, b.w, b.h); settled(c); });
+    return c;
+  }
+  slim(l) {
     let sum = 0, i = l.pre.length; // 每個圖層最多約 3～6 張畫布的量
     while (i && l.pre.length - i < 120 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
+    for (const p of l.pre.slice(0, i)) if (p.swap) this.spare = p.c;
     l.pre = l.pre.slice(i);
   }
   /* 這筆操作會畫到的範圍；會牽動整個圖層，或要讀取底下顏色的操作傳回 null */
@@ -1656,7 +1466,7 @@ class Doc {
     const k = l.keys.filter(k => k.n <= i).pop(), rest = l.ops.slice(k ? k.n : 0).filter(o => !o.u && o !== skip), r = R.int(this.w, this.h);
     if (!rest.every(o => this.reach(o))) return false;
     const t = this.tmp(); // 不裁切地重畫，再搬回這一塊：裁切會讓柔邊的捨入不同
-    if (k && k.c) t.ctx.drawImage(k.c, k.x, k.y);
+    if (k) drawKey(t.ctx, k);
     for (const o of rest) { const a = this.reach(o); if (a.a < r.x + r.w && a.c > r.x && a.b < r.y + r.h && a.d > r.y) this.apply({ cv: t }, o); }
     c.clearRect(r.x, r.y, r.w, r.h);
     blit(c, t, r);
@@ -1704,7 +1514,7 @@ class Doc {
     const h = this.hold = new Map();
     try { f(); } finally { this.hold = null; for (const [l, q] of h) this.rebuild(l, q.i, q.R); }
   }
-  rebuild(l, i, R) { // R：只有這個範圍受影響
+  rebuild(l, i, R, sync) { // R：只有這個範圍受影響；sync：之後馬上要讀內容，濾鏡不能排到背景
     if (this.hold) { const q = this.hold.get(l); this.hold.set(l, q ? { i: Math.min(i, q.i), R: q.R && R ? new Rect().join(q.R).join(R) : null } : { i, R }); return; }
     if (R && l.ops.length - i > 1 && this.region(l, l.cv.ctx, R, i)) {
       l.keys = l.keys.filter(k => k.n <= i); l.pre = []; l.box.join(R); l.cost = 1e3; this.key(l); // 畫好的結果存成快照，接著復原才會快
@@ -1713,15 +1523,27 @@ class Doc {
     l.keys = l.keys.filter(k => k.n <= i); l.pre = [];
     const k = l.keys[l.keys.length - 1], c = l.cv.ctx, rest = l.ops.slice(k ? k.n : 0);
     l.cost = 0;
+    const f = sync || !this.bg2 || l.wait || (this.refs && this.refs.has(l.id)) ? -1 : rest.findIndex(o => !o.u && o.k === 'fl' && FILTERS[o.n]);
+    if (f >= 0) { // 後面有濾鏡：先重畫到濾鏡之前，其餘在背景接著做；做完之前畫面維持原樣
+      const old = l.cv, op = rest[f];
+      l.cv = mk(this.w, this.h);
+      if (k) drawKey(l.cv.ctx, k);
+      l.ops = l.ops.slice(0, k ? k.n : 0);
+      for (const o of rest.slice(0, f)) { l.ops.push(o); if (!o.u) this.run(l, o); }
+      l.rev++;
+      op._show = { l: l.id, draw: (x, r) => blit(x, old, r) };
+      this.later1(l, op); l.wait.q.push(...rest.slice(f + 1));
+      return;
+    }
     c.clearRect(0, 0, this.w, this.h);
-    if (k && k.c) c.drawImage(k.c, k.x, k.y);
+    if (k) drawKey(c, k);
     l.ops = l.ops.slice(0, k ? k.n : 0);
     const alive = rest.map((o, j) => o.u ? -1 : j).filter(j => j >= 0), near = alive.length ? alive[Math.max(0, alive.length - 40)] : 0; // 最後幾步留下區塊紀錄，接著復原才會快
     rest.forEach((op, j) => { l.ops.push(op); if (!op.u) this.run(l, op, null, j >= near); if (rest.length - j <= 36 || l.ops.length % 240 === 0) this.key(l); }); // 更早的快照反正留不下來
     l.rev++;
     this.touch();
   }
-  build(l) { l.pend = false; l.keys = []; l.box = new Rect(); this.rebuild(l, 0); }
+  build(l) { l.pend = false; l.keys = []; l.box = new Rect(); this.rebuild(l, 0, null, true); }
   /* 圖層被合併或套用後，若來源又收到遲到的操作，引用它的圖層要跟著重建 */
   dependents(l, seen = new Set([l])) {
     for (const k of this.layers.values()) if (!seen.has(k) && !k.pend && k.ops.some(o => !o.u && (o.k === 'mg' || o.k === 'am') && (o.fr === l.id || o.ma === l.id))) { seen.add(k); this.build(k); this.dependents(k, seen); }
@@ -1734,7 +1556,17 @@ class Doc {
     if (this.known.has(op.i)) return false;
     if (this.loading) { this.later.push(() => this.insert(op)); return true; }
     this.known.set(op.i, fixOp(op)); this.ref(op);
+    this.back = null;
+    return this.place(op, live);
+  }
+  place(op, live, now) { // now：濾鏡不排到背景，馬上算
     const l = this.layer(op.l), a = l.ops;
+    if (l.wait && !l.pend) { this.queue(l, op, live); return true; }
+    if (!l.pend && (op.k === 'mg' || op.k === 'am')) for (const id of [op.fr, op.ma]) { // 要合併的圖層還在算濾鏡：等它算完
+      const s = id && this.layers.get(id);
+      if (s && s !== l && s.wait) { l.wait = { op: null, q: [op], live: new Map(), then: [] }; s.wait.then.push(() => { const q = l.wait ? l.wait.q : []; this.unwait(l, q); }); return true; }
+    }
+    if (!now && op.k === 'fl' && !op.u && this.bg2 && !l.pend && FILTERS[op.n] && a.every(o => o.u || opLess(o, op))) { this.later1(l, op); return true; }
     if (l.pend) { if (live) live.free(); a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
     let n = a.length;
     while (n && opLess(op, a[n - 1])) n--;
@@ -1752,18 +1584,31 @@ class Doc {
     op.v = v;
     if (!!op.u === !!u) return;
     op.u = u ? 1 : 0;
-    const l = this.layer(op.l);
+    const l = this.layer(op.l), w = l.wait;
     if (l.pend) return;
+    if (w && w.op === op) { // 還沒算完就復原：取消計算
+      if (!u) return;
+      l.wait = null; this.stopFx(); this.slot(l, op); this.touchSoon(); this.unwait(l, w.q, w);
+      return;
+    }
+    if (w && w.q.includes(op)) { const s = w.live.get(op.i); if (s) this.unlive(l, w, op.i); return; }
+    if (w && w.op && !u && opLess(w.op, op)) { const q = l.ops.splice(l.ops.indexOf(op), 1); this.queue(l, q[0]); return; }
     this.toggle(l, op);
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
   }
   toggle(l, op) {
     const n = l.ops.indexOf(op), top = l.pre[l.pre.length - 1];
-    if ((op.u && !(top && top.op === op)) || !l.ops.slice(n + 1).every(o => o.u)) { this.rebuild(l, n, this.reach(op)); return; }
+    const last = l.ops.slice(n + 1).every(o => o.u), K = this.back;
+    if (!op.u && K && K.op === op && K.l === l && K.rev === l.rev && last) { // 重做剛剛復原的濾鏡：把算好的畫布換回來
+      this.swap(l, op, K.cv); l.keys = l.keys.filter(k => k.n <= n); this.back = null; l.rev++; this.touchSoon(); return;
+    }
+    if (!op.u && op.k === 'fl' && this.bg2 && last) { l.keys = l.keys.filter(k => k.n <= n); l.ops.splice(n, 1); this.later1(l, op); return; }
+    if ((op.u && !(top && top.op === op)) || !last) { this.rebuild(l, n, this.reach(op)); return; }
     l.keys = l.keys.filter(k => k.n <= n); // 後面都已復原：只需還原或重畫這一步的區塊
     if (op.u) {
       l.pre.pop();
-      if (top.c) {
+      if (top.swap) { this.back = { l, op, cv: l.cv, rev: l.rev + 1 }; l.cv = top.c; this.touchSoon(); }
+      else if (top.c) {
         const c = l.cv.ctx;
         let y = 0;
         for (const r of top.rs) { c.clearRect(r.x, r.y, r.w, r.h); c.drawImage(top.c, 0, y, r.w, r.h, r.x, r.y, r.w, r.h); y += r.h; this.cells.rect(r); }
@@ -1771,6 +1616,97 @@ class Doc {
       }
     } else this.touch(this.run(l, op, null, true));
     l.rev++;
+  }
+  /* ---------- 在背景算的濾鏡。l.wait = { op, q: 排在後面的操作, live: 排隊中先顯示的筆劃, show: 預覽, then: 算完要通知的 } ---------- */
+  get busy() { for (const l of this.layers.values()) if (l.wait) return true; return false; }
+  idle() { return this.busy ? new Promise(r => (this.rest = this.rest || []).push(r)).then(() => this.idle()) : Promise.resolve(); }
+  slot(l, op) { const a = l.ops; let n = a.length; while (n && opLess(op, a[n - 1])) n--; a.splice(n, 0, op); return n; }
+  queue(l, op, live) {
+    const w = l.wait;
+    w.q.push(op);
+    if (live) { const a = { l: l.id, s: live }; live.tip = null; w.live.set(op.i, a); this.active.add(a); this.touch(live.all); } // 先讓筆劃留在畫面上
+  }
+  unlive(l, w, i) { const a = w.live.get(i); w.live.delete(i); this.active.delete(a); this.touch(a.s.all); a.s.free(); }
+  unwait(l, q, w = l.wait) { // 結束等待，依順序套用排隊的操作
+    for (const i of [...w.live.keys()]) this.unlive(l, w, i);
+    l.wait = null;
+    for (const o of q.sort((a, b) => opLess(a, b) ? -1 : 1)) this.place(o);
+    for (const f of w.then) f();
+    if (!this.busy && this.rest) { const a = this.rest; this.rest = null; a.forEach(f => f()); }
+  }
+  line() { clearTimeout(this.fxT); if (!this.fx || this.fx.dead) this.fx = new FxLine(); return this.fx; }
+  stopFx() { if (!this.fx) return; const n = [...this.layers.values()].filter(l => l.wait && l.wait.op).length; if (!n && !this.loading) { this.fx.kill(); this.fx = null; } }
+  close() { this.gone = true; if (this.fx) this.fx.kill(); this.fx = null; }
+  later1(l, op) {
+    const pre = op._pre, w = l.wait = { op, q: [], live: new Map(), then: [], show: op._show || null, at: performance.now() };
+    delete op._pre; delete op._show;
+    this.runFx(l, w, pre).catch(e => { // 背景算失敗：改在主執行緒算
+      if (l.wait !== w || this.gone) return;
+      console.warn('濾鏡改在主執行緒計算', e);
+      l.wait = null; this.place(op, null, true); this.unwait(l, w.q, w);
+    });
+  }
+  async runFx(l, w, pre) {
+    const op = w.op;
+    while (l.wait === w && !this.gone) {
+      const rev = l.rev, cv = l.cv, ok = () => l.wait === w && l.rev === rev && !this.gone;
+      let o;
+      if (pre && pre.rev === rev) { try { o = await pre.res; } catch { o = undefined; } } // 視窗裡已經算好，或正在算的結果
+      pre = null;
+      if (o === undefined) o = await this.fxOut(l, op, ok);
+      if (!ok()) continue;
+      const N = o && await this.fxMix(l, op, o, ok);
+      if (!ok()) continue;
+      const early = w.q.some(q => opLess(q, op)); // 算的時候來了更早的操作：照順序重來
+      if (early) { this.unwait(l, [op, ...w.q]); return; }
+      const n = this.slot(l, op);
+      l.keys = l.keys.filter(k => k.n <= n);
+      if (N) {
+        this.swap(l, op, N.cv); l.box.join(N.box);
+        if (n === l.ops.length - 1) { l.keys.push({ n: n + 1, ...N.key }); l.keys = l.keys.slice(-3); this.trim(l); }
+      } else l.pre.push({ op, rs: [], c: null, all: new Rect(), n: 0 });
+      l.cost = 0; l.due = false; l.rev++;
+      this.touchSoon();
+      this.unwait(l, w.q);
+      if (this.refs && this.refs.has(l.id)) this.dependents(l);
+      clearTimeout(this.fxT); this.fxT = setTimeout(() => { if (!this.busy && !this.loading && this.fx) { this.fx.kill(); this.fx = this.spare = null; } }, 8000); // 一陣子沒用就釋放
+      return;
+    }
+  }
+  async warm(...more) { const a = this.hot ? more : [this.L, this.T, ...more]; this.hot = true; for (const c of a) { await breathe(); wake(c); } await breathe(); } // 合成用的暫存畫布先備好
+  swap(l, op, cv) { // 換上新的畫布，原本那張留著供復原
+    l.pre.push({ op, rs: [], c: l.cv, swap: true, all: Rect.full(this.w, this.h), n: this.w * this.h });
+    l.cv = cv;
+    this.slim(l);
+  }
+  /* 在背景算濾鏡，傳回 { cv, x, y, w, h } */
+  async fxOut(l, op, ok) {
+    const L = this.line(), W = this.w, H = this.h, r = l.box.empty ? null : l.box.int(W, H), s = op.s;
+    if (!r) return null;
+    if (s && op.sf) await softMaskBg(s, op.sf, W, H, L);
+    const was = this.turnFx; // 底圖只有一份：一個送完、開始算，才輪到下一個
+    let done;
+    this.turnFx = new Promise(f => { done = f; });
+    await was;
+    let p;
+    try { if (!await sendBase([L], l.cv, r, ok)) return null; p = L.ask({ t: 'full', W, H, k: op.n, v: filterVals(op.n, op.fv), seed: hash(op.i), sel: s && selRect(s, op.sf || 0, W, H) }); } finally { done(); }
+    const q = await p;
+    if (!q || (ok && !ok())) return null;
+    return { x: q.x, y: q.y, w: q.w, h: q.h, cv: await putTiles(q.d, q, ok) };
+  }
+  /* 原內容＋結果 → 新的圖層畫布，順便做好復原用的快照 */
+  async fxMix(l, op, o, ok) {
+    const W = this.w, H = this.h, N = await this.blank(), c = N.ctx, s = op.s, m = s && op.sf ? softMask(s, op.sf, W, H) : null, r0 = l.box.int(W, H), x0 = Math.min(r0.x, o.x), y0 = Math.min(r0.y, o.y), r = { x: x0, y: y0, w: Math.max(r0.x + r0.w, o.x + o.w) - x0, h: Math.max(r0.y + r0.h, o.y + o.h) - y0 };
+    if (!await bands(r, b => {
+      const q = meet(b, o);
+      if (s || !q || q.w < b.w || q.h < b.h) blit(c, l.cv, b);
+      if (q) putOut(c, o, q, s, m, this.T);
+      settled(N);
+    }, ok)) return null;
+    const K = new Tiles(r.w, r.h);
+    if (!await bands(r, b => K.each({ y: b.y - r.y, h: b.h }, (t, a, n, o) => { t.ctx.drawImage(N, r.x, r.y + a, r.w, n, 0, a - o, r.w, n); settled(t); }), ok)) return null;
+    const box = new Rect(); box.a = o.x; box.b = o.y; box.c = o.x + o.w; box.d = o.y + o.h;
+    return { cv: N, box, key: { c: K, x: r.x, y: r.y } };
   }
   load(ops, tick) { // 大量載入；期間收到的操作先排隊
     return this.chain = (this.chain || Promise.resolve()).then(async () => {
@@ -1790,7 +1726,7 @@ class Doc {
       l.ops = []; l.keys = []; l.pre = []; l.box = new Rect(); l.cv.ctx.clearRect(0, 0, this.w, this.h);
       for (let i = 0; i < q.length; i++) {
         l.ops.push(q[i]);
-        if (!q[i].u) this.run(l, q[i]);
+        if (!q[i].u) { if (q[i].k === 'fl' && this.bg2 && FILTERS[q[i].n]) { try { q[i]._out = await this.fxOut(l, q[i]); } catch { /* 改在主執行緒算 */ } if (this.gone) return; } this.run(l, q[i]); delete q[i]._out; }
         if (q.length - i <= 36 || l.ops.length % 240 === 0) this.key(l);
         done++;
         if (performance.now() - t0 > 40) {
@@ -1851,8 +1787,8 @@ class Doc {
   raw(l, r) {
     if (l.pend && !l.m.del && !l.ops.length) return l.cv;
     const ov = this.ovOf(l.id);
-    if (ov) { const x = this.L.ctx; x.clearRect(r.x, r.y, r.w, r.h); ov.draw(x, r); return this.L; }
     let hit = null;
+    if (ov) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); ov.draw(hit.ctx, r); }
     for (const a of this.active) if (a.l === l.id) {
       if (!hit) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); blit(hit.ctx, l.cv, r); }
       a.s.drawTo(hit.ctx, r);
@@ -1875,7 +1811,7 @@ class Doc {
     }
     return out;
   }
-  ovOf(id) { const o = this.over; return !o ? null : o.l === id ? o : (o.also && o.also.find(q => q.l === id)) || null; } // 預覽中的圖層；also 是一起變形的其他圖層
+  ovOf(id) { const o = this.over, l = this.layers.get(id), w = l && l.wait && l.wait.show || null; return !o ? w : o.l === id ? o : (o.also && o.also.find(q => q.l === id)) || w; } // 預覽中的圖層；also 是一起變形的其他圖層
   /* 圖層在 r 之內有內容的範圍；null 表示沒有 */
   grow(r, n) { const x = Math.max(0, r.x - n), y = Math.max(0, r.y - n); return { x, y, w: Math.min(this.w, r.x + r.w + n) - x, h: Math.min(this.h, r.y + r.h + n) - y }; }
   part(l, r, T = this.tree()) { // 有邊界效果時，內容影響的範圍會往外多 n 像素
@@ -1993,6 +1929,7 @@ class Doc {
     if (n < 3) { this.sig = null; return 0; }
     const sig = [this.bg], busy = new Set([...this.active].map(a => a.l));
     let live = false;
+    for (const l of this.layers.values()) if (l.wait && l.wait.show) busy.add(l.id);
     if (this.over) { busy.add(this.over.l); if (this.over.also) this.over.also.forEach(q => busy.add(q.l)); }
     const add = l => { sig.push(l, l.rev, l.m); if (busy.has(l.id)) live = true; if (l.mask) { sig.push(l.mask, l.mask.rev, l.mask.m); if (busy.has(l.mask.id)) live = true; } if (l.m.fo) (T.get(l.id) || []).forEach(add); };
     for (let i = 0; i < n; i++) { add(steps[i].l); steps[i].clips.forEach(add); }
@@ -2014,7 +1951,19 @@ class Doc {
     }
     blit(c, U, r);
   }
-  render() {
+  render(slow) { // slow：可以慢慢更新的部分，這一幀只做一些
+    if (!this.lazy.on) return this.draw();
+    const t = performance.now(), end = t + 10;
+    let r = false, now = t;
+    do { // 一小塊一小塊做到約 10 毫秒。每塊的成本差很多（色調補償比單純複製慢十幾倍），所以邊做邊看時間
+      const a = now;
+      this.some(!slow); r = this.draw() || r;
+      now = performance.now();
+      if (slow) this.px = clamp(this.px * clamp(5 / Math.max(.3, now - a), .25, 2), 6.6e4, 1e6);
+    } while (this.lazy.on && now + (now - t) / 3 < end);
+    return r;
+  }
+  draw() {
     for (const { s } of this.active) {
       const d = s.flush();
       this.take(s, d);
