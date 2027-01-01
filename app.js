@@ -101,7 +101,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { vm: 0, pu: { r: 200, f: 1 }, gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { tile: { z: 50, a: 0, g: 0, h: 0 }, vm: 0, pu: { r: 200, f: 1 }, gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -115,6 +115,7 @@ function loadCfg() {
   Object.assign(S.opt, c.opt);
   const U = S.opt.pu || {}; S.opt.pu = { r: num(U.r, 10, 2000, 200), f: U.f ? 1 : 0 };
   const Q = S.opt.gr || {}; S.opt.gr = { c: gradStops(Q.c) || GRADS[0][1].map(s => s.slice()), a: num(Q.a, .01, 1, 1), rv: Q.rv ? 1 : 0, rp: [1, 2].includes(Q.rp) ? Q.rp : 0 }; S.opt.grs = (Array.isArray(S.opt.grs) ? S.opt.grs : []).map(gradStops).filter(Boolean).slice(0, 24);
+  const I = S.opt.tile || {}; S.opt.tile = { z: num(I.z, 2, 400, 50), a: num(I.a, -180, 180, 0), g: Math.round(num(I.g, 0, 500, 0)), h: Math.round(num(I.h, 0, 2, 0)) };
   const G = S.opt.grid || {}; S.opt.grid = { on: G.on ? 1 : 0, sn: G.sn ? 1 : 0, s: num(G.s, 4, 2000, 100), n: Math.round(num(G.n, 1, 20, 4)) };
   if (Array.isArray(c.col) && c.col.length === 2 && c.col.every(isColor)) S.col = c.col;
   if (TOOL[c.tool]) S.tool = c.tool;
@@ -2212,13 +2213,17 @@ async function addMat(c, n) { // 存成素材；成功傳回 true
     return true;
   } catch { toast('無法儲存素材，裝置的儲存空間可能不足。'); return false; }
 }
-async function useMat(m) { // 放到目前看得到的畫面中央，接著就能調整大小與角度
-  if (doc.loading || act) return;
+async function matImg(m) { // 讀出素材原圖；讀不到或途中換了畫布就傳回 null
+  if (doc.loading || act) return null;
   if (PL) plOff();
   if (T) await endTransform(true);
   const D = doc, d = await Store.matData(m.id).catch(() => null), im = new Image();
-  try { if (!d) throw 0; im.src = d; await im.decode(); } catch { toast('讀不到這個素材。'); return; }
-  if (doc !== D || doc.loading) return;
+  try { if (!d) throw 0; im.src = d; await im.decode(); } catch { toast('讀不到這個素材。'); return null; }
+  return doc !== D || doc.loading ? null : im;
+}
+async function useMat(m) { // 放到目前看得到的畫面中央，接著就能調整大小與角度
+  const im = await matImg(m), D = doc;
+  if (!im) return;
   const k = Math.min(1, doc.w / im.width, doc.h / im.height), c = mk(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k)));
   c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(im, 0, 0, c.width, c.height);
   const r = view.getBoundingClientRect(), p = toDoc(r.width / 2, r.height / 2), at = (v, s, all) => clamp(v - s / 2, 0, all - s);

@@ -603,7 +603,36 @@ async function regMat() {
   if (ok) toast('已登錄為素材。從「編輯 → 素材」就能貼到任何畫布。');
   return ok;
 }
-let matOpen = false;
+const tileFit = (im, z, how, gap) => { // 一格的大小；排起來太大時自動縮小
+  const n = [1, 2, 4][how], f = k => [Math.max(2, Math.round(im.width * k)), Math.max(2, Math.round(im.height * k))];
+  let k = z / 100;
+  while (k > .01) { const [w, hh] = f(k); if ((w + gap) * (hh + gap) * n <= TILE_MAX && w <= 8000 && hh <= 8000) break; k *= .9; }
+  return f(k);
+};
+async function tileDlg(m) { // 把素材重複鋪滿畫面（或選擇範圍）
+  const im = await matImg(m);
+  if (!im) return;
+  const D = doc, O = S.opt.tile, sel = S.sel, v = view.getBoundingClientRect(), mid = toDoc(v.width / 2, v.height / 2).map(Math.round);
+  let ok = false, q = 0, t = layerOf(S.lay); // 預覽畫在看得見的圖層上
+  while (t && t.m.fo) t = kidsOf(t.id).filter(l => l.m.v && !l.m.aj).pop();
+  if (!t || t.m.aj || !t.m.v) t = doc.order().reverse().find(l => !l.m.fo && !l.m.aj && l.m.v);
+  const make = (l, pic, w, hh) => ({ i: 'tile', t: 0, l, k: 'im', r: [mid[0] - Math.round(w / 2), mid[1] - Math.round(hh / 2), w, hh], tl: [O.a, O.h, O.g], _im: pic, ...(sel ? { s: sel.slice(), ...(sel.f ? { sf: sel.f } : {}) } : {}) });
+  const run = () => { if (doc === D && t) preview([make(t.id, im, ...tileFit(im, O.z, O.h, O.g))]); }, later = () => { saveCfg(); cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  run();
+  dlg('鋪滿素材［' + m.n + '］', [slider('大小（%）', 2, 400, O.z, x => { O.z = x; later(); }, { log: 1 }), slider('角度', -180, 180, O.a, x => { O.a = x; later(); }), slider('間距（px）', 0, 500, O.g, x => { O.g = Math.round(x); later(); }), seg(['格狀', '交錯', '鏡射'], O.h, x => { O.h = x; later(); }), note(sel ? '只會鋪在選擇範圍裡，放在新的圖層。' : '會鋪滿整張畫布，放在新的圖層。先建立選擇範圍，就能只鋪一部分。')],
+    [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: async () => {
+      cancelAnimationFrame(q); if (doc === D) noPreview();
+      if (!ok || doc !== D || doc.loading) return;
+      const [w, hh] = tileFit(im, O.z, O.h, O.g), k = mk(Math.min(w, im.width), Math.min(hh, im.height));
+      k.ctx.imageSmoothingQuality = 'high'; k.ctx.drawImage(im, 0, 0, k.width, k.height); // 縮小後再送出，資料比較小
+      const op = make('', null, w, hh); delete op._im; op.d = k.toDataURL('image/png');
+      await loadImg(op);
+      if (doc !== D || doc.loading || !op._im) return;
+      const st = []; op.l = addLayer(m.n, st); op.i = opId(); op.t = tick();
+      commit(op, st); st.n = '鋪滿素材'; pushUndo(st);
+    } });
+}
+let matOpen = false, matHow = 0;
 async function matDlg() {
   if (!Store.db) { toast('這個瀏覽器無法使用本機儲存，不能使用素材。'); return; }
   if (matOpen) return;
@@ -614,10 +643,10 @@ async function matDlg() {
   const draw = () => {
     const q = find.value.trim().toLowerCase(), a = list.filter(m => !q || m.n.toLowerCase().includes(q));
     find.hidden = list.length < 9 && !q;
-    hint.textContent = !list.length ? '還沒有素材。在圖層上畫好圖案（或用選擇範圍圈起來），再按「登錄目前圖層」。' : !a.length ? '找不到符合的素材。' : edit ? '改好名稱後會自動儲存。' : '點一下貼到畫面中央，接著可以調整大小和角度。素材只存在這台裝置。';
+    hint.textContent = !list.length ? '還沒有素材。在圖層上畫好圖案（或用選擇範圍圈起來），再按「登錄目前圖層」。' : !a.length ? '找不到符合的素材。' : edit ? '改好名稱後會自動儲存。' : (matHow ? '點一下重複鋪滿畫面，接著可以調整大小和排列。' : '點一下貼到畫面中央，接著可以調整大小和角度。') + '素材只存在這台裝置。';
     box.replaceChildren(...a.map(m => {
       const img = h('img', { src: m.th, alt: '' });
-      if (!edit) return h('button', { type: 'button', title: m.n + '（' + m.w + ' × ' + m.h + '）', onclick: () => { close(); useMat(m); } }, img, h('span', null, m.n));
+      if (!edit) return h('button', { type: 'button', title: m.n + '（' + m.w + ' × ' + m.h + '）', onclick: () => { close(); (matHow ? tileDlg : useMat)(m); } }, img, h('span', null, m.n));
       const name = h('input', { type: 'text', value: m.n, maxLength: 40, 'aria-label': '素材名稱', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } }, onchange: () => { m.n = name.value.trim() || m.n; name.value = m.n; Store.putMat(m).catch(() => toast('無法儲存名稱。')); } });
       return h('div', null, img, name, h('button', { type: 'button', onclick: e => { const b = e.currentTarget; if (!b.dataset.y) { b.dataset.y = 1; b.textContent = '確定刪除？'; return; } Store.delMat(m.id).then(load, () => toast('無法刪除。')); } }, '刪除'));
     }));
@@ -635,7 +664,7 @@ async function matDlg() {
     }
     file.value = ''; if (n) toast('已加入 ' + n + ' 個素材。'); load();
   } });
-  const close = dlg('素材', [find, box, hint, h('div.grr', null, h('button', { type: 'button', onclick: async () => { if (await regMat()) load(); } }, '登錄目前圖層'), h('button', { type: 'button', onclick: () => file.click() }, '從圖片加入'), eb), file], [['關閉']], { side: true, nofocus: true, close: () => { matOpen = false; } });
+  const close = dlg('素材', [seg(['貼上一個', '鋪滿畫面'], matHow, i => { matHow = i; draw(); }), find, box, hint, h('div.grr', null, h('button', { type: 'button', onclick: async () => { if (await regMat()) load(); } }, '登錄目前圖層'), h('button', { type: 'button', onclick: () => file.click() }, '從圖片加入'), eb), file], [['關閉']], { side: true, nofocus: true, close: () => { matOpen = false; } });
   load();
 }
 /* 分享與匯入筆刷 */

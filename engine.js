@@ -1324,7 +1324,7 @@ class Doc {
       } else if (op.k === 't') {
         paint();
         drawText(c, op);
-      } else if (op.k === 'im') { if (op._im) { paint(); const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)); c.imageSmoothingQuality = 'high'; c.drawImage(op._im, x, y, w, h); } }
+      } else if (op.k === 'im') { if (op._im && op.tl) { paint(); tilePage(c, op, W, H); } else if (op._im) { paint(); const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)); c.imageSmoothingQuality = 'high'; c.drawImage(op._im, x, y, w, h); } }
       else if (op.k === 'mg') { // 向下合併：來源圖層此後凍結
         const s = this.layers.get(op.fr);
         if (s && s !== l) {
@@ -1359,6 +1359,7 @@ class Doc {
     try {
       if (op.k === 'f' && okSel(op.f)) return bound(op.f);
       if ((op.k === 'g' || op.k === 't' || op.k === 'clr') && op.s) return bound(op.s, pad);
+      if (op.k === 'im' && op.tl) return op.s ? bound(op.s, pad) : full;
       if (op.k === 'im') { const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)), q = new Rect(); q.add(x, y, 1); q.add(x + w, y + h, 1); return q; }
     } catch { /* 資料不完整就當成整張 */ }
     return full;
@@ -1780,6 +1781,23 @@ function drawText(c, op) {
 }
 
 /* ---------- 未信任資料檢查 ---------- */
+/* ---------- 圖案重複鋪滿整張畫布。r＝一格的位置與大小；tl＝[角度, 排列, 間距]，排列：0 格狀、1 交錯、2 左右上下鏡射 ---------- */
+const cleanTile = v => Array.isArray(v) && v.length === 3 && v.every(k => typeof k === 'number' && isFinite(k)) ? [clamp(v[0], -180, 180), clamp(Math.round(v[1]), 0, 2), clamp(Math.round(v[2]), 0, 2000)] : null;
+const TILE_MAX = 16e6;
+function tilePage(c, op, W, H) {
+  const t = cleanTile(op.tl);
+  if (!t) return;
+  const [x, y, w, h] = op.r.map(v => Math.round(num(v, -1e4, 1e4, 1))), [an, how, gap] = t, cw = w + gap, ch = h + gap, nx = how === 2 ? 2 : 1, ny = how ? 2 : 1;
+  if (w < 2 || h < 2 || cw * nx * ch * ny > TILE_MAX) return;
+  const u = mk(cw * nx, ch * ny), q = u.ctx, im = op._im; // 先排好最小的重複單位，再整片鋪上去，接縫才不會露出來
+  q.imageSmoothingQuality = 'high';
+  if (how === 2) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { q.setTransform(i ? -1 : 1, 0, 0, j ? -1 : 1, i ? cw * 2 - gap : 0, j ? ch * 2 - gap : 0); q.drawImage(im, 0, 0, w, h); }
+  else { q.drawImage(im, 0, 0, w, h); if (how) { const s = Math.round(cw / 2); q.drawImage(im, s, ch, w, h); q.drawImage(im, s - cw, ch, w, h); } }
+  q.setTransform(1, 0, 0, 1, 0, 0);
+  const p = c.createPattern(u, 'repeat'), a = an * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
+  p.setTransform(new DOMMatrix(an ? [cs, sn, -sn, cs, x, y] : [1, 0, 0, 1, x, y]));
+  c.fillStyle = p; c.fillRect(0, 0, W, H);
+}
 function cleanOp(o) {
   if (!o || typeof o !== 'object' || typeof o.i !== 'string' || typeof o.l !== 'string' || o.i.length > 60 || !/^[\w-]{1,40}$/.test(o.l) || !isFinite(o.t)) return null;
   if (o.c !== undefined && o.c !== '' && !isColor(o.c)) return null;
@@ -1793,7 +1811,7 @@ function cleanOp(o) {
       q._p = dec(String(q.p), 3); if (q._p.length < 3) return null;
       if (q.vr && !(Array.isArray(q.vr) && q.vr.length === 2 && q.vr.every(v => typeof v === 'number' && isFinite(v)) && q.vr[0] < q.vr[1])) delete q.vr;
     }
-    else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
+    else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; if (q.k === 'im' && q.tl !== undefined && !(q.tl = cleanTile(q.tl))) delete q.tl; }
     else if (q.k === 'pf' || q.k === 'ms') {
       const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);
       if (q.k === 'ms') { const g = q.mn; return ok(q.r, 4) && q.r[2] > 0 && q.r[3] > 0 && ok(g, 2) && g.every(v => Number.isInteger(v) && v >= 1 && v <= 8) && ok(q.mp, (g[0] + 1) * (g[1] + 1) * 2) ? q : null; }
