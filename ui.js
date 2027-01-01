@@ -194,6 +194,38 @@ async function roomsDlg() {
   ], [['關閉'], ['建立', () => { const s = pair(); if (!okCode(newCode(...s))) { hint(); toast('畫布尺寸不正確。'); return false; } setTimeout(() => openRoom(newCode(...s), { n: name.value.trim() || '未命名茶繪', bg: bg.value })); }, 1]], { nofocus: true });
   sz.addEventListener('change', hint); hint();
 }
+/* 變更畫布尺寸（裁切或加大）與影像解析度（整張縮放）。box：依選擇範圍裁切 [寬, 高, 位移] */
+function sizeDlg(box, scale) {
+  const W0 = doc.w, H0 = doc.h, num = (n, v, f) => h('input', { type: 'number', min: 1, max: 8000, value: v, 'aria-label': n, oninput: f });
+  let ax = 1, ay = 1; // 九宮格：原本的圖要靠在哪裡
+  const cw = num('寬', box ? box[0] : W0, () => show(0)), ch = num('高', box ? box[1] : H0, () => show(1)), pc = num('縮放比例', 100, () => show(2)), pv = h('canvas', { width: 440, height: 300 }), msg = note(''), go = () => [Math.round(+cw.value), Math.round(+ch.value)];
+  const off = () => { const [w, hh] = go(); return box ? [box[2], box[3]] : [Math.round((w - W0) * ax / 2), Math.round((hh - H0) * ay / 2)]; };
+  const ok = () => okCode('abcdefghij-' + go().join('x'));
+  const show = k => {
+    if (scale) { if (k === 0) ch.value = Math.round(cw.value * H0 / W0); else if (k === 1) cw.value = Math.round(ch.value * W0 / H0); else if (k === 2) { cw.value = Math.round(W0 * pc.value / 100); ch.value = Math.round(H0 * pc.value / 100); } if (k < 2) pc.value = Math.round(cw.value / W0 * 1000) / 10; }
+    const [w, hh] = go(), good = ok(), x = pv.getContext('2d'), [ox, oy] = scale ? [0, 0] : off(), iw = scale ? w : W0, ih = scale ? hh : H0;
+    msg.textContent = good ? (w * hh > 5e6 ? '大畫布比較吃記憶體：每個圖層約 ' + Math.round(w * hh * 4 / 1e6) + ' MB。' : '') + '會建立一張新的畫布，圖層都保留，原本的畫布不變。文字會變成一般圖案；一起畫的朋友需要重新邀請。' : '每邊至少 64，寬乘高最多 ' + MAXPX / 1e4 + ' 萬像素。';
+    x.clearRect(0, 0, 440, 300);
+    if (!(w > 0 && hh > 0)) return;
+    const L = Math.min(0, ox), U = Math.min(0, oy), z = Math.min(420 / (Math.max(w, ox + iw) - L), 280 / (Math.max(hh, oy + ih) - U)), mx = (440 - (Math.max(w, ox + iw) - L) * z) / 2 - L * z, my = (300 - (Math.max(hh, oy + ih) - U) * z) / 2 - U * z;
+    x.fillStyle = doc.bg || '#ffffff'; x.fillRect(mx, my, w * z, hh * z);
+    x.imageSmoothingQuality = 'high'; x.drawImage(doc.comp, mx + ox * z, my + oy * z, iw * z, ih * z);
+    x.fillStyle = '#17181ab0'; x.beginPath(); x.rect(0, 0, 440, 300); x.rect(mx, my, w * z, hh * z); x.fill('evenodd'); // 會被裁掉的部分變暗
+    x.strokeStyle = '#5b8fe0'; x.lineWidth = 2; x.strokeRect(mx, my, w * z, hh * z);
+  };
+  const grid = h('div.anc', { role: 'group', 'aria-label': '原本的圖放在' }, [0, 1, 2].flatMap(j => [0, 1, 2].map(i => h('button' + (i === 1 && j === 1 ? '.on' : ''), { type: 'button', 'aria-label': ['上', '中', '下'][j] + ['左', '中', '右'][i], onclick: e => { ax = i; ay = j; [...grid.children].forEach(b => b.classList.toggle('on', b === e.currentTarget)); show(); } }))));
+  const swap = h('button', { type: 'button', onclick: () => { const v = cw.value; cw.value = ch.value; ch.value = v; show(); } }, '寬高互換');
+  dlg(scale ? '變更影像解析度' : box ? '依選擇範圍裁切' : '變更畫布尺寸', [h('div.own', null, cw, '×', ch, 'px', scale ? [pc, '%'] : box ? null : swap), box || scale ? null : h('div.ancr', null, h('span', null, '原本的圖放在'), grid), pv, msg], [['取消'], ['建立新畫布', () => {
+    const [w, hh] = go();
+    if (!ok()) { toast('畫布尺寸不正確。'); return false; }
+    if (w === W0 && hh === H0 && !box) { toast('尺寸沒有改變。'); return false; }
+    const [ox, oy] = scale ? [0, 0] : off();
+    setTimeout(() => resizeCopy(w, hh, ox, oy, scale ? [w / W0, hh / H0] : [1, 1]));
+  }, 1]], { nofocus: true });
+  if (box) cw.disabled = ch.disabled = true;
+  doc.render(); // 預覽要用最新的畫面
+  show();
+}
 function inviteDlg() {
   const u = h('input', { type: 'text', value: link(), readOnly: true, onclick: e => e.target.select() });
   const manual = () => { u.select(); toast('請手動複製連結。'); };
@@ -355,7 +387,7 @@ const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); saveRuler(); 
 const snapRuler = () => { const R = S.ruler; if (!R) { toast('還沒有放尺規。'); return; } R.off = R.off ? 0 : 1; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); toast(R.off ? '尺規已暫停，可以自由畫。' : '尺規已啟用。', 1400); };
 const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg], ['匯出縮時影片…', videoDlg]],
-  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
+  '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),

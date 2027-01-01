@@ -1544,6 +1544,71 @@ async function importImage(file) {
   setTool('move'); startTransform(true);
 }
 
+/* ---------- 變更畫布尺寸：做成一張新的畫布，圖層都保留，原本的畫布不動 ---------- */
+async function resizeCopy(W, H, ox, oy, [kx, ky] = [1, 1]) { // 原本的內容放大 kx、ky 倍後，左上角放在 (ox, oy)
+  const id = newCode(W, H), src = doc, my = opened, old = room, lay = S.lay, same = kx === 1 && ky === 1, k = (kx + ky) / 2, wait = () => new Promise(r => setTimeout(r));
+  if (!okCode(id)) { toast('畫布尺寸不正確。'); return null; }
+  if (!Store.db) { toast('這個瀏覽器無法使用本機儲存，不能建立新的畫布。'); return null; }
+  if (PL) plEnd(false);
+  if (T) await endTransform(true);
+  loading('正在建立新的畫布…', 0);
+  try {
+    await wait();
+    const ls = src.order(), all = [...ls, ...ls.filter(l => l.mask).map(l => l.mask)], ops = [], metas = [], pt = s => encPoly(closed(polyOf(s).map(p => [p[0] * kx + ox, p[1] * ky + oy])));
+    if (!all.some(l => l.id === 'l1')) metas.push(['l1', cleanMeta({ n: '圖層 1', o: 1, del: 1 })]); // 每張畫布都預設有 l1
+    for (let i = 0; i < all.length; i++) {
+      const l = all[i], m = { ...l.m };
+      if (m.fr) m.fr = pt(m.fr);
+      if (m.bl) m.bl = m.bl.map(pt);
+      if (m.ef) m.ef = [clamp(Math.round(m.ef[0] * k), 1, 60), m.ef[1]];
+      if (m.tn) { m.tn = m.tn.slice(); m.tn[0] = clamp(Math.round(m.tn[0] * k * 2) / 2, 3, 60); }
+      metas.push([l.id, cleanMeta(m)]);
+      if (m.fo || m.aj) continue;
+      if (l.pend) src.build(l);
+      const b = l.box.empty ? null : l.box.int(src.w, src.h), e = same ? 0 : 2; // 只存有內容的範圍
+      let x0 = 0, y0 = 0, x1 = W, y1 = H;
+      if (!m.mo) {
+        if (!b) continue;
+        x0 = Math.max(0, Math.floor(b.x * kx + ox) - e); y0 = Math.max(0, Math.floor(b.y * ky + oy) - e); x1 = Math.min(W, Math.ceil((b.x + b.w) * kx + ox) + e); y1 = Math.min(H, Math.ceil((b.y + b.h) * ky + oy) + e);
+      }
+      if (x1 <= x0 || y1 <= y0) continue;
+      const c = mk(x1 - x0, y1 - y0), x = c.ctx;
+      x.imageSmoothingEnabled = !same; x.imageSmoothingQuality = 'high';
+      x.drawImage(l.cv, ox - x0, oy - y0, src.w * kx, src.h * ky);
+      if (m.mo) { // 蒙版：多出來的地方延續邊緣，原本隱藏的外側還是隱藏
+        const R = Math.round(ox + src.w * kx), B = Math.round(oy + src.h * ky);
+        x.imageSmoothingEnabled = false;
+        if (oy > 0) x.drawImage(c, 0, oy, W, 1, 0, 0, W, oy);
+        if (B < H) x.drawImage(c, 0, B - 1, W, 1, 0, B, W, H - B);
+        if (ox > 0) x.drawImage(c, ox, 0, 1, H, 0, 0, ox, H);
+        if (R < W) x.drawImage(c, R - 1, 0, 1, H, R, 0, W - R, H);
+      }
+      const d = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+      if (d.some(v => v >>> 24)) ops.push({ i: opId(), t: tick(), l: l.id, k: 'im', r: [x0, y0, c.width, c.height], d: c.toDataURL('image/png') });
+      loading('正在建立新的畫布…', (i + 1) / all.length);
+      await wait();
+      if (my !== opened) return null;
+    }
+    for (const [q, m] of metas) await Store.putMeta(id, 'layer/' + q, { m, r: [tick(), SESS] });
+    if (ops.length) await Store.putOps(id, ops);
+    await Store.putMeta(id, 'room', { ...old, r: [tick(), SESS] });
+    await Store.putRoom({ id, n: old.n, t: Date.now(), th: '' });
+    if (my !== opened) return null;
+    await openRoom(id);
+    if (code === id && layerOf(lay)) { S.lay = lay; layersUI(); }
+    toast('已建立 ' + W + ' × ' + H + ' 的新畫布，原本的畫布仍保留在「新增／開啟茶繪」裡。', 6000);
+    return id;
+  } catch (e) { console.warn(e); toast('無法建立新的畫布，可能是儲存空間不足。', 6000); return null; } finally { if (my === opened) loading(); }
+}
+function cropToSel() { // 依選擇範圍的外框裁切
+  if (!S.sel) { toast('請先用「選取範圍」選出要留下的部分。'); return; }
+  let [a, b, c, d] = [1e9, 1e9, -1e9, -1e9];
+  for (const s of S.sel) { const p = dec(s, 2); for (let i = 0; i + 1 < p.length; i += 2) { a = Math.min(a, p[i] / 2); b = Math.min(b, p[i + 1] / 2); c = Math.max(c, p[i] / 2); d = Math.max(d, p[i + 1] / 2); } }
+  a = clamp(Math.floor(a), 0, doc.w); b = clamp(Math.floor(b), 0, doc.h); c = clamp(Math.ceil(c), 0, doc.w); d = clamp(Math.ceil(d), 0, doc.h);
+  if (c - a < 64 || d - b < 64) { toast('選擇範圍太小，每邊至少要 64 像素。'); return; }
+  sizeDlg([c - a, d - b, -a, -b]);
+}
+
 /* ---------- 圖層命令 ---------- */
 const kidsOf = id => doc.tree().get(id) || [];
 const inside = id => { const o = []; const go = k => { for (const l of kidsOf(k)) { o.push(l); if (l.m.fo) go(l.id); } }; go(id); return o; };

@@ -146,3 +146,4 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 #kpan[data-t="1"] #wheel,#kpan[data-t="2"] #wheel{display:none}#kpan[data-t="1"] #mixc,#kpan[data-t="2"] #mixc{display:block}#kpan[data-t="2"] .mixr{display:grid}
 @media(max-width:1080px){#mixc,.mixr{width:166px}}
 .own{display:flex;gap:6px;align-items:center}.own input{width:90px}.own[hidden]{display:none}
+.dlg canvas{max-width:100%}.ancr{display:flex;gap:12px;align-items:center}.anc{display:grid;grid-template-columns:repeat(3,26px);gap:2px}.anc button{padding:0;height:26px}
