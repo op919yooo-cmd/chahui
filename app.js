@@ -53,7 +53,7 @@ const TOOLS = [
   { id: 'blend', n: '色彩混合', k: 'j', ic: 'M12 3.5c3.500 4.500 5.500 7.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-3 2-6 5.500-10.500M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5', subs: [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }, { n: '圍起來填色', rf: 'enc' }, { n: '漏塗補色', rf: 'gap' }] },
-  { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
+  { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }, { n: '漸層組', gs: 1 }, { n: '圓形・漸層組', gs: 1, rad: 1 }] },
   { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }, { n: '折線', pl: 1 }, { n: '連續曲線', pl: 2 }, { n: '多邊形', ng: 1 }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
@@ -90,11 +90,16 @@ const isBrush = id => !!TOOL[id].subs[0].b;
 /* ---------- 狀態 ---------- */
 const SESS = rid(8);
 const MYCOL = ['#f2a65a', '#e87a90', '#8fc1e8', '#a3cf7c', '#c9a0e6', '#f0d264', '#7fd1c0', '#f29ac0'];
+const GRADS = [ // 內建漸層組
+  ['晴空', [[0, '#2f74c9'], [550, '#8cc4ee'], [1000, '#eef8fd']]], ['夕陽', [[0, '#35285e'], [350, '#a8456b'], [650, '#f08a4b'], [1000, '#ffe08a']]], ['黎明', [[0, '#3d5a98'], [450, '#c79ac0'], [750, '#f9c9a8'], [1000, '#fff3d6']]], ['夜空', [[0, '#05081c'], [600, '#17305f'], [1000, '#4a6ea5']]],
+  ['海', [[0, '#bdf0ea'], [400, '#3fb5c4'], [1000, '#0a3d66']]], ['森林', [[0, '#eaf5b5'], [450, '#6fae55'], [1000, '#17402f']]], ['櫻花', [[0, '#fffafc'], [500, '#fbc8d8'], [1000, '#e58aa8']]], ['火焰', [[0, '#fff6b0'], [300, '#ffc233'], [650, '#ee5a1d'], [1000, '#5c0d0d']]],
+  ['金色', [[0, '#7a4f12'], [250, '#f2cf63'], [450, '#fff8d2'], [650, '#d9a22e'], [1000, '#6b420d']]], ['銀色', [[0, '#5b636d'], [250, '#dfe5ea'], [450, '#ffffff'], [650, '#a3adb7'], [1000, '#4b535d']]], ['彩虹', [[0, '#e8484a'], [200, '#f59a33'], [400, '#f4de46'], [600, '#4fb55e'], [800, '#3f86d8'], [1000, '#8a55c0']]], ['光芒', [[0, '#ffffffff'], [300, '#fff4c0b0'], [1000, '#ffd97000']]]
+];
 const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -106,6 +111,7 @@ function loadCfg() {
   if (!S.me.c) S.me.c = MYCOL[Math.floor(Math.random() * MYCOL.length)];
   if (!c) return;
   Object.assign(S.opt, c.opt);
+  const Q = S.opt.gr || {}; S.opt.gr = { c: gradStops(Q.c) || GRADS[0][1].map(s => s.slice()), a: num(Q.a, .01, 1, 1), rv: Q.rv ? 1 : 0, rp: [1, 2].includes(Q.rp) ? Q.rp : 0 }; S.opt.grs = (Array.isArray(S.opt.grs) ? S.opt.grs : []).map(gradStops).filter(Boolean).slice(0, 24);
   const G = S.opt.grid || {}; S.opt.grid = { on: G.on ? 1 : 0, sn: G.sn ? 1 : 0, s: num(G.s, 4, 2000, 100), n: Math.round(num(G.n, 1, 20, 4)) };
   if (Array.isArray(c.col) && c.col.length === 2 && c.col.every(isColor)) S.col = c.col;
   if (TOOL[c.tool]) S.tool = c.tool;
@@ -148,7 +154,7 @@ function mkOp(k, o) {
     const hide = '#000000';
     if (k === 'b') { const w = op.b.k === 'blur' || op.b.k === 'smudge' || op.b.k === 'liq'; if (op.b.er) { op.b = { ...op.b }; delete op.b.er; op.c = hide; } else if (!w) op.c = op.c === '' ? hide : ''; }
     else if (k === 'clr') Object.assign(op, { k: 'f', c: hide, f: [pageRect()] });
-    else if (k === 'g') { op.c = ''; delete op.c1; }
+    else if (k === 'g') { op.c = ''; delete op.c1; delete op.cs; delete op.rp; }
     else if (k === 'f' || k === 't') op.c = op.c === '' ? hide : '';
     return op;
   }
@@ -1098,6 +1104,10 @@ function plTool(d, e, mode) {
   P.push(plFix(d, P[n - 1], n && e.shiftKey));
   return { move: (p, v) => { P[n] = plFix(p, P[n - 1], n && v.shiftKey); me.dirty = true; }, end: () => { me.dirty = true; }, cancel: () => { if (PL !== me) return; P.length = n; if (n) me.dirty = true; else plOff(); } };
 }
+function gradOp() { // 漸層組：第一色、最後一色另外存一份，舊版的朋友至少看得到兩色漸層
+  const G = S.opt.gr, st = G.rv ? G.c.map(s => [1000 - s[0], s[1]]).reverse() : G.c.map(s => s.slice());
+  return { c: st[0][1].slice(0, 7), c1: st[st.length - 1][1].slice(0, 7), cs: st, ...(G.a < 1 ? { a: G.a } : {}), ...(G.rp ? { rp: G.rp } : {}) };
+}
 const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
@@ -1150,7 +1160,7 @@ const HAND = {
   },
   grad: d => {
     if (!can()) return null;
-    const s = cur(), make = q => mkOp('g', { c: color() || S.col[0], g: [...d, ...q].map(v => Math.round(v * 10) / 10), ...(s.rad ? { rad: 1 } : {}), ...(s.tr ? {} : { c1: other() }) });
+    const s = cur(), make = q => mkOp('g', { c: color() || S.col[0], g: [...d, ...q].map(v => Math.round(v * 10) / 10), ...(s.rad ? { rad: 1 } : {}), ...(s.tr ? {} : { c1: other() }), ...(s.gs ? gradOp() : {}) });
     let q = d;
     const off = () => { lasso = null; noPreview(); };
     return { move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; lasso = [d, q]; preview([make(q)]); }, end: () => { off(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) > 1) commit(make(q)); }, cancel: off };

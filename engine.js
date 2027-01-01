@@ -842,6 +842,25 @@ const BLEND_SET = new Set(BLENDS.map(b => b[0]));
 const gco = b => b === 'pass' ? 'source-over' : b;
 const opLess = (a, b) => a.t < b.t || (a.t === b.t && a.i < b.i);
 
+/* 多色漸層：[[位置 0～1000, '#rrggbb' 或 '#rrggbbaa']…]，由小到大；格式不對傳回 null */
+function gradStops(a) {
+  if (!Array.isArray(a) || a.length < 2 || a.length > 16 || !a.every(s => Array.isArray(s) && typeof s[0] === 'number' && isFinite(s[0]) && typeof s[1] === 'string' && /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(s[1]))) return null;
+  return a.map(s => [clamp(Math.round(s[0]), 0, 1000), s[1]]).sort((p, q) => p[0] - q[0]);
+}
+/* 依起點、終點建立漸層。rp：1 重複、2 折返，會延伸到蓋住整張畫布 */
+function makeGrad(c, [x0, y0, x1, y1], rad, st, rp, W, H) {
+  let dx = x1 - x0, dy = y1 - y0, L = Math.max(.1, Math.hypot(dx, dy));
+  if (rp && L < 8) { dx = L > .1 ? dx * 8 / L : 8; dy = L > .1 ? dy * 8 / L : 0; L = 8; } // 重複時每段至少 8 像素
+  let a = 0, b = 1;
+  if (rp) {
+    const at = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => rad ? Math.hypot(x - x0, y - y0) / L : ((x - x0) * dx + (y - y0) * dy) / (L * L));
+    a = rad ? 0 : Math.min(0, Math.floor(Math.min(...at))); b = Math.max(1, Math.ceil(Math.max(...at)));
+    if (b - a > 2000) { a = Math.max(a, -1000); b = Math.min(b, 1000); } // 起點離畫布很遠時不無限重複
+  }
+  const g = rad ? c.createRadialGradient(x0, y0, 0, x0, y0, L * b) : c.createLinearGradient(x0 + dx * a, y0 + dy * a, x0 + dx * b, y0 + dy * b), n = b - a;
+  for (let i = 0; i < n; i++) for (const s of rp === 2 && (i + a) & 1 ? st.map(s => [1000 - s[0], s[1]]).reverse() : st) g.addColorStop(Math.min(1, (i + s[0] / 1000) / n), s[1]);
+  return g;
+}
 class Layer {
   constructor(doc, id) { this.doc = doc; this.id = id; this.cv = mk(doc.w, doc.h); this.ops = []; this.keys = []; this.pre = []; this.m = null; this.rev = 0; this.box = new Rect(); }
 }
@@ -917,10 +936,12 @@ class Doc {
       else if (op.k === 'g') {
         paint();
         const [x0, y0, x1, y1] = op.g.map(v => num(v, -1e5, 1e5, 0));
+        const cs = gradStops(op.cs);
+        if (cs) { c.fillStyle = makeGrad(c, [x0, y0, x1, y1], op.rad, cs, op.rp === 1 || op.rp === 2 ? op.rp : 0, W, H); c.fillRect(0, 0, W, H); } else {
         const g = op.rad ? c.createRadialGradient(x0, y0, 0, x0, y0, Math.max(.1, Math.hypot(x1 - x0, y1 - y0))) : c.createLinearGradient(x0, y0, x1, y1);
         const c0 = isColor(op.c) ? op.c : '#000000', c1 = isColor(op.c1) ? op.c1 : c0 + '00';
         g.addColorStop(0, c0); g.addColorStop(1, c1);
-        c.fillStyle = g; c.fillRect(0, 0, W, H);
+        c.fillStyle = g; c.fillRect(0, 0, W, H); }
       } else if (op.k === 'xf') {
         const t = this.tmp(), x = t.ctx;
         x.save(); if (op.s) x.clip(selPath(op.s), 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore();

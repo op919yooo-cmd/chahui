@@ -611,6 +611,59 @@ function detailDlg() {
   dlg('輔助工具詳細［' + s.n + '］', [pv, box], [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => { if (!ok) Object.assign(s, JSON.parse(back)); saveCfg(); if (S.tool === id) setTool(id); } });
 }
 const prevLater = debounce(subsUI, 350);
+/* 漸層組：拖曳色標、點空白處新增 */
+const gradCss = c => 'linear-gradient(90deg,' + c.map(s => s[1] + ' ' + s[0] / 10 + '%').join() + '),repeating-conic-gradient(#888 0 25%,#ccc 0 50%) 0 0/10px 10px';
+function gradAt(c, p) { // 某個位置的顏色
+  let i = c.findIndex(s => s[0] >= p);
+  if (i < 0) return c[c.length - 1][1];
+  if (!i) return c[0][1];
+  const [a, x] = c[i - 1], [b, y] = c[i], t = b > a ? (p - a) / (b - a) : 1, v = (s, k) => s.length > 1 + k * 2 ? parseInt(s.slice(1 + k * 2, 3 + k * 2), 16) : 255;
+  return '#' + [0, 1, 2, 3].map(k => Math.round(v(x, k) + (v(y, k) - v(x, k)) * t).toString(16).padStart(2, '0')).join('');
+}
+let gradSel = 0;
+function gradCtl() {
+  const G = S.opt.gr, bar = h('div.grb', { 'aria-label': '漸層顏色' }), box = h('div.grs'), ed = h('div.gre');
+  const alpha = s => s[1].length > 7 ? parseInt(s[1].slice(7), 16) / 255 : 1, hx = a => a >= 1 ? '' : Math.round(a * 255).toString(16).padStart(2, '0');
+  const draw = () => {
+    bar.style.background = gradCss(G.c);
+    bar.replaceChildren(...G.c.map((s, i) => h('i' + (i === gradSel ? '.on' : ''), { style: { left: s[0] / 10 + '%', background: s[1].slice(0, 7) } })));
+  };
+  const edit = () => {
+    gradSel = clamp(gradSel, 0, G.c.length - 1);
+    const s = G.c[gradSel], put = () => { draw(); saveCfg(); };
+    const inp = h('input', { type: 'color', value: s[1].slice(0, 7), 'aria-label': '色標顏色', oninput: e => { s[1] = e.target.value + hx(alpha(s)); put(); } });
+    ed.replaceChildren(h('div.grr', null, inp, h('button', { type: 'button', onclick: () => { s[1] = (color() || S.col[0]) + hx(alpha(s)); put(); edit(); } }, '用描繪色'), h('button', { type: 'button', disabled: G.c.length < 3, onclick: () => { G.c.splice(gradSel, 1); put(); edit(); } }, '刪除')),
+      slider('色標透明度', 0, 100, Math.round(alpha(s) * 100), v => { s[1] = s[1].slice(0, 7) + hx(v / 100); put(); }));
+    draw();
+  };
+  const use = c => { G.c = c.map(s => s.slice()); gradSel = 0; saveCfg(); edit(); };
+  const sets = () => box.replaceChildren(...GRADS.map(([n, c]) => h('button', { type: 'button', title: n, 'aria-label': n, style: { background: gradCss(c) }, onclick: () => use(c) })),
+    ...S.opt.grs.map((c, i) => h('button', { type: 'button', title: '自訂 ' + (i + 1), 'aria-label': '自訂漸層 ' + (i + 1), style: { background: gradCss(c) }, onclick: () => use(c) })));
+  const pos = e => { const r = bar.getBoundingClientRect(); return clamp(Math.round((e.clientX - r.left) / r.width * 1000), 0, 1000); };
+  let held = null;
+  bar.onpointerdown = e => {
+    e.preventDefault();
+    const p = pos(e), w = bar.getBoundingClientRect().width;
+    let k = -1, d = e.pointerType === 'touch' ? 16 : 9;
+    G.c.forEach((s, i) => { const q = Math.abs(s[0] - p) * w / 1000; if (q < d || (q === d && i === gradSel)) { d = q; k = i; } });
+    if (k < 0) {
+      if (G.c.length >= 16) { toast('最多 16 個色標。'); return; }
+      const c = gradAt(G.c, p), s = [p, c.endsWith('ff') && c.length > 7 ? c.slice(0, 7) : c];
+      G.c.push(s); G.c.sort((a, b) => a[0] - b[0]); k = G.c.indexOf(s);
+    }
+    gradSel = k; held = G.c[k];
+    try { bar.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+    edit(); saveCfg();
+  };
+  bar.onpointermove = e => { if (!held) return; held[0] = pos(e); G.c.sort((a, b) => a[0] - b[0]); gradSel = G.c.indexOf(held); draw(); };
+  bar.onpointerup = bar.onpointercancel = () => { if (!held) return; held = null; edit(); saveCfg(); };
+  sets(); edit();
+  const mine = () => S.opt.grs.findIndex(c => JSON.stringify(c) === JSON.stringify(G.c));
+  return [box, bar, ed, h('div.grr', null,
+    h('button', { type: 'button', onclick: () => { if (mine() >= 0) { toast('這組漸層已經存過了。'); return; } if (S.opt.grs.length >= 24) { toast('最多存 24 組，請先刪除用不到的。'); return; } S.opt.grs.push(G.c.map(s => s.slice())); saveCfg(); sets(); toast('已存成自訂漸層。', 1600); } }, '儲存這組'),
+    h('button', { type: 'button', onclick: () => { const i = mine(); if (i < 0) { toast('請先點選要刪除的自訂漸層。'); return; } S.opt.grs.splice(i, 1); saveCfg(); sets(); } }, '刪除自訂')),
+  seg(['不重複', '重複', '折返'], G.rp, v => { G.rp = v; saveCfg(); }), check('反轉方向', G.rv, v => { G.rv = v ? 1 : 0; saveCfg(); }), slider('不透明度', 1, 100, G.a * 100, v => { G.a = v / 100; saveCfg(); }), note('點漸層條新增顏色，左右拖曳色標可以移動。')];
+}
 function propsUI() {
   const t = S.tool, s = cur(), O = S.opt, out = [], sv = f => v => { f(v); saveCfg(); };
   $('#ppan header').firstChild.textContent = '工具屬性［' + s.n + '］';
@@ -657,6 +710,7 @@ function propsUI() {
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
   } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; if (PL) PL.dirty = true; }))); if (S.sub.fig === 1) out.push(slider('圓角', 0, 100, f.rd || 0, sv(v => { f.rd = v; }))); if (s.ng) out.push(slider('邊數', 3, 20, f.ng || 6, sv(v => { f.ng = v; })), note('拖曳出大小，按住 Shift 就是正多邊形。')); if (!S.sub.fig || s.pl) out.push(slider('起筆', 0, 400, f.ti || 0, sv(v => { f.ti = v; if (PL) PL.dirty = true; })), slider('收筆', 0, 400, f.to || 0, sv(v => { f.to = v; if (PL) PL.dirty = true; }))); if (s.pl) out.push(note('點一下加一個節點，拖曳節點可以移動。點綠色的第一點會閉合，再點一次最後一點（或按 Enter）就完成。' + (s.pl === 2 ? '點中間的節點可以切換成尖角。' : ''))); }
+  if (t === 'grad' && s.gs) out.push(...gradCtl());
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字，會放在新的圖層。點放好的文字可以重新編輯，拖曳可以移動。'));
   if (t === 'ruler') {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
