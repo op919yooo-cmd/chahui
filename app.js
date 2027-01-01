@@ -54,7 +54,7 @@ const TOOLS = [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }, { n: '圍起來填色', rf: 'enc' }, { n: '漏塗補色', rf: 'gap' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
-  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }, { n: '折線', pl: 1 }, { n: '連續曲線', pl: 2 }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }, { n: '折線', pl: 1 }, { n: '連續曲線', pl: 2 }, { n: '多邊形', ng: 1 }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
@@ -513,12 +513,14 @@ function drawOver(now) {
     c.moveTo(...q[1]); c.lineTo(...q[8]); c.stroke();
     q.forEach((p, i) => { c.fillStyle = i === 8 ? '#9dbb6a' : '#fff'; c.beginPath(); if (i === 8) c.arc(p[0], p[1], 7, 0, 7); else c.rect(p[0] - 5, p[1] - 5, 10, 10); c.fill(); c.stroke(); });
   }
-  if (hover && tipSize() && !space) {
+  const tip = act && act.pin || hover;
+  if (tip && tipSize() && !space) {
     const r = Math.max(1.5, tipSize() * S.v.z / 2);
     c.lineWidth = 1;
-    for (const [d, s] of [[0, '#ffffffcc'], [1, '#000000aa']]) { c.beginPath(); c.arc(...hover, r + d, 0, 7); c.strokeStyle = s; c.stroke(); }
+    for (const [d, s] of [[0, '#ffffffcc'], [1, '#000000aa']]) { c.beginPath(); c.arc(...tip, r + d, 0, 7); c.strokeStyle = s; c.stroke(); }
   }
   c.font = '600 12px "Noto Sans TC","Microsoft JhengHei UI",sans-serif'; c.textBaseline = 'middle';
+  if (act && act.pin) { const t = tipSize() + ' px', w = c.measureText(t).width + 14, x = clamp(tip[0] - w / 2, 4, viewW - w - 4), y = clamp(tip[1] - 11, 4, viewH - 26); c.fillStyle = '#17181ad0'; c.fillRect(x, y, w, 22); c.fillStyle = '#fff'; c.fillText(t, x + 7, y + 11); }
   for (const p of peers.values()) {
     if (p.x === null || p.x === undefined || p.y === null) continue;
     const [x, y] = toScreen(p.x, p.y), w = c.measureText(p.n).width + 10;
@@ -578,6 +580,7 @@ view.addEventListener('pointerdown', e => {
     try { act = paint(d, e); } finally { S.tool = t; }
     if (act) act.er = true;
   } else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
+  else if (e.button === 0 && e.ctrlKey && e.altKey && !e.shiftKey && tipSize()) act = dragSize(p);
   else if (e.button === 2 || (e.altKey && isBrush(S.tool))) act = pick(d);
   else if (e.ctrlKey && e.shiftKey) act = pickLayer(d);
   else if (e.ctrlKey && isBrush(S.tool)) act = moveLayer(d);
@@ -634,6 +637,10 @@ function moveGest() {
 }
 function endGest() { const g = gest; gest = null; if (g.mv < 12 && performance.now() - g.t < 350) { if (g.n === 2) undo(); else redo(); } }
 
+function dragSize(p) { // Ctrl+Alt+拖曳：往右變大、往左變小，圓圈停在原地方便比對
+  const z = tipSize(), set = v => { setSize(v); ovDirty = true; };
+  return { pin: p, move: (_, __, s) => set(z + (s[0] - p[0]) * 2 / S.v.z), end: () => { propsUI(); saveCfg(); }, cancel: () => { set(z); propsUI(); } };
+}
 const pan = p => ({ move: (_, __, s) => { const a = toDoc(...p), b = toDoc(...s); p = s; setView({ x: S.v.x + a[0] - b[0], y: S.v.y + a[1] - b[1] }); } });
 const spin = p => { const an = q => Math.atan2(q[1] - viewH / 2, q[0] - viewW / 2); return { move: (_, __, s) => { rotAt(an(s) - an(p)); p = s; } }; };
 function pick(d) {
@@ -835,6 +842,12 @@ const noPreview = () => { doc.over = null; doc.touch(); };
 const ellipse = (x, y, a, b) => { const n = clamp(Math.round((a + b) / 2), 24, 160); return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * Math.PI * 2; return [x + Math.cos(t) * a, y + Math.sin(t) * b]; }); };
 const ortho = (a, b) => { const r = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 12)) * Math.PI / 12, L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + Math.cos(r) * L, a[1] + Math.sin(r) * L]; };
 const square = (a, b) => { const w = b[0] - a[0], v = b[1] - a[1], m = Math.max(Math.abs(w), Math.abs(v)); return [a[0] + (w < 0 ? -m : m), a[1] + (v < 0 ? -m : m)]; };
+const roundBox = (a, b, k) => { // 圓角長方形，k：0～1，1 是最圓
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]), r = Math.min(x1 - x0, y1 - y0) / 2 * k, n = clamp(Math.ceil(r * .4), 3, 40), o = [];
+  [[x1 - r, y0 + r, -1], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, 1], [x0 + r, y0 + r, 2]].forEach(([x, y, s]) => { for (let i = 0; i <= n; i++) { const t = (s + i / n) * Math.PI / 2; o.push([x + Math.cos(t) * r, y + Math.sin(t) * r]); } });
+  return closed(o);
+};
+const nPoly = (a, b, n) => closed(Array.from({ length: n }, (_, i) => { const t = i / n * Math.PI * 2 - Math.PI / 2; return [(a[0] + b[0]) / 2 + Math.cos(t) * Math.abs(b[0] - a[0]) / 2, (a[1] + b[1]) / 2 + Math.sin(t) * Math.abs(b[1] - a[1]) / 2]; }));
 const boxPoly = (a, b, round) => round ? ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2) : [a, [b[0], a[1]], b, [a[0], b[1]], a];
 const encPoly = p => enc(p.flatMap(q => [Math.round(q[0] * 2), Math.round(q[1] * 2)]), 2);
 const pageRect = () => encPoly([[0, 0], [doc.w, 0], [doc.w, doc.h], [0, doc.h], [0, 0]]);
@@ -1144,12 +1157,13 @@ const HAND = {
   },
   fig: (d, ev) => {
     if (cur().pl) return plTool(d, ev);
-    if (S.sub.fig > 6) return (S.sub.fig === 7 ? balloonTool : tailTool)(d);
-    if (S.sub.fig > 4) return panelTool(d, S.sub.fig === 6);
+    const ng = cur().ng;
+    if (!ng && S.sub.fig > 6) return (S.sub.fig === 7 ? balloonTool : tailTool)(d);
+    if (!ng && S.sub.fig > 4) return panelTool(d, S.sub.fig === 6);
     if (!can()) return null;
-    const i = S.sub.fig || 0, pen = S.opt.fig, seed = Math.floor(Math.random() * 1e9), make = q => {
+    const i = ng ? 1 : S.sub.fig || 0, pen = S.opt.fig, seed = Math.floor(Math.random() * 1e9), make = q => {
       if (i > 2) return [mkOp('f', { c: color(), a: pen.a, f: (i === 3 ? focusLines : flowLines)(d, q, seed) })];
-      const poly = i ? boxPoly(d, q, i === 2) : [d, q], o = [];
+      const poly = ng ? nPoly(d, q, clamp(Math.round(pen.ng || 6), 3, 20)) : i === 1 && pen.rd && Math.abs(q[0] - d[0]) > 1 && Math.abs(q[1] - d[1]) > 1 ? roundBox(d, q, clamp(pen.rd / 100, 0, 1)) : i ? boxPoly(d, q, i === 2) : [d, q], o = [];
       if (i && S.opt.fm) o.push(mkOp('f', { c: S.opt.fm === 2 ? other() : color(), a: pen.a, f: [encPoly(poly)] }));
       if (!i || S.opt.fm !== 1) o.push(mkOp('b', { b: slimBrush({ k: 'pen', sz: pen.sz, ps: 0 }), c: color(), a: pen.a, sh: 1, p: enc(poly.flatMap(p => q4([p[0], p[1], 1])), 3), ...sym() }));
       if (!i && (pen.ti || pen.to)) return [lineOp(poly, false)];

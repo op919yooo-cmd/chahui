@@ -257,7 +257,7 @@ function renameDlg(id) {
   n.select();
 }
 function keysDlg() {
-  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['Shift + G / H', '吸附格線 / 顯示格線'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Shift + L', '暫停或啟用尺規'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
+  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['Ctrl + Alt + 拖曳', '往右變大、往左變小，直接看著圓圈調整筆刷大小'], ['Shift + G / H', '吸附格線 / 顯示格線'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['Shift + L', '暫停或啟用尺規'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
@@ -638,7 +638,7 @@ function propsUI() {
   if (t === 'fill' && ['all', 'cur', 'ref'].includes(s.rf) && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
   else if (t === 'sel' || t === 'wand') { out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; }))); if (s.pl) out.push(note('點一下加一個節點，點綠色的第一點（或按 Enter）就完成選取。')); }
-  if (t === 'fig' && !s.pl && S.sub.fig > 6) {
+  if (t === 'fig' && !s.pl && !s.ng && S.sub.fig > 6) {
     const B = O.bl;
     if (S.sub.fig === 7) out.push(seg(['橢圓', '圓角', '爆炸', '雲朵'], B.s, sv(v => { B.s = v; })));
     else {
@@ -647,16 +647,16 @@ function propsUI() {
     }
     out.push(slider('框線粗細', 0, 30, B.b, sv(v => { B.b = v; })));
     out.push(note(S.sub.fig === 7 ? '拖曳出對話框，會放在新的圖層。接著用「文字」工具輸入，文字也會自動放在新的圖層。' : '從對話框裡面拖曳到說話的人，就會接上尾巴。'));
-  } else if (t === 'fig' && !s.pl && S.sub.fig > 4) {
+  } else if (t === 'fig' && !s.pl && !s.ng && S.sub.fig > 4) {
     const P = O.pn;
     out.push(slider('框線粗細', 0, 40, P.b, sv(v => { P.b = v; })));
     if (S.sub.fig === 6) out.push(slider('格子間隔', 0, 120, P.g, sv(v => { P.g = v; })));
     out.push(note(S.sub.fig === 5 ? '拖曳出一格。畫在格子的圖層裡，超出框線的部分會自動隱藏。' : '在格子上拖曳一條線，就會切成兩格。按住 Shift 可以切得水平或垂直，原本的內容留在較大的那格。'));
-  } else if (t === 'fig' && !s.pl && S.sub.fig > 2) {
+  } else if (t === 'fig' && !s.pl && !s.ng && S.sub.fig > 2) {
     const L = O.ln;
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
-  } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; if (PL) PL.dirty = true; }))); if (!S.sub.fig || s.pl) out.push(slider('起筆', 0, 400, f.ti || 0, sv(v => { f.ti = v; if (PL) PL.dirty = true; })), slider('收筆', 0, 400, f.to || 0, sv(v => { f.to = v; if (PL) PL.dirty = true; }))); if (s.pl) out.push(note('點一下加一個節點，拖曳節點可以移動。點綠色的第一點會閉合，再點一次最後一點（或按 Enter）就完成。' + (s.pl === 2 ? '點中間的節點可以切換成尖角。' : ''))); }
+  } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; if (PL) PL.dirty = true; }))); if (S.sub.fig === 1) out.push(slider('圓角', 0, 100, f.rd || 0, sv(v => { f.rd = v; }))); if (s.ng) out.push(slider('邊數', 3, 20, f.ng || 6, sv(v => { f.ng = v; })), note('拖曳出大小，按住 Shift 就是正多邊形。')); if (!S.sub.fig || s.pl) out.push(slider('起筆', 0, 400, f.ti || 0, sv(v => { f.ti = v; if (PL) PL.dirty = true; })), slider('收筆', 0, 400, f.to || 0, sv(v => { f.to = v; if (PL) PL.dirty = true; }))); if (s.pl) out.push(note('點一下加一個節點，拖曳節點可以移動。點綠色的第一點會閉合，再點一次最後一點（或按 Enter）就完成。' + (s.pl === 2 ? '點中間的節點可以切換成尖角。' : ''))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字，會放在新的圖層。點放好的文字可以重新編輯，拖曳可以移動。'));
   if (t === 'ruler') {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
@@ -677,7 +677,8 @@ function sizesUI() {
   $('#zpan').hidden = !s.b;
   if (s.b) $('#zpan .sizes').replaceChildren(...SIZES.map(z => { const d = clamp(z / 2, 2, 22) + 'px'; return h('button' + (Math.abs(s.b.sz - z) < .3 ? '.on' : ''), { onclick: () => { s.b.sz = z; propsUI(); saveCfg(); ovDirty = true; } }, h('i', { style: { width: d, height: d } }), String(z)); }));
 }
-function sizeStep(d) { const s = cur(), z = tipSize(); if (!z) return; const v = clamp(Math.round((d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)) * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt[penKey()] = v; propsUI(); saveCfg(); ovDirty = true; }
+function setSize(v) { const s = cur(); v = clamp(Math.round(v * 10) / 10, 1, 800); if (s.b) s.b.sz = v; else S.opt[penKey()] = v; }
+function sizeStep(d) { const z = tipSize(); if (!z) return; setSize(d > 0 ? Math.max(z + 1, z * 1.12) : Math.min(z - 1, z / 1.12)); propsUI(); saveCfg(); ovDirty = true; }
 
 /* ---------- 顏色 ---------- */
 let hsv = [0, 0, 0], hc = [];
