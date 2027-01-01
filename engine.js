@@ -1003,9 +1003,9 @@ class Stroke {
   flush() { this.ink(); const d = this.dirty; if (this.org && !d.empty) this.warp(d.int(this.W.width, this.W.height)); this.all.join(d); this.span.or(this.cells); const r = new Rect().join(d); d.reset(); return r; }
   free() {
     this.W.ctx.restore();
-    const D = this.doc, r = new Rect().join(this.all).join(this.dirty); // 只清畫過的格子
+    const D = this.doc; // 只清畫過的格子。不能再用外框裁小：筆尖轉動時四角會超出外框，沒清掉就會混進之後的筆劃
     this.span.or(this.cells);
-    const rs = r.empty ? [] : this.span.runs(r.int(D.w, D.h)).map(q => D.grow(q, 2));
+    const rs = this.span.runs({ x: 0, y: 0, w: D.w, h: D.h }).map(q => D.grow(q, 2));
     if (this.fog) { for (const q of rs) for (let y = q.y; y < q.y + q.h; y++) this.fog.fill(0, y * D.w + q.x, y * D.w + q.x + q.w); if (D.fogs.length < 2) D.fogs.push(this.fog); this.fog = null; }
     D.release(this.W, this.direct ? undefined : rs);
   }
