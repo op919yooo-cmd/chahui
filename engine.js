@@ -525,7 +525,7 @@ class Stroke {
     this.dirty = new Rect(); this.all = new Rect();
     this.cells = new Cells(this.W.width, this.W.height); this.span = new Cells(this.W.width, this.W.height); // 還沒更新到畫面的格子、這一筆碰過的所有格子
     this.all.cells = this.span;
-    this.car = null;
+    this.car = null; this.pend = null;
     if (this.direct) this.W.ctx.drawImage(src, 0, 0);
     this.prep(this.W.ctx);
   }
@@ -553,10 +553,12 @@ class Stroke {
     const tail = this.tail || (this.tail = new Cells(W0.width, W0.height));
     const { W, f, m, l, q, n, len, gap, ang, begun, car, pv, total, dirty, cells } = this, a = this.R.a, K = this.near = new Rect(), e = b.k === 'stamp' || b.k === 'mix' ? b.sz * (.8 + b.sc) + 4 : b.sz / 2 + 4;
     for (const c of [m, l, p, q]) for (const t of this.mats || [[1, 0, 0, 1, 0, 0]]) K.add(t[0] * c[0] + t[2] * c[1] + t[4], t[1] * c[0] + t[3] * c[1] + t[5], e);
+    this.ink();
     const V = this.doc.V || (this.doc.V = mk(W.width, W.height)), x = V.ctx, r = this.K = K.int(W.width, W.height);
     x.clearRect(r.x, r.y, r.w, r.h); blit(x, W, r); this.prep(x);
     this.W = V; this.dirty = new Rect(); this.cells = tail;
     if (n > 1 || Math.hypot(p[0] - l[0], p[1] - l[1]) > .25) { this.add(...p); this.end(); } else if (!b.ti) this.end();
+    this.ink();
     Object.assign(this, { W, f, m, l, q, n, len, gap, ang, begun, car, pv, total, dirty, cells }); this.R.a = a;
     x.restore();
     this.doc.cells.or(tail);
@@ -607,17 +609,15 @@ class Stroke {
     if (d < 1e-6) { this.q = [x, y, p]; return; }
     this.ang = Math.atan2(y - q[1], x - q[0]);
     if (this.b.k === 'pen') {
-      const w = Math.max(.35, (this.size(q[2], this.len) + this.size(p, this.len + d)) / 2), c = this.W.ctx;
-      let x0 = q[0], y0 = q[1], x1 = x, y1 = y;
+      const ra = Math.max(.175, this.size(q[2], this.len) / 2), rb = Math.max(.175, this.size(p, this.len + d) / 2), w = Math.max(ra, rb) * 2;
+      let x0 = q[0], y0 = q[1], x1 = x, y1 = y, r0 = ra, r1 = rb;
       if (this.vr) {
         const a = Math.max(0, (this.vr[0] - this.len) / d), b = Math.min(1, (this.vr[1] - this.len) / d);
         if (a >= b) { this.len += d; this.q = [x, y, p]; return; }
-        if (b < 1) { x1 = x0 + (x - x0) * b; y1 = y0 + (y - y0) * b; }
-        if (a > 0) { x0 += (x - q[0]) * a; y0 += (y - q[1]) * a; }
+        if (b < 1) { x1 = x0 + (x - x0) * b; y1 = y0 + (y - y0) * b; r1 = ra + (rb - ra) * b; }
+        if (a > 0) { x0 += (x - q[0]) * a; y0 += (y - q[1]) * a; r0 = ra + (rb - ra) * a; }
       }
-      c.lineWidth = w;
-      const seg = () => { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); };
-      if (this.mats) { for (const m of this.mats) { c.setTransform(...m); seg(); } c.setTransform(1, 0, 0, 1, 0, 0); } else seg();
+      this.cover(x0, y0, r0, x1, y1, r1);
       this.mark(q[0], q[1], w); if (d > 8) for (let i = 1, k = Math.ceil(d / 64); i < k; i++) this.mark(q[0] + (x - q[0]) * i / k, q[1] + (y - q[1]) * i / k, w + 64); this.mark(x, y, w);
     } else {
       if (!this.begun) { this.begun = true; this.dot(q[0], q[1], q[2]); this.gap = this.step(q[2], 0); }
@@ -632,13 +632,76 @@ class Stroke {
     this.len += d;
     this.q = [x, y, p];
   }
+  /* 硬邊筆的一小段：先記著，要用到 W 之前再由 ink() 一次算好（大筆刷才不用每 2px 就讀寫一次畫布） */
+  cover(x0, y0, r0, x1, y1, r1) {
+    const P = this.pend || (this.pend = []), ms = this.mats, e = Math.max(r0, r1) + 2;
+    for (let i = 0, n = ms ? ms.length : 1; i < n; i++) {
+      const m = ms && ms[i], a = m ? m[0] * x0 + m[2] * y0 + m[4] : x0, b = m ? m[1] * x0 + m[3] * y0 + m[5] : y0, c = m ? m[0] * x1 + m[2] * y1 + m[4] : x1, d = m ? m[1] * x1 + m[3] * y1 + m[5] : y1;
+      const l = Math.min(a, c) - e, t = Math.min(b, d) - e, r = Math.max(a, c) + e, u = Math.max(b, d) + e;
+      let g = P[i];
+      if (g && (Math.max(g.r, r) - Math.min(g.l, l)) * (Math.max(g.u, u) - Math.min(g.t, t)) > 3e4 + 3 * (r - l) * (u - t)) { this.fillSegs(g); g = null; }
+      if (!g) g = P[i] = { s: [], l, t, r, u };
+      g.s.push(a, b, r0, c, d, r1); g.l = Math.min(g.l, l); g.t = Math.min(g.t, t); g.r = Math.max(g.r, r); g.u = Math.max(g.u, u);
+    }
+  }
+  ink() { if (this.pend) { for (const g of this.pend) this.fillSegs(g); this.pend = null; } }
+  /* 每個像素的覆蓋率由它到線段的距離算出，同一筆內取最大值：重疊再多次，邊緣也不會變硬 */
+  fillSegs(g) {
+    const c = this.W.ctx, X = Math.max(0, Math.floor(g.l)), Y = Math.max(0, Math.floor(g.t)), w = Math.min(this.W.width, Math.ceil(g.r)) - X, h = Math.min(this.W.height, Math.ceil(g.u)) - Y;
+    if (w <= 0 || h <= 0) return;
+    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0;
+    const A = new Int32Array(h), B = new Int32Array(h); // 每一列已經填滿的範圍，後面的線段可以跳過
+    let lo, hi;
+    for (let k = 0; k < s.length; k += 6) {
+      const x0 = s[k] - X, y0 = s[k + 1] - Y, r0 = s[k + 2], dx = s[k + 3] - s[k], dy = s[k + 4] - s[k + 1], dr = s[k + 5] - r0, L = Math.hypot(dx, dy), ux = L ? dx / L : 0, uy = L ? dy / L : 0;
+      const R = Math.max(r0, r0 + dr) + .5, I = Math.min(r0, r0 + dr) - .5;
+      const span = (v, q) => { // 這一列上，離線段 q 以內的範圍（兩端的圓和中間的長方形）
+        lo = Infinity; hi = -Infinity;
+        let z = q * q - v * v;
+        if (z >= 0) { z = Math.sqrt(z); lo = x0 - z; hi = x0 + z; }
+        if (!L) return;
+        z = q * q - (v - dy) * (v - dy);
+        if (z >= 0) { z = Math.sqrt(z); lo = Math.min(lo, x0 + dx - z); hi = Math.max(hi, x0 + dx + z); }
+        let a = -Infinity, b = Infinity;
+        if (Math.abs(ux) > 1e-9) { const m = -v * uy / ux, n = (L - v * uy) / ux; a = Math.min(m, n); b = Math.max(m, n); } else if (v * uy < 0 || v * uy > L) return;
+        if (Math.abs(uy) > 1e-9) { const m = v * ux / uy, n = q / Math.abs(uy); a = Math.max(a, m - n); b = Math.min(b, m + n); } else if (Math.abs(v) > q) return;
+        if (a <= b) { lo = Math.min(lo, x0 + a); hi = Math.max(hi, x0 + b); }
+      };
+      const put = (a, b, v, i) => {
+        for (let x = a; x < b; x++) {
+          const p = x + .5 - x0;
+          let t = L ? (p * ux + v * uy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const e = p - t * dx, f = v - t * dy, q = Math.sqrt(e * e + f * f), r = r0 + dr * t, n = ((Math.min(q + .5, r) - Math.max(q - .5, -r)) * 255 + .5) | 0;
+          if (n > o[i + x] >>> 24) o[i + x] = (col | (n > 255 ? 255 : n) << 24) >>> 0;
+        }
+      };
+      for (let y = Math.max(0, Math.floor(Math.min(y0, y0 + dy) - R)), E = Math.min(h, Math.ceil(Math.max(y0, y0 + dy) + R) + 1); y < E; y++) {
+        const v = y + .5 - y0, i = y * w;
+        span(v, R);
+        if (lo > hi) continue;
+        const a = clamp(Math.ceil(lo - .5), 0, w), b = clamp(Math.floor(hi - .5) + 1, 0, w);
+        if (I > 0) span(v, I); else lo = Infinity;
+        const p = A[y], q = B[y];
+        let m = b, n = b;
+        if (lo <= hi && lo !== Infinity) { m = clamp(Math.ceil(lo - .5), a, b); n = clamp(Math.floor(hi - .5) + 1, m, b); }
+        if (m > p && m < q) put(a, Math.min(m, p), v, i); else if (a < p || a >= q) put(a, m, v, i); else put(Math.max(a, q), m, v, i);
+        if (n < q && n > p) put(q, b, v, i); else put(n, b, v, i);
+        if (n <= m) continue;
+        if (m <= q && n >= p && q > p) { // 和填過的範圍相連：只補多出來的兩側
+          if (m < p) { o.fill(full, i + m, i + p); A[y] = m; }
+          if (n > q) { o.fill(full, i + q, i + n); B[y] = n; }
+        } else { o.fill(full, i + m, i + n); if (n - m > q - p) { A[y] = m; B[y] = n; } }
+      }
+    }
+    c.putImageData(im, X, Y);
+  }
   step(p, len) { return Math.max(.6, this.b.sp * Math.max(this.size(p, len), this.b.sz * .06)); }
   dot(x, y, p, solo, len = this.len) {
     const b = this.b, c = this.W.ctx, s = solo ? b.sz * (1 - b.ps + b.ps * p) : this.size(p, len);
     if (s < .2) return;
     if (b.k === 'pen') {
-      const f = () => { c.beginPath(); c.arc(x, y, Math.max(.4, s / 2), 0, 7); c.fill(); };
-      if (this.mats) { for (const m of this.mats) { c.setTransform(...m); f(); } c.setTransform(1, 0, 0, 1, 0, 0); } else f();
+      const r = Math.max(.4, s / 2);
+      this.cover(x, y, r, x, y, r);
       this.mark(x, y, s);
       return;
     }
@@ -799,7 +862,7 @@ class Stroke {
     blit(ctx, src, r);
     ctx.restore();
   }
-  flush() { const d = this.dirty; if (this.org && !d.empty) this.warp(d.int(this.W.width, this.W.height)); this.all.join(d); this.span.or(this.cells); const r = new Rect().join(d); d.reset(); return r; }
+  flush() { this.ink(); const d = this.dirty; if (this.org && !d.empty) this.warp(d.int(this.W.width, this.W.height)); this.all.join(d); this.span.or(this.cells); const r = new Rect().join(d); d.reset(); return r; }
   free() {
     this.W.ctx.restore();
     const D = this.doc, r = new Rect().join(this.all).join(this.dirty); // 只清畫過的格子
