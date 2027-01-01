@@ -282,7 +282,7 @@ async function openRoom(id, init) {
   metaRev = { l1: [0, ''] }; chat = new Map(); peers.clear(); lives.clear();
   room = { n: '未命名茶繪', bg: '#ffffff', r: [0, ''] };
   doc.layer('l1').m = cleanMeta({ n: '圖層 1', o: 1 });
-  $('#stage').replaceChildren(doc.comp);
+  $('#stage').replaceChildren(doc.open());
   Object.assign($('#stage').style, { width: w + 'px', height: hh + 'px' });
   fit();
   loading('讀取畫布…', 0);
@@ -360,7 +360,7 @@ function retryNet(my) { // 連線模組載入失敗（網路不穩）時自動�
 }
 const wakeNet = () => { if (netTimer && doc) { clearTimeout(netTimer); netTimer = 0; startNet(opened); } };
 addEventListener('online', wakeNet);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeNet(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; wakeNet(); if (doc) doc.copy(); }); // 在背景時顯示卡可能回收畫面，回來時重新放上去
 function startNet(my) {
   clearTimeout(netTimer); netTimer = 0;
   queue = []; busy = false;
@@ -458,7 +458,7 @@ async function onMsg(d, p) {
 function dropLive(i) {
   const l = lives.get(i);
   if (!l) return;
-  lives.delete(i); doc.active.delete(l.a); l.a.s.flush();
+  lives.delete(i); doc.active.delete(l.a); doc.drop(l.a.s);
   if (!l.a.s.all.empty) doc.touch(l.a.s.all);
   l.a.s.free();
 }
@@ -497,6 +497,7 @@ function zoomAt(k, sx = viewW / 2, sy = viewH / 2) { const [x, y] = toDoc(sx, sy
 const rotAt = d => setView({ r: S.v.r + d });
 function fit() { if (doc) setView({ x: doc.w / 2, y: doc.h / 2, r: 0, z: Math.min(viewW / doc.w, viewH / doc.h) * .94 }); }
 new ResizeObserver(() => {
+  viewAt = null;
   const first = viewW <= 1, r = view.getBoundingClientRect(), d = devicePixelRatio || 1;
   viewW = r.width; viewH = r.height;
   over.width = Math.round(viewW * d); over.height = Math.round(viewH * d);
@@ -521,9 +522,30 @@ function drawGrid(c) { // 太密時先省略細線，再把粗線隔幾條畫一
   if (n > 1 && s / n * z >= 6) run(s / n, n, .28);
   run(s * Math.max(1, Math.ceil(6 / (s * z))), 0, .6);
 }
-function drawOver(now) {
+/* 游標圓圈：只有它在動時，只清除並重畫新舊兩個圓圈的範圍，其他內容不動 */
+let curDirty = false, posDirty = false, curBox = null;
+const curOnly = () => !!tipSize() && !T && !PL && !VE && !lasso && !selInk && !fxPin && !(OB && S.tool === 'obj') && !gridTool() && !(act && act.pin);
+const tipR = () => Math.max(1.5, tipSize() * S.v.z / 2);
+function tipBox() { // 圓圈占的範圍；沒有圓圈就是 null
+  const t = act && act.pin || hover;
+  if (!t || !tipSize() || space) return null;
+  const r = tipR() + 3;
+  return [t[0] - r, t[1] - r, t[0] + r, t[1] + r];
+}
+function drawCur(now) {
+  const a = curBox, b = tipBox();
+  if (!a && !b) return;
+  const q = !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], k = devicePixelRatio || 1;
+  const x = Math.max(0, Math.floor(q[0] * k)), y = Math.max(0, Math.floor(q[1] * k)), w = Math.min(over.width, Math.ceil(q[2] * k)) - x, h = Math.min(over.height, Math.ceil(q[3] * k)) - y;
+  if (w <= 0 || h <= 0) { curBox = b; return; }
+  ov.save(); ov.setTransform(1, 0, 0, 1, 0, 0); ov.beginPath(); ov.rect(x, y, w, h); ov.clip();
+  drawOver(now, [x, y, w, h]);
+  ov.restore();
+}
+function drawOver(now, box) { // box：只重畫這塊（已裁切）
   const c = ov, k = devicePixelRatio || 1, inDoc = () => c.setTransform(...vmat().map(n => n * k)), inView = () => c.setTransform(k, 0, 0, k, 0, 0);
-  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(...(box || [0, 0, over.width, over.height]));
+  curBox = tipBox();
   if (S.opt.grid.on && doc) { inView(); drawGrid(c); }
   if (S.ruler) {
     inView();
@@ -541,7 +563,7 @@ function drawOver(now) {
     for (const p of rulerDots(R)) { const q = toScreen(...p); c.beginPath(); c.arc(...q, S.tool === 'ruler' ? 7 : 4, 0, 7); c.fill(); if (S.tool === 'ruler') { c.strokeStyle = '#fff'; c.stroke(); } }
   }
   const ants = (stroke, off) => { const u = 5 / S.v.z; c.lineWidth = 1.2 / S.v.z; c.strokeStyle = '#fff'; stroke(); c.setLineDash([u, u]); c.lineDashOffset = off; c.strokeStyle = '#111'; stroke(); c.setLineDash([]); };
-  launchUI();
+  if (!box) launchUI();
   if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
   if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
   if (selInk) { inDoc(); c.globalAlpha = .45; c.drawImage(selInk, 0, 0); c.globalAlpha = 1; }
@@ -561,7 +583,7 @@ function drawOver(now) {
   }
   const tip = act && act.pin || hover;
   if (tip && tipSize() && !space) {
-    const r = Math.max(1.5, tipSize() * S.v.z / 2);
+    const r = tipR();
     c.lineWidth = 1;
     for (const [d, s] of [[0, '#ffffffcc'], [1, '#000000aa']]) { c.beginPath(); c.arc(...tip, r + d, 0, 7); c.strokeStyle = s; c.stroke(); }
   }
@@ -582,16 +604,25 @@ function frame(now) {
   if (hold && hold.up && !act) holdBack();
   if (PL && PL.dirty) plDraw();
   doc.focus = S.lay;
+  if (act && act.rest) act.rest();
   if (doc.render()) navDirty = true;
   qbSync();
-  if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
-  if (navDirty && now - navAt > 160) { navAt = now; navDirty = false; drawNav(); }
+  if (posDirty && pos) { posDirty = false; $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`; }
+  if (ovDirty || S.sel) { ovDirty = curDirty = false; drawOver(now); } else if (curDirty) { curDirty = false; drawCur(now); }
+  if (act && act.ink) navAt = now; // 下筆期間不重畫導航器，收筆後再更新
+  else if (navDirty && now - navAt > 160) { navAt = now; navDirty = false; drawNav(); }
 }
 
 /* ---------- 指標輸入 ---------- */
 let act = null, space = false, gest = null;
 const touches = new Map();
-const ptr = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+/* 畫布在視窗裡的位置。每個事件都重新量會逼瀏覽器重排版面，所以記下來；版面可能改變時才重量 */
+let viewAt = null;
+const ptr = e => { if (!viewAt) viewAt = view.getBoundingClientRect(); return [e.clientX - viewAt.left, e.clientY - viewAt.top]; };
+const viewMoved = () => { viewAt = null; };
+for (const k of ['resize', 'scroll', 'orientationchange']) addEventListener(k, viewMoved, { capture: true, passive: true });
+if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, viewMoved);
+view.addEventListener('pointerenter', viewMoved);
 const pressure = e => e.pointerType === 'pen' ? Math.pow(clamp(e.pressure, 0, 1), S.opt.curve) : 1;
 function can() {
   if (doc.loading) return null;
@@ -608,7 +639,7 @@ function can() {
 }
 view.addEventListener('pointerdown', e => {
   if (!doc || e.target.closest('#tbar,#load,#slb,#ref,#qbar')) return;
-  e.preventDefault();
+  e.preventDefault(); viewMoved();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   document.querySelectorAll('.dock.show').forEach(d => d.classList.remove('show'));
   try { view.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
@@ -644,13 +675,15 @@ view.addEventListener('pointermove', e => {
   if (!doc) return;
   const p = ptr(e);
   hover = e.pointerType === 'touch' ? null : p;
-  pos = toDoc(...p); ovDirty = true; sendPres();
+  pos = toDoc(...p); sendPres();
+  if (curOnly()) curDirty = true; else ovDirty = true;
   if (PL) { PL.dirty = true; PL.sh = e.shiftKey; }
-  $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`;
+  posDirty = true;
   if (touches.has(e.pointerId)) { touches.set(e.pointerId, p); if (gest) { moveGest(); return; } }
   if (!act || act.id !== e.pointerId || !act.move) return;
   const evs = act.fine && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const q of evs.length ? evs : [e]) { const s = ptr(q); act.move(toDoc(...s), q, s); }
+  if (act && act.ahead) act.ahead(e);
 });
 function up(e) {
   touches.delete(e.pointerId);
@@ -661,7 +694,7 @@ function up(e) {
   ovDirty = true;
 }
 view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
-view.addEventListener('pointerleave', () => { hover = null; ovDirty = true; });
+view.addEventListener('pointerleave', () => { hover = null; if (curOnly()) curDirty = true; else ovDirty = true; });
 view.addEventListener('contextmenu', e => e.preventDefault());
 view.addEventListener('wheel', e => {
   e.preventDefault();
@@ -934,7 +967,35 @@ function paint(d, e) {
   };
   add(c); flush(true);
   st.tip = raw; // 尾段直接接到筆尖
-  const close = keep => { done = true; ovDirty = true; const rest = st.flush().join(st.settle()); doc.active.delete(a); if (keep) { if (!rest.empty) doc.touch(rest); } else { if (!st.all.empty) doc.touch(st.all); if (!rest.empty) doc.touch(rest); st.free(); } };
+  /* 預測：把尾段往前伸最多 10 毫秒，抵銷螢幕更新的延遲。只影響尾段，不進正式筆跡也不傳給別人；猜錯（甩尾）就停用 */
+  let guess = null, off = 0, hot = 0, was = [d[0], d[1]], dir = null;
+  const miss = (p, t) => { // 真正走到預測的時間點時，比對差多少
+    const g = guess;
+    if (!g || t < g.t) { if (g) g.a = [...p, t]; return; }
+    const k = t > g.a[2] ? (g.t - g.a[2]) / (t - g.a[2]) : 1, x = g.a[0] + (p[0] - g.a[0]) * k, y = g.a[1] + (p[1] - g.a[1]) * k, far = Math.hypot(g.p[0] - g.o[0], g.p[1] - g.o[1]);
+    guess = null;
+    if (Math.hypot(x - g.p[0], y - g.p[1]) * S.v.z > Math.max(2.5, far * S.v.z * .4)) off = ++hot > 2 ? Infinity : t + 150;
+  };
+  const ahead = ev => {
+    if (done || gp || !ev.getPredictedEvents) return;
+    const t = ev.timeStamp, from = raw0.slice(0, 2), v = [from[0] - was[0], from[1] - was[1]], n = Math.hypot(...v);
+    miss(from, t);
+    if (n * S.v.z < 1) return;
+    const u = [v[0] / n, v[1] / n], turn = dir && u[0] * dir[0] + u[1] * dir[1] < .8;
+    was = from; dir = u;
+    if (turn) { guess = null; off = Math.max(off, t + 40); } // 正在急轉彎：不猜
+    if (t < off) return;
+    let q = null;
+    for (const e of ev.getPredictedEvents()) { q = e; if (e.timeStamp - t >= 10) break; }
+    if (!q || q.timeStamp <= t) return;
+    const e = toDoc(...ptr(q)), w = snap ? snap(...e) : e, a = w[0] - from[0], b = w[1] - from[1], far = Math.hypot(a, b);
+    if (!far || (a * u[0] + b * u[1]) / far < .9) return; // 預測的方向和筆的走向不同
+    const k = Math.min(1, 10 / (q.timeStamp - t), 32 / S.v.z / far), p = [from[0] + a * k, from[1] + b * k];
+    guess = guess || { t: t + (q.timeStamp - t) * k, p, o: from, a: [...from, t] };
+    st.tip = [...p, raw0[2]]; st.lead = performance.now();
+  };
+  const rest = () => { if (st.lead && performance.now() - st.lead > 30) { st.lead = 0; guess = null; st.tip = raw0; } }; // 筆停住了：尾段收回真正的位置
+  const close = keep => { done = true; ovDirty = true; doc.drop(st); doc.active.delete(a); if (!keep) { if (!st.all.empty) doc.touch(st.all); st.free(); } };
   const finish = () => {
     if (done) return;
     if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
@@ -946,7 +1007,7 @@ function paint(d, e) {
     commit(op); if (op.l === S.lay) histColor(op.c);
   };
   return {
-    fine: true,
+    fine: true, ink: true, ahead, rest,
     move: (p, ev) => {
       if (done) return;
       const pr = pressure(ev); // 有些裝置離開前會回報 0，沿用前一點

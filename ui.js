@@ -1175,7 +1175,7 @@ function drawNav() {
   if (b.c.width !== Math.round(b.w * d)) { b.c.width = Math.round(b.w * d); b.c.height = Math.round(b.H * d); }
   const x = b.c.getContext('2d');
   x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, b.w, b.H);
-  x.imageSmoothingQuality = 'medium'; x.drawImage(doc.comp, b.x, b.y, doc.w * b.k, doc.h * b.k);
+  x.imageSmoothingQuality = 'medium'; x.drawImage(doc.show || doc.comp, b.x, b.y, doc.w * b.k, doc.h * b.k);
   x.strokeStyle = '#e05a5a'; x.lineWidth = 1.5; x.beginPath();
   for (const p of [[0, 0], [viewW, 0], [viewW, viewH], [0, viewH]]) { const q = toDoc(...p); x.lineTo(b.x + q[0] * b.k, b.y + q[1] * b.k); }
   x.closePath(); x.stroke();
