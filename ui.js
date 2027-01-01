@@ -602,21 +602,45 @@ function setTool(id, sub) {
 }
 const strokePrev = new Map();
 let prevDoc = null;
-function brushPrev(s) { // 筆觸縮圖
-  const key = JSON.stringify(s.b) + (s.vp || 0);
+const prevKey = s => JSON.stringify(s.b) + (s.vp || 0);
+function prevDraw(s) { // 畫好筆觸縮圖放進快取
+  const key = prevKey(s);
   let c = strokePrev.get(key);
-  if (!c) {
-    const d = prevDoc || (prevDoc = new Doc(208, 52, '')), b = { ...s.b, er: 0 }, l = { cv: mk(208, 52) }, pts = [], x = l.cv.ctx, wet = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq';
-    b.sz = wet ? 34 : Math.min(b.sz * (b.sc ? 1 : 1.6), b.sc ? 44 : b.k === 'pen' ? 13 : 26);
-    if (b.ti) { b.ti = 20; b.to = 40; }
-    if (wet) for (let i = 0; i < 9; i++) { x.fillStyle = i % 2 ? '#e8e9ec' : '#7d828c'; x.fillRect(12 + i * 21, 12, 21, 28); }
-    for (let i = 0; i <= 40; i++) { const t = i / 40; pts.push(...q4([16 + t * 176, 26 - Math.sin(t * 6.283) * 11, wet ? .8 : (Math.sin(t * Math.PI) * .9 + .08) * (1 - (s.vp || 0) / 100 * SPEED_MAX * Math.sin(t * Math.PI) ** 2)])); }
-    d.apply(l, { i: 'prev', k: 'b', b, c: '#e8e9ec', a: Math.max(s.a, .8), p: '', _p: pts });
-    strokePrev.set(key, c = l.cv);
-    if (strokePrev.size > 200) strokePrev.delete(strokePrev.keys().next().value);
+  if (c) return c;
+  const d = prevDoc || (prevDoc = new Doc(208, 52, '')), b = { ...s.b, er: 0 }, l = { cv: mk(208, 52) }, pts = [], x = l.cv.ctx, wet = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq';
+  b.sz = wet ? 34 : Math.min(b.sz * (b.sc ? 1 : 1.6), b.sc ? 44 : b.k === 'pen' ? 13 : 26);
+  if (b.ti) { b.ti = 20; b.to = 40; }
+  if (wet) for (let i = 0; i < 9; i++) { x.fillStyle = i % 2 ? '#e8e9ec' : '#7d828c'; x.fillRect(12 + i * 21, 12, 21, 28); }
+  for (let i = 0; i <= 40; i++) { const t = i / 40; pts.push(...q4([16 + t * 176, 26 - Math.sin(t * 6.283) * 11, wet ? .8 : (Math.sin(t * Math.PI) * .9 + .08) * (1 - (s.vp || 0) / 100 * SPEED_MAX * Math.sin(t * Math.PI) ** 2)])); }
+  d.apply(l, { i: 'prev', k: 'b', b, c: '#e8e9ec', a: Math.max(s.a, .8), p: '', _p: pts });
+  strokePrev.set(key, c = l.cv);
+  if (strokePrev.size > 200) strokePrev.delete(strokePrev.keys().next().value);
+  return c;
+}
+/* 還沒畫過的縮圖排隊，一次畫一張。一種工具的縮圖全部一起畫，換工具時會停 0.1～0.3 秒 */
+const prevQ = [], prevOld = new WeakMap(); // prevOld：調整設定時先放舊的縮圖，才不會閃
+let prevAt = 0, prevT = 0;
+const prevSoon = ms => { if (!prevT) prevT = setTimeout(prevStep, ms); };
+function prevStep() {
+  prevT = 0;
+  if (act || performance.now() - prevAt < 300) { prevSoon(100); return; } // 正在畫或剛碰過畫布：先讓開
+  const t0 = performance.now();
+  let q;
+  while (performance.now() - t0 < 8 && (q = prevQ.shift())) { // 已經不在畫面上的略過，之後會在空檔補畫
+    if (!q.o.isConnected) continue;
+    const c = prevDraw(q.s), x = q.o.getContext('2d');
+    x.clearRect(0, 0, 208, 52); x.drawImage(c, 0, 0); prevOld.set(q.s, c);
   }
-  const o = h('canvas', { width: 208, height: 52 });
-  o.getContext('2d').drawImage(c, 0, 0);
+  if (prevQ.length) { prevSoon(0); return; }
+  const s = doc && !doc.loading && TOOLS.flatMap(t => t.subs).find(s => s.b && !strokePrev.has(prevKey(s)) && !prevDone.has(s));
+  if (s) { prevDone.add(s); prevDraw(s); prevSoon(60); } else if (!doc || doc.loading) prevSoon(300);
+}
+const prevDone = new WeakSet();
+addEventListener('pointerdown', e => { if (e.target.closest('#view')) prevAt = performance.now(); }, true);
+function brushPrev(s) { // 筆觸縮圖
+  const o = h('canvas', { width: 208, height: 52 }), c = strokePrev.get(prevKey(s)), w = c || prevOld.get(s);
+  if (w) o.getContext('2d').drawImage(w, 0, 0);
+  if (c) prevOld.set(s, c); else { prevQ.push({ o, s }); prevSoon(0); }
   return o;
 }
 function subsUI() {
