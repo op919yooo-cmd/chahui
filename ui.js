@@ -752,7 +752,8 @@ function objCtl(s) {
   if (!OB) return [...out, note(how), note('沾水筆、鉛筆、毛筆、裝飾筆和圖形工具畫的線都可以選。')];
   const b = normBrush(OB.op.b), a = OB.op.a ?? 1;
   out.push(slider('線條尺寸', 1, 800, b.sz, v => obEdit(o => { o.b.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, Math.round(a * 100), v => obEdit(o => { o.a = v / 100; })),
-    h('div.grr', null, h('button', { type: 'button', onclick: () => { const c = color(); if (!c) { toast('請先選擇顏色，透明色不能用在這裡。'); return; } obDone(); if (OB && !lockedIn([OB.l])) { obSwap({ ...OB.op, c }); histColor(c); } } }, '套用顏色'), h('button', { type: 'button', onclick: () => { obDone(); obDup(); } }, '複製'), h('button', { type: 'button', onclick: () => { obDone(); obDel(); } }, '刪除')), note(how));
+    h('div.grr', null, h('button', { type: 'button', onclick: () => { const c = color(); if (!c) { toast('請先選擇顏色，透明色不能用在這裡。'); return; } obDone(); if (OB && !lockedIn([OB.l])) { obSwap({ ...OB.op, c }); histColor(c); } } }, '套用顏色'), h('button', { type: 'button', onclick: () => { obDone(); obDup(); } }, '複製'), h('button', { type: 'button', onclick: () => { obDone(); obDel(); } }, '刪除')),
+    h('button', { type: 'button', onclick: () => { obDone(); if (!OB) return; S.ruler = shapeRuler(obSeen(OB.op).map(p => matPt(OB.m, p[0], p[1]).slice(0, 2))); saveRuler(); syncCmd(); ovDirty = true; toast('已做成尺規，換成筆刷就能沿著它畫。'); } }, '做成尺規'), note(how));
   return out;
 }
 function propsUI() {
@@ -811,7 +812,10 @@ function propsUI() {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
     if (V.length > 1) out.push(slider('消失點距離', 20, 1000, Math.round((V[1][0] - V[0][0]) / 2 / doc.w * 100), re(v => { const m = (R.v[0][0] + R.v[1][0]) / 2, w = doc.w * v / 100; R.v[0][0] = m - w; R.v[1][0] = m + w; }), { log: 1 }));
     if (V.length > 2) out.push(slider('上下消失點', 50, 1000, Math.round(Math.abs(V[2][1] - V[0][1]) / doc.h * 100), re(v => { R.v[2][1] = R.v[0][1] + (R.v[2][1] < R.v[0][1] ? -1 : 1) * doc.h * v / 100; }), { log: 1 }), check('仰視（消失點在上方）', V[2][1] < V[0][1], re(() => { R.v[2][1] = 2 * R.v[0][1] - R.v[2][1]; })));
-    out.push(note(s.r === 'per' ? '點畫布放置視平線，拖曳圓點調整消失點。畫線時會自動沿著最接近的方向。' : '在畫布上點一下放置尺規，拖曳圓點可以移動它。'));
+    if (R && R.p) out.push(h('div.grr', null, h('button', { type: 'button', onclick: () => { R.p = R.p.slice(0, -1); if (!R.p.length) noRuler(); else { [R.x, R.y] = R.p[0]; ovDirty = true; saveRuler(); } } }, '刪除上一點'), h('button', { type: 'button', onclick: noRuler }, '重新放')));
+    if (R && R.t === 'crv' && (R.p ? R.p.length > 2 : !R.cl)) out.push(check('頭尾相連', !!R.cl, re(v => { if (v) R.cl = 1; else delete R.cl; })));
+    const how = { crv: '點畫布放置節點，會連成平滑的曲線。拖曳節點可以調整，按住曲線拖曳可以移動整條。', fre: '直接畫一條線，放開後就變成尺規。', box: '拖曳出長方形（按住 Shift 是正方形）。拖曳中央的圓點可以移動。', ell: '拖曳出橢圓（按住 Shift 是正圓）。拖曳中央的圓點可以移動。' }[s.r];
+    if (how) out.push(note(how), note('在尺規附近下筆，線條會沿著尺規走；離遠一點就是自由作畫。')); else out.push(note(s.r === 'per' ? '點畫布放置視平線，拖曳圓點調整消失點。畫線時會自動沿著最接近的方向。' : '在畫布上點一下放置尺規，拖曳圓點可以移動它。'));
     if (R) out.push(check('吸附到尺規', !R.off, () => snapRuler()), h('button', { onclick: noRuler }, '移除尺規'));
   }
   if (t === 'move') out.push(check('點畫面選取圖層', O.auto, sv(v => { O.auto = v; })), note('拖曳移動目前圖層或選取範圍。勾選後，點到哪個圖層就選取並移動它。'));
