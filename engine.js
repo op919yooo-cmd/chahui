@@ -1117,7 +1117,12 @@ function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左�
     B.fill(1, q + Math.max(0, i - o - r), q + Math.min(w, b - o + r));
     i = b < E && m[b] ? b : m.indexOf(1, b);
   }
-  for (let n = 1, L = r * 2 + 1; n < L;) { // 視窗長度倍增：a[y] |= a[y + t]
+  if (r < 3) { // 最常用的 1、2 像素：三列或五列一次併完
+    const o = w & 3 ? A : new Uint32Array(out.buffer), a = W, b = W * 2, c = W * 3, d = W * 4;
+    if (r === 1) for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b];
+    else for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b] | A[k + c] | A[k + d];
+    if (o !== A) return out;
+  } else for (let n = 1, L = r * 2 + 1; n < L;) { // 視窗長度倍增：a[y] |= a[y + t]
     const t = Math.min(n, L - n), d = t * W;
     for (let k = 0, e = A.length - d; k < e; k++) A[k] |= A[k + d];
     n += t;
@@ -1128,29 +1133,47 @@ function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左�
 function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
   const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
   const t = tol * 2.55, u = new Uint32Array(d.buffer, d.byteOffset, N), U = u[sy * w + sx];
-  for (let i = 0, j = 0; i < N; i++, j += 4)
-    if (u[i] !== U && (Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t)) bar[i] = 1;
+  for (let i = 0, last = U, on = 0; i < N; i++) { // 顏色和前一個像素相同就沿用判斷
+    const v = u[i];
+    if (v !== last) { last = v; const j = i * 4; on = Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t ? 1 : 0; }
+    if (on) bar[i] = 1;
+  }
   let out = new Uint8Array(N);
   if (!contiguous) for (let i = 0; i < N; i++) out[i] = bar[i] ^ 1;
   else {
     let wall = gap ? dilate(bar, w, h, gap) : bar;
     if (wall[sy * w + sx]) { wall = bar; gap = 0; }
-    const st = [sy * w + sx];
+    // 每次填滿兩道牆之間的一整段。先逐格走 32 格，還沒碰到才用內建搜尋：線條很密時，每段都呼叫反而慢
+    const st = [sy * w + sx], rows = [], row = y => rows[y] || (rows[y] = wall.subarray(y * w, y * w + w));
+    const next = (v, k, e, y) => { // 從 k 往右找第一個等於 v 的位置，最遠到 e
+      for (const n = Math.min(e, k + 32); k < n; k++) if (wall[k] === v) return k;
+      if (k >= e) return e;
+      const o = y * w, j = row(y).indexOf(v, k - o);
+      return j < 0 ? e : Math.min(e, o + j);
+    };
     while (st.length) {
-      let i = st.pop();
+      const i = st.pop();
       if (out[i] || wall[i]) continue;
-      const y = Math.floor(i / w) * w;
-      let a = i, b = i;
-      while (a > y && !wall[a - 1] && !out[a - 1]) a--;
-      while (b < y + w - 1 && !wall[b + 1] && !out[b + 1]) b++;
-      for (let k = a; k <= b; k++) out[k] = 1;
-      for (const o of [-w, w]) {
-        if (y + o < 0 || y + o >= N) continue;
-        let on = false;
-        for (let k = a + o; k <= b + o; k++) { if (!out[k] && !wall[k]) { if (!on) st.push(k); on = true; } else on = false; }
+      const y = Math.floor(i / w), o = y * w, b = next(1, i, o + w, y);
+      let a = i;
+      for (const n = Math.max(o, i - 32); a > n && !wall[a - 1];) a--;
+      if (a > o && !wall[a - 1]) a = o + row(y).lastIndexOf(1, a - o - 1) + 1;
+      if (b - a < 32) for (let k = a; k < b; k++) out[k] = 1; else out.fill(1, a, b);
+      for (let n = y - 1; n <= y + 1; n += 2) {
+        if (n < 0 || n >= h) continue;
+        const d = (n - y) * w, e = b + d;
+        for (let k = a + d; k < e;) {
+          if (wall[k]) { k = next(0, k, e, n); continue; }
+          if (!out[k]) st.push(k);
+          k = next(1, k, e, n);
+        }
       }
     }
-    if (gap) { out = dilate(out, w, h, gap); for (let i = 0; i < N; i++) if (bar[i]) out[i] = 0; }
+    if (gap) { out = dilate(out, w, h, gap);
+      const n = N >> 2, o = new Uint32Array(out.buffer, 0, n), q = new Uint32Array(bar.buffer, 0, n);
+      for (let k = 0; k < n; k++) o[k] &= ~q[k];
+      for (let i = n * 4; i < N; i++) if (bar[i]) out[i] = 0;
+    }
   }
   return dilate(out, w, h, grow);
 }
@@ -1177,10 +1200,18 @@ function trace(m, w, h) { // 遮罩 → 輪廓多邊形
   const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
   // 方向 d 前方右側 / 左側像素相對於頂點的偏移
   const RX = [0, -1, -1, 0], RY = [0, 0, -1, -1], LX = [0, 0, -1, -1], LY = [-1, 0, 0, -1];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x;
-    if (!m[i] || seen[i] || at(x, y - 1)) continue;
-    const p = [];
+  const N = w * h, M = new Uint32Array(m.buffer, m.byteOffset, N >> 2), sh = (4 - w % 4) % 4 * 8, back = Math.ceil(w / 4); // 輪廓只會從「自己有、上面沒有」的像素開始：四個一組，都不是就跳過
+  for (let i = 0; i < N; i++) {
+    if (i >= w && !(i & 3)) {
+      const E = N >> 2;
+      let k = i >> 2;
+      if (sh) while (k < E && !(M[k] & ~(M[k - back] >>> sh | M[k - back + 1] << 32 - sh))) k++;
+      else while (k < E && !(M[k] & ~M[k - back])) k++;
+      i = k << 2;
+      if (i >= N) break;
+    }
+    if (!m[i] || seen[i] || (i >= w && m[i - w])) continue;
+    const y = Math.floor(i / w), x = i - y * w, p = [];
     let vx = x, vy = y, d = 0;
     do {
       if (d === 0) seen[vy * w + vx] = 1;

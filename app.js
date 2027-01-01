@@ -1987,8 +1987,13 @@ function refImage(d, rf) { // 填充與自動選取要參照的畫面
   const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay);
   if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
   if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
-  const c = rf === 'cur' ? l && l.cv : doc.flat(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k));
-  return c && c.ctx.getImageData(0, 0, doc.w, doc.h);
+  if (rf === 'cur') return l ? l.cv.ctx.getImageData(0, 0, doc.w, doc.h) : null;
+  const c = doc.tmp(), bg = rf === 'ref' ? '' : doc.bg; // 沿用暫存畫布，不必每次配置一整張
+  if (bg) { c.ctx.fillStyle = bg; c.ctx.fillRect(0, 0, doc.w, doc.h); }
+  doc.paintStack(c.ctx, { x: 0, y: 0, w: doc.w, h: doc.h }, k => rf === 'ref' && !k.m.fo && !inRef(k));
+  const im = c.ctx.getImageData(0, 0, doc.w, doc.h);
+  doc.release(c);
+  return im;
 }
 
 /* ---------- 變形 ---------- */
