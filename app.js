@@ -201,6 +201,13 @@ function commit(op, steps) {
   if (steps) steps.push({ op: op.i }); else pushUndo([{ op: op.i }]);
   changed();
 }
+function commitCopy(src, id, ops) { // 整個圖層的操作一次寫入；不適用時傳回 false。復原時由呼叫的地方收掉整個圖層，不必一筆筆復原
+  if (!doc.cloneInto(src, id, ops)) return false;
+  save(() => Store.putOps(code, ops));
+  if (net) for (const op of ops) net.send({ t: 'o', o: bareOp(op) });
+  changed();
+  return true;
+}
 let storeWarned = false;
 function save(f) { f().catch(e => { console.warn(e); if (!storeWarned) { storeWarned = true; toast('本機儲存空間不足或無法寫入，請先匯出作品。', 8000); } }); }
 function setU(id, u) {
@@ -2648,7 +2655,8 @@ function dupLayer() {
   if (doc.busy) return afterFx(() => dupLayer());
   const l = layerOf(S.lay), st = [], copyInto = (src, id) => {
     if (src.mask) { const n = 'L' + rid(9), m = { ...src.mask.m, mo: id }, k = src.mask; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
-    for (const o of src.ops.filter(o => !o.u)) { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o._im) q._im = o._im; commit(q, st); }
+    const ops = src.ops.filter(o => !o.u).map(o => { const q = bareOp(o); delete q.v; Object.assign(q, { i: opId(), t: tick(), l: id }); if (o.k === 'b') q.sd = o.sd || o.i; if (o._im) q._im = o._im; return q; }); // sd：沿用原本的亂數，複製出來才會一樣
+    if (!commitCopy(src, id, ops)) for (const q of ops) commit(q, st);
     for (const k of src.m.fo ? kidsOf(src.id).slice() : []) { const n = 'L' + rid(9), m = { ...k.m, pa: id }; putMeta(n, m); st.push({ l: n, a: { ...m, del: 1 }, b: m }); copyInto(k, n); }
   };
   const many = multi().length > 0, ls = picked(), top = many ? ls[ls.length - 1] : l, pa = (doc.tree(), top.up) ? top.up.id : '', o = kidsOf(pa);
@@ -2661,7 +2669,7 @@ function dupLayer() {
     copyInto(k, id);
     return id;
   });
-  S.mk = false; S.lay = ids.pop(); pushUndo(st); setMulti(ids);
+  S.mk = false; S.lay = ids.pop(); st.n = '複製圖層'; pushUndo(st); setMulti(ids);
 }
 async function mergePicked() { // 合併選到的圖層：先放進同一個資料夾再合成，整個過程算一步復原
   if (doc.busy) return afterFx(() => mergePicked());

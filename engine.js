@@ -1654,6 +1654,19 @@ class Doc {
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
     return true;
   }
+  /* 複製圖層：ops 是 src 的操作換了編號、歸到 id（亂數沿用 sd）。結果必定和 src 相同，直接複製畫好的內容。不適用時傳回 false，什麼都沒做 */
+  cloneInto(src, id, ops) {
+    const l = this.layer(id);
+    if (!ops.length || src === l || this.loading || src.pend || src.wait || l.pend || l.wait || l.ops.length || this.busy || this.hold || [...this.active].some(a => a.l === src.id)) return false;
+    if (ops.some((o, i) => o.l !== id || o.k === 'fl' || this.known.has(o.i) || (i && !opLess(ops[i - 1], o)))) return false; // 濾鏡的亂數只看編號，照舊重算
+    for (const o of ops) { this.known.set(o.i, fixOp(o)); this.ref(o); l.ops.push(o); }
+    this.back = null;
+    if (!src.box.empty) { const r = src.box.int(this.w, this.h); if (r.w > 0 && r.h > 0) { l.cv.ctx.drawImage(src.cv, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h); settled(l.cv); } }
+    l.box.join(src.box); l.rev++; this.touch(src.box);
+    l.cost = 1e3; l.due = true;
+    setTimeout(() => { if (l.due && !l.pend && !this.gone) this.keySoon(l); }, 250);
+    return true;
+  }
   setUndo(id, u, v) {
     if (this.loading) { this.later.push(() => this.setUndo(id, u, v)); return; }
     const op = this.known.get(id);
