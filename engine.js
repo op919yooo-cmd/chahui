@@ -1240,7 +1240,7 @@ class Doc {
   dab(n) { return this.dabOf('a', n); }
   fog() { this.fogs = this.fogs || []; return this.fogs.pop() || new Uint16Array(this.w * this.h); } // 每個格子都是 0
   dab2(n) { return this.dabOf('b', n); }
-  layer(id) { let l = this.layers.get(id); if (!l) this.layers.set(id, l = new Layer(this, id)); return l; }
+  layer(id) { let l = this.layers.get(id); if (!l) { this.layers.set(id, l = new Layer(this, id)); if (this.bg2) this.prime(); } return l; }
   /* 圖層樹：上層資料夾 id（最外層為 ''）→ 由下到上的圖層。資料夾不存在或循環時視為在最外層 */
   tree() {
     const all = [...this.layers.values()].filter(l => l.m && !l.m.del).sort((a, b) => a.m.o - b.m.o || (a.id < b.id ? -1 : 1)), live = all.filter(l => !l.m.mo), T = new Map([['', []]]);
@@ -1673,7 +1673,26 @@ class Doc {
       return;
     }
   }
-  async warm(...more) { const a = this.hot ? more : [this.L, this.T, ...more]; this.hot = true; for (const c of a) { await breathe(); wake(c); } await breathe(); } // 合成用的暫存畫布先備好
+  async warm() { for (const c of [this.L, this.T]) if (!c.woke) { await breathe(); c.woke = true; wake(c); } await breathe(); } // 合成用的暫存畫布先備好
+  /* 開啟畫布後趁空檔把第一筆會用到的暫存畫布備好，一次一張；正在畫就先等。否則第一筆要同時配置四、五張，大畫布會停 0.2 秒 */
+  async prime() {
+    if (this.pr) { this.pr = 2; return; } // 正在備：做完再看一次
+    const rest = async () => { do await new Promise(r => setTimeout(r, 60)); while (!this.gone && (this.active.size || this.loading || this.busy)); return !this.gone; }, full = () => mk(this.w, this.h);
+    do {
+      this.pr = 1;
+      for (const c of [this.L, this.T]) if (!c.woke) { if (!await rest()) return; if (!c.woke) { c.woke = true; wake(c); } }
+      if (!await rest()) return;
+      if (!this.pool.length) { const c = full(); wake(c); this.pool.push(c); }
+      if (!await rest()) return;
+      if (!this.V) wake(this.V = full());
+      if (!await rest()) return;
+      if (!this.under && this.layers.size > 3) wake(this.under = full());
+      if (!await rest()) return;
+      const l = this.layers.get(this.focus);
+      if (l && !l.ops.length && !l.pend && !l.cv.woke) { l.cv.woke = true; wake(l.cv); } // 剛新增的圖層
+    } while (this.pr > 1);
+    this.pr = 0;
+  }
   swap(l, op, cv) { // 換上新的畫布，原本那張留著供復原
     l.pre.push({ op, rs: [], c: l.cv, swap: true, all: Rect.full(this.w, this.h), n: this.w * this.h });
     l.cv = cv;
