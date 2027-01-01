@@ -138,3 +138,5 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 .lay .fi.aj{color:#9fc3f5}.lay .fi.aj svg{width:22px;height:22px}
 .gmb{height:26px;border-radius:3px;border:1px solid var(--ln)}.gmc{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.gmc input{width:100%;height:30px;padding:0;border:1px solid var(--ln)}.gmp{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}.gmp button{height:22px;border:1px solid var(--ln)}
 #lpan>div>.lbt:not(.lprop),#lpan .lprop+.lbt{flex-wrap:nowrap}#lpan .lprop+.lbt button{flex:1 1 0;min-width:0;padding:3px 0;display:grid;place-items:center}
+.efc{display:grid;grid-template-columns:66px 1fr;align-items:center}.efc span{color:#c6cad2}.efc input{width:100%;height:22px;padding:0;border:1px solid var(--ln)}
+.lbt{flex-wrap:nowrap}.lbt button{flex:1 1 0;min-width:0;padding-left:0;padding-right:0}

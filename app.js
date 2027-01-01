@@ -72,7 +72,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -1538,8 +1538,12 @@ async function mergeDown() {
   for (const l of [a, b]) if (l.m.tn) { commit({ i: opId(), t: tick(), l: l.id, k: 'tn', tn: l.m.tn }, st); editMeta(l.id, { tn: null }, st); }
   for (const l of [a, b]) if (l.m.lc) { commit({ i: opId(), t: tick(), l: l.id, k: 'lc', c: l.m.lc }, st); editMeta(l.id, { lc: '' }, st); }
   if (b.m.bl) editMeta(b.id, { bl: null }, st); // 合併後就是一般圖層，不再重新填白
+  const rim = l => { if (!l.m.ef) return; if (l.mask) { bakeMask(l, st); doc.tree(); } commit({ i: opId(), t: tick(), l: l.id, k: 'ef', ef: l.m.ef }, st); editMeta(l.id, { ef: null }, st); }, clip = a.m.cl && !b.m.cl; // 外框寫入內容；剪裁上來的圖層要先合併，才不會蓋到下層的外框
+  rim(a);
+  if (!clip) rim(b);
   if (b.mask) bakeMask(b, st);
   if (a.m.v) commit({ i: opId(), t: tick(), l: b.id, k: 'mg', fr: a.id, ...(a.mask && a.mask.m.v ? { ma: a.mask.id } : {}), a: a.m.a, bl: a.m.b, cl: a.m.cl && !b.m.cl ? 1 : 0 }, st);
+  if (clip) { doc.tree(); rim(b); }
   S.mk = false; S.lay = b.id;
   editMeta(a.id, { del: 1 }, st);
   pushUndo(st);
@@ -1595,6 +1599,8 @@ function moveOrder(id, to, rows, shut) { // rows：畫面上由上而下的圖�
   editMeta(id, { pa, o: lo && hi ? (lo.m.o + hi.m.o) / 2 : lo ? lo.m.o + 1 : hi ? hi.m.o - 1 : 1 }, null);
 }
 function toggleTint() { const l = layerOf(S.lay); if (!l || l.m.aj) return; if (l.m.fo) { toast('資料夾不能設定圖層顏色，請選擇裡面的圖層。'); return; } editPicked({ lc: l.m.lc ? '' : S.opt.lc }); }
+function toggleEdge() { const l = layerOf(S.lay); if (!l || l.m.aj) return; editPicked({ ef: l.m.ef ? null : S.opt.ef }); }
+function setEdge(i, v) { const l = layerOf(S.lay); if (!l || !l.m.ef) return; const ef = l.m.ef.slice(); ef[i] = v; S.opt.ef = ef; saveCfg(); editPicked({ ef }); }
 function toggleTone() { const l = layerOf(S.lay); if (!l || l.m.aj) return; if (l.m.fo) { toast('資料夾不能設定網點，請選擇裡面的圖層。'); return; } editPicked({ tn: l.m.tn ? null : S.opt.tn }); }
 const togg = k => { const l = layerOf(S.lay), ms = multi(); if (!l) return; const v = l.m[k] ? 0 : 1; if (!ms.length) { editMeta(l.id, { [k]: v }); return; } const st = []; [l.id, ...ms].forEach(id => editMeta(id, { [k]: v }, st)); pushUndo(st); };
 

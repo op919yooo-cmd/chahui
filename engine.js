@@ -896,6 +896,9 @@ class Doc {
       } else if (op.k === 'tn') { // 把網點寫入內容（合併圖層時）
         const tn = cleanTone(op.tn);
         if (tn) { const im = c.getImageData(0, 0, W, H); toneRect(im, 0, 0, tn); c.putImageData(im, 0, 0); }
+      } else if (op.k === 'ef') { // 把邊界效果寫入內容（合併圖層時）
+        const ef = cleanEdge(op.ef), full = { x: 0, y: 0, w: W, h: H };
+        if (ef) { const e = this.edge(l.cv, ef, full, full); c.clearRect(0, 0, W, H); c.drawImage(e, 0, 0); }
       } else if (op.k === 'lc') { // 把圖層顏色寫入內容（合併圖層時）
         if (isColor(op.c)) { const t = this.tmp(), full = { x: 0, y: 0, w: W, h: H }; t.ctx.drawImage(this.tint(l.cv, op.c, full), 0, 0); c.clearRect(0, 0, W, H); c.drawImage(t, 0, 0); this.release(t); }
       } else if (op.k === 'am') { // 把蒙版套用到圖層；蒙版此後凍結
@@ -1091,14 +1094,54 @@ class Doc {
       const clips = ls.slice(i + 1, j).filter(k => k.m.v !== 0);
       i = j - 1;
       if (l.m.v === 0) continue;
-      if (l.m.fo && l.m.b === 'pass' && l.m.a === 1 && !clips.length && !(l.mask && l.mask.m.v !== 0)) this.steps(T, l.id, skip, out);
+      if (l.m.fo && l.m.b === 'pass' && l.m.a === 1 && !l.m.ef && !clips.length && !(l.mask && l.mask.m.v !== 0)) this.steps(T, l.id, skip, out);
       else out.push({ l, clips });
     }
     return out;
   }
   ovOf(id) { const o = this.over; return !o ? null : o.l === id ? o : (o.also && o.also.find(q => q.l === id)) || null; } // 預覽中的圖層；also 是一起變形的其他圖層
   /* 圖層在 r 之內有內容的範圍；null 表示沒有 */
-  part(l, r, T = this.tree()) {
+  grow(r, n) { const x = Math.max(0, r.x - n), y = Math.max(0, r.y - n); return { x, y, w: Math.min(this.w, r.x + r.w + n) - x, h: Math.min(this.h, r.y + r.h + n) - y }; }
+  part(l, r, T = this.tree()) { // 有邊界效果時，內容影響的範圍會往外多 n 像素
+    if (!l.m.ef) return this.inner(l, r, T);
+    const n = l.m.ef[0] + 1, q = this.inner(l, this.grow(r, n), T);
+    return q && meet(r, this.grow(q, n));
+  }
+  /* 邊界效果：s 在 R 的內容（R 比 r 往外多 n + 1），傳回 r 範圍內加上外框的結果。依到內容的距離計算，所以不論分幾塊算都一樣 */
+  edge(s, ef, r, R) {
+    const [n, col] = ef, W = R.w, H = R.h, c = this.buf('e', r);
+    if (r.w <= 0 || r.h <= 0) return c;
+    const a = s.ctx.getImageData(R.x, R.y, W, H).data, g = new Int32Array(W * H), far = 1e5;
+    let any = false;
+    for (let i = 0; i < g.length; i++) { if (a[i * 4 + 3] >= 96) any = true; else g[i] = i < W ? far : g[i - W] + 1; }
+    if (any) {
+      for (let i = g.length - W - 1; i >= 0; i--) if (g[i + W] + 1 < g[i]) g[i] = g[i + W] + 1;
+      const im = c.ctx.createImageData(r.w, r.h), u = new Uint32Array(im.data.buffer), rgb = parseInt(col.slice(1, 3), 16) | parseInt(col.slice(3, 5), 16) << 8 | parseInt(col.slice(5, 7), 16) << 16, v = new Int32Array(W), f = new Float64Array(W), z = new Float64Array(W + 1), x0 = r.x - R.x, y0 = r.y - R.y;
+      for (let y = 0; y < r.h; y++) {
+        const o = (y + y0) * W;
+        let k = -1;
+        for (let x = 0; x < W; x++) { // 每列求最近的內容（拋物線下緣）
+          const d = g[o + x];
+          if (d > n) continue;
+          const q = d * d + x * x;
+          let t = -1e9;
+          while (k >= 0) { t = (q - f[k]) / (2 * (x - v[k])); if (t > z[k]) break; k--; t = -1e9; }
+          k++; v[k] = x; f[k] = q; z[k] = t;
+        }
+        if (k < 0) continue;
+        for (let x = 0, j = 0; x < r.w; x++) {
+          const X = x + x0;
+          while (j < k && z[j + 1] < X) j++;
+          const d = g[o + v[j]], e = n + 1 - Math.sqrt((X - v[j]) * (X - v[j]) + d * d);
+          if (e > 0) u[y * r.w + x] = (rgb | Math.round(Math.min(1, e) * 255) << 24) >>> 0;
+        }
+      }
+      c.ctx.putImageData(im, r.x, r.y);
+    }
+    blit(c.ctx, s, r);
+    return c;
+  }
+  inner(l, r, T) {
     if (l.mask && l.mask.m.v !== 0 && !(r = this.seen(l.mask, r))) return null;
     if (l.m.fo) { // 資料夾：裡面各圖層範圍的聯集，都碰不到就不必合成
       let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
@@ -1139,19 +1182,20 @@ class Doc {
     const r = this.part(l, r0, T);
     if (l.m.aj) { if (r) this.adjust(c, l, r); for (const k of clips) this.paintStep(c, r0, skip, T, { l: k, clips: [] }, d); return; }
     if (!r) return;
-    const src = (k, r) => {
+    const plain = (k, r) => {
       if (!k.m.fo) return this.src(k, r);
       const g = this.buf('s' + d, r);
       this.paintGroup(g.ctx, r, skip, T, k.id, d + 1);
       if (k.mask && k.mask.m.v !== 0) this.cutMask(g, k.mask, r);
       return g;
     };
-    let s = src(l, r);
-    if (clips.length) {
-      const gc = this.buf('g' + d, r), G = gc.ctx;
-      blit(G, s, r);
+    const ef = l.m.ef, R = ef ? this.grow(r, ef[0] + 1) : r, src = (k, r) => { if (!k.m.ef) return plain(k, r); const q = this.grow(r, k.m.ef[0] + 1); return this.edge(plain(k, q), k.m.ef, r, q); };
+    let s = plain(l, R);
+    if (clips.length) { // 剪裁的內容畫在外框裡面，外框最後才加
+      const gc = this.buf('g' + d, R), G = gc.ctx;
+      blit(G, s, R);
       for (const k of clips) {
-        const q = this.part(k, r, T);
+        const q = this.part(k, R, T);
         if (!q) continue;
         if (k.m.aj) { this.adjust(G, k, q); continue; }
         const ks = src(k, q), cc = this.buf('c' + d, q), C = cc.ctx;
@@ -1162,6 +1206,7 @@ class Doc {
       }
       s = gc;
     }
+    if (ef) s = this.edge(s, ef, r, R);
     c.globalAlpha = l.m.a; c.globalCompositeOperation = gco(l.m.b);
     blit(c, s, r);
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
@@ -1194,11 +1239,13 @@ class Doc {
   render() {
     for (const a of this.active) this.dirty.join(a.s.flush());
     if (this.dirty.empty) return false;
-    const r = this.dirty.int(this.w, this.h), c = this.comp.ctx;
+    const T = this.tree(), rim = id => (T.get(id) || []).reduce((n, l) => l.m.v === 0 ? n : Math.max(n, (l.m.ef ? l.m.ef[0] + 1 : 0) + (l.m.fo ? rim(l.id) : 0)), 0), c = this.comp.ctx;
+    let r = this.dirty.int(this.w, this.h);
     this.dirty.reset();
     if (r.w <= 0 || r.h <= 0) return false;
+    r = this.grow(r, rim(''));
     c.clearRect(r.x, r.y, r.w, r.h);
-    const T = this.tree(), steps = this.steps(T, '');
+    const steps = this.steps(T, '');
     let i = this.below(c, r, T, steps);
     if (!i && this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
     for (; i < steps.length; i++) this.paintStep(c, r, null, T, steps[i], 0);
@@ -1256,7 +1303,7 @@ function cleanOp(o) {
     else if (q.k === 'pf') {
       const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);
       if (!ok(q.r, 4) || !(q.r[2] > 0 && q.r[3] > 0) || !ok(q.q, 8)) return null;
-    } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc', 'tn'].includes(q.k)) return null;
+    } else if (!['f', 'clr', 'fl', 't', 'mg', 'am', 'lc', 'tn', 'ef'].includes(q.k)) return null;
   } catch { return null; }
   return q;
 }
@@ -1307,9 +1354,10 @@ function fixOp(o) {
 }
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 const okPoly = (s, n = 600) => { try { return typeof s === 'string' && s.length < n && dec(s, 2).length >= 6; } catch { return false; } };
+const cleanEdge = v => Array.isArray(v) && typeof v[0] === 'number' && v[0] >= 1 && typeof v[1] === 'string' && /^#[0-9a-f]{6}$/i.test(v[1]) ? [Math.min(60, Math.round(v[0])), v[1]] : null; // 邊界效果 [粗細, 顏色]
 function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分格裡的框線圖層；bl：對話框的本體與尾巴
   m = m || {};
-  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(cleanAdj(m.aj) ? { aj: cleanAdj(m.aj) } : {}), ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
+  return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(cleanAdj(m.aj) ? { aj: cleanAdj(m.aj) } : {}), ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), ...(cleanEdge(m.ef) && !m.aj ? { ef: cleanEdge(m.ef) } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
 /* ---------- PSD 匯出（保留圖層） ---------- */
@@ -1340,7 +1388,7 @@ function toPSD(doc) {
   parts.push(asc('8BPS'), be(1, 2), new Uint8Array(6), be(3, 2), be(H, 4), be(W, 4), be(8, 2), be(3, 2), be(0, 4), be(0, 4));
   const layers = [];
   if (doc.bg) { const c = mk(W, H); c.ctx.fillStyle = doc.bg; c.ctx.fillRect(0, 0, W, H); layers.push({ cv: c, m: cleanMeta({ n: '紙張' }) }); }
-  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else if (l.m.lc || l.m.tn) { const c = mk(W, H); c.ctx.drawImage(doc.look(l, l.cv, { x: 0, y: 0, w: W, h: H }), 0, 0); layers.push({ cv: c, m: l.m, mask: l.mask }); } else layers.push(l); } };
+  const T = doc.tree(), none = mk(W, H), walk = k => { for (const l of T.get(k) || []) { if (l.m.fo) { layers.push({ cv: none, m: cleanMeta({ n: '</Layer group>' }), sec: 3 }); walk(l.id); layers.push({ cv: none, m: l.m, sec: 1, mask: l.mask }); } else if (l.m.ef) { const f = { x: 0, y: 0, w: W, h: H }, c = mk(W, H); c.ctx.drawImage(doc.edge(doc.src(l, f), l.m.ef, f, f), 0, 0); layers.push({ cv: c, m: l.m }); } else if (l.m.lc || l.m.tn) { const c = mk(W, H); c.ctx.drawImage(doc.look(l, l.cv, { x: 0, y: 0, w: W, h: H }), 0, 0); layers.push({ cv: c, m: l.m, mask: l.mask }); } else layers.push(l); } };
   walk('');
   const recs = [], data = [];
   for (const l of layers) {
