@@ -685,7 +685,10 @@ const FILTERS = {
   inv: { n: '反轉色調', p: [] },
   gray: { n: '灰階', p: [] },
   noise: { n: '雜訊', p: [['強度', 1, 100, 20]] },
-  lw: { n: '線寬修正', p: [['方向', 0, 1, 0], ['變化量', .5, 10, 1], ['保留細線', 0, 1, 1]] } // 0 加粗、1 變細
+  lw: { n: '線寬修正', p: [['方向', 0, 1, 0], ['變化量', .5, 10, 1], ['保留細線', 0, 1, 1]] }, // 0 加粗、1 變細
+  mb: { n: '動態模糊', p: [['角度', -180, 180, 0], ['距離', 2, 400, 40], ['方向', 0, 1, 0]] }, // 0 兩側、1 單側
+  rb: { n: '放射狀模糊', p: [['方式', 0, 1, 0], ['強度', 1, 100, 30], ['中心 X', -3e4, 3e4, 0], ['中心 Y', -3e4, 3e4, 0]] }, // 0 放射、1 旋轉
+  mo: { n: '馬賽克', p: [['方塊大小', 2, 200, 16]] }
 };
 /* 每個有內容的像素到最近空白處的距離 */
 function depthMap(d, w, h, th) {
@@ -751,9 +754,114 @@ function lineWidth(d, w, h, thin, r, keep) {
   }
   for (let i = 0; i < N; i++) if (O[i] !== A[i]) d[i * 4 + 3] = 255 - O[i];
 }
+/* 動態模糊：沿著斜線累加，再用前後相減求平均，距離再長速度也一樣。位置誤差在 1/8 像素內 */
+function motionBlur(d, w, h, deg, len, one) {
+  const a = deg * Math.PI / 180, dx = Math.abs(deg) === 90 ? 0 : Math.cos(a), dy = deg % 180 ? -Math.sin(a) : 0, X = Math.abs(dx) >= Math.abs(dy), n = X ? w : h, m = X ? h : w, su = X ? 4 : w * 4, sv = X ? w * 4 : 4, sl = X ? dy / dx : dx / dy, K = sl ? 4 : 1;
+  const e = Math.max(0, len - 1) * Math.abs(X ? dx : dy), fw = (X ? dx : dy) > 0, lo = one ? fw ? e : 0 : e / 2, hi = one ? fw ? 0 : e : e / 2; // 單側：痕跡往角度的方向延伸
+  const S = d.slice(), P = new Float64Array((n + 2) * 4), far = sl * (n - 1);
+  for (let q = Math.floor((Math.min(0, -far) - .5) * K) - 1, Q = Math.ceil((Math.max(0, -far) + m) * K) + 1; q <= Q; q++) {
+    const o = q / K;
+    let x0 = 0, x1 = n - 1;
+    while (x0 < n && !(o + sl * x0 >= -.5 && o + sl * x0 < m - .5)) x0++;
+    while (x1 >= x0 && !(o + sl * x1 >= -.5 && o + sl * x1 < m - .5)) x1--;
+    if (x1 < x0) continue;
+    let r = 0, g = 0, b = 0, s = 0, i = x0 * 4;
+    P[i] = P[i + 1] = P[i + 2] = P[i + 3] = 0;
+    for (let x = x0; x <= x1; x++) {
+      const y = o + sl * x, j = Math.floor(y), f = y - j;
+      if (f < 1) { const t = x * su + (j < 0 ? 0 : j) * sv, A = S[t + 3] * (1 - f); if (A) { r += S[t] * A; g += S[t + 1] * A; b += S[t + 2] * A; s += A; } }
+      if (f > 0) { const t = x * su + (j + 1 >= m ? m - 1 : j + 1) * sv, A = S[t + 3] * f; if (A) { r += S[t] * A; g += S[t + 1] * A; b += S[t + 2] * A; s += A; } }
+      i += 4; P[i] = r; P[i + 1] = g; P[i + 2] = b; P[i + 3] = s;
+    }
+    if (!s) continue;
+    for (let x = x0; x <= x1; x++) {
+      const y = Math.ceil((q - .5) / K + sl * x);
+      if (y < 0 || y >= m || Math.floor((y - sl * x) * K + .5) !== q) continue;
+      const u = Math.max(x0, x - lo), v = Math.min(x1 + 1, x + 1 + hi), ui = Math.min(x1, Math.floor(u)), vi = Math.min(x1, Math.floor(v)), uf = u - ui, vf = v - vi, c = ui * 4, e1 = vi * 4, t = x * su + y * sv;
+      const at = k => P[e1 + k] + (P[e1 + 4 + k] - P[e1 + k]) * vf - P[c + k] - (P[c + 4 + k] - P[c + k]) * uf, A = at(3), al = A / (v - u);
+      if (al < .5) { d[t] = d[t + 1] = d[t + 2] = d[t + 3] = 0; continue; }
+      d[t] = at(0) / A; d[t + 1] = at(1) / A; d[t + 2] = at(2) / A; d[t + 3] = al;
+    }
+  }
+}
+/* 放射狀模糊：分幾次疊加，每次的間隔放大 m 倍，少量取樣就有細密的結果 */
+function radialBlur(d, w, h, rot, pow, cx, cy) {
+  if (w * h > 3.2e6) { // 大畫布：模糊的部分用一半解析度計算，中心附近幾乎不模糊的地方沿用原圖
+    const W = Math.ceil(w / 2), H = Math.ceil(h / 2), e = new Uint8ClampedArray(W * H * 4), span = rot ? pow / 100 * Math.PI / 3 : pow / 100 * .6, P = new Float64Array(4);
+    for (let y = 0, t = 0; y < H; y++) for (let x = 0; x < W; x++, t += 4) {
+      let r = 0, g = 0, b = 0, s = 0, n = 0;
+      for (let j = y * 2; j < Math.min(h, y * 2 + 2); j++) for (let i = x * 2; i < Math.min(w, x * 2 + 2); i++) { const k = (j * w + i) * 4, A = d[k + 3]; r += d[k] * A; g += d[k + 1] * A; b += d[k + 2] * A; s += A; n++; }
+      if (s) { e[t] = r / s; e[t + 1] = g / s; e[t + 2] = b / s; e[t + 3] = s / n; }
+    }
+    radialBlur(e, W, H, rot, pow, cx / 2, cy / 2);
+    for (let y = 0, t = 0; y < h; y++) {
+      const v = (y + .5) / 2 - .5, fv = Math.floor(v), vy = v - fv, y0 = Math.max(0, fv) * W, y1 = Math.min(H - 1, fv + 1) * W, Y = (y + .5 - cy) ** 2;
+      for (let x = 0; x < w; x++, t += 4) {
+        const f = Math.min(1, (Math.sqrt((x + .5 - cx) ** 2 + Y) * span - 1) / 4);
+        if (!(f > 0)) continue;
+        const u = (x + .5) / 2 - .5, fu = Math.floor(u), ux = u - fu, x0 = Math.max(0, fu), x1 = Math.min(W - 1, fu + 1), A = d[t + 3] * (1 - f);
+        P[0] = d[t] * A; P[1] = d[t + 1] * A; P[2] = d[t + 2] * A; P[3] = A;
+        for (let q = 0; q < 4; q++) { const k = ((q & 2 ? y1 : y0) + (q & 1 ? x1 : x0)) * 4, B = e[k + 3] * (q & 1 ? ux : 1 - ux) * (q & 2 ? vy : 1 - vy) * f; if (B) { P[0] += e[k] * B; P[1] += e[k + 1] * B; P[2] += e[k + 2] * B; P[3] += B; } }
+        const s = P[3];
+        if (s < .5) { d[t] = d[t + 1] = d[t + 2] = d[t + 3] = 0; } else { d[t] = P[0] / s; d[t + 1] = P[1] / s; d[t + 2] = P[2] / s; d[t + 3] = s; }
+      }
+    }
+    return;
+  }
+  const R = Math.sqrt(Math.max(cx * cx, (w - cx) ** 2) + Math.max(cy * cy, (h - cy) ** 2)), k = pow / 100, span = rot ? k * Math.PI / 3 : k * .6, tot = Math.max(2, Math.min(1700, R * span)), ps = tot <= 9 ? 1 : tot <= 100 ? 2 : 3, m = Math.ceil(Math.pow(tot, 1 / ps) - 1e-9), last = Math.pow(m, ps) - 1, N = w * h;
+  let F = new Float32Array(N * 4), G = new Float32Array(N * 4);
+  const C = new Uint8Array(N);
+  for (let i = 0; i < N * 4; i += 4) { const a = d[i + 3] / 255; F[i] = d[i] * a; F[i + 1] = d[i + 1] * a; F[i + 2] = d[i + 2] * a; F[i + 3] = d[i + 3]; }
+  for (let p = 0, step = 1; p < ps; p++, step *= m) {
+    G.fill(0); C.fill(0);
+    for (let j = 0; j < m; j++) {
+      const t = (rot ? j - (m - 1) / 2 : j) * step / last, sc = rot ? 1 : Math.pow(1 - span, t), A = rot ? Math.cos(span * t) : sc, B = rot ? Math.sin(span * t) : 0;
+      const edge = (x, y) => { // 取樣點靠近畫布邊緣時
+        const X = x + .5 - cx, Y = y + .5 - cy, u = A * X - B * Y + cx - .5, v = B * X + A * Y + cy - .5;
+        if (!(u >= -.5 && v >= -.5 && u < w - .5 && v < h - .5)) return;
+        const fu = Math.floor(u), fv = Math.floor(v), ux = u - fu, vy = v - fv, o = (y * w + x) * 4, a = (Math.max(0, fv) * w + Math.max(0, fu)) * 4, b = fu < 0 || fu + 1 >= w ? a : a + 4, e = fv < 0 || fv + 1 >= h ? 0 : w * 4;
+        C[y * w + x]++;
+        for (let k = 0; k < 4; k++) G[o + k] += F[a + k] * (1 - ux) * (1 - vy) + F[b + k] * ux * (1 - vy) + F[a + e + k] * (1 - ux) * vy + F[b + e + k] * ux * vy;
+      };
+      const w4 = w * 4, cut = (p, s, hi) => s > 1e-12 ? [(1e-6 - p) / s, (hi - p) / s] : s < -1e-12 ? [(hi - p) / s, (1e-6 - p) / s] : p >= 0 && p < hi ? [0, w] : [1, 0]; // 整列裡不必檢查邊界的範圍
+      for (let y = 0; y < h; y++) {
+        const Y = y + .5 - cy, u0 = A * (.5 - cx) - B * Y + cx - .5, v0 = B * (.5 - cx) + A * Y + cy - .5, [a0, a1] = cut(u0, A, w - 1.001), [b0, b1] = cut(v0, B, h - 1.001);
+        const xs = Math.min(w, Math.max(0, Math.ceil(Math.max(a0, b0)))), xe = Math.max(xs, Math.min(w, Math.floor(Math.min(a1, b1))));
+        for (let x = 0; x < xs; x++) edge(x, y);
+        for (let x = xs, o = (y * w + xs) * 4, c = y * w + xs; x < xe; x++, o += 4, c++) {
+          const u = u0 + A * x, v = v0 + B * x, fu = u | 0, fv = v | 0, a = (fv * w + fu) * 4, e = a + w4, s0 = F[a + 3], s1 = F[a + 7], s2 = F[e + 3], s3 = F[e + 7];
+          C[c]++;
+          if (s0 + s1 + s2 + s3 === 0) continue;
+          const ux = u - fu, vy = v - fv, k3 = ux * vy, k1 = ux - k3, k2 = vy - k3, k0 = 1 - ux - k2;
+          G[o] += F[a] * k0 + F[a + 4] * k1 + F[e] * k2 + F[e + 4] * k3;
+          G[o + 1] += F[a + 1] * k0 + F[a + 5] * k1 + F[e + 1] * k2 + F[e + 5] * k3;
+          G[o + 2] += F[a + 2] * k0 + F[a + 6] * k1 + F[e + 2] * k2 + F[e + 6] * k3;
+          G[o + 3] += s0 * k0 + s1 * k1 + s2 * k2 + s3 * k3;
+        }
+        for (let x = xe; x < w; x++) edge(x, y);
+      }
+    }
+    for (let c = 0, o = 0; c < N; c++, o += 4) { const q = C[c]; if (q) { G[o] /= q; G[o + 1] /= q; G[o + 2] /= q; G[o + 3] /= q; } else { G[o] = F[o]; G[o + 1] = F[o + 1]; G[o + 2] = F[o + 2]; G[o + 3] = F[o + 3]; } }
+    [F, G] = [G, F];
+  }
+  for (let i = 0; i < N * 4; i += 4) { const a = F[i + 3]; if (a < .5) { d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 0; continue; } const s = 255 / a; d[i] = F[i] * s; d[i + 1] = F[i + 1] * s; d[i + 2] = F[i + 2] * s; d[i + 3] = a; }
+}
+function mosaic(d, w, h, s) {
+  for (let y = 0; y < h; y += s) for (let x = 0; x < w; x += s) {
+    const xe = Math.min(w, x + s), ye = Math.min(h, y + s);
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let j = y; j < ye; j++) for (let i = (j * w + x) * 4, e = (j * w + xe) * 4; i < e; i += 4) { const A = d[i + 3]; if (A) { r += d[i] * A; g += d[i + 1] * A; b += d[i + 2] * A; a += A; } }
+    if (!a) continue;
+    r = Math.round(r / a); g = Math.round(g / a); b = Math.round(b / a); a = Math.round(a / ((xe - x) * (ye - y)));
+    for (let j = y; j < ye; j++) for (let i = (j * w + x) * 4, e = (j * w + xe) * 4; i < e; i += 4) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; }
+  }
+}
 function runFilter(im, k, v, seed) {
   const d = im.data, w = im.width, h = im.height, N = d.length;
   if (k === 'blur') return boxBlur(d, w, h, Math.round(v[0]));
+  if (k === 'mb') return motionBlur(d, w, h, v[0], v[1], v[2] >= .5);
+  if (k === 'rb') return radialBlur(d, w, h, v[0] >= .5, v[1], v[2], v[3]);
+  if (k === 'mo') return mosaic(d, w, h, Math.round(v[0]));
   if (k === 'lw') return lineWidth(d, w, h, v[0] >= .5, v[1], v[2] >= .5);
   if (k === 'sharp') {
     const o = new Uint8ClampedArray(d);

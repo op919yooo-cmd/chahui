@@ -468,7 +468,7 @@ new ResizeObserver(() => {
 }).observe(view);
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
-let hover = null, lasso = null, tail = null, selInk = null;
+let fxMove = null, fxPin = null, hover = null, lasso = null, tail = null, selInk = null;
 const penKey = () => S.tool === 'sel' && cur().pen ? 'spz' : S.tool === 'fill' && cur().rf === 'gap' ? 'gsz' : ''; // 不是筆刷、但有筆尖大小的工具
 const tipSize = () => act && act.er ? TOOL.erase.subs[S.sub.erase || 0].b.sz : isBrush(S.tool) ? cur().b.sz : penKey() ? S.opt[penKey()] : 0; // 游標圓圈的大小
 function drawGrid(c) { // 太密時先省略細線，再把粗線隔幾條畫一條
@@ -512,6 +512,7 @@ function drawOver(now) {
   inView();
   if (hover && pos && !T && gridTool()) { const q = toScreen(...gridPt(pos)); c.beginPath(); c.rect(q[0] - 3.5, q[1] - 3.5, 7, 7); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke(); } // 會吸到的格點
   if (PL) plDots(c);
+  if (fxPin) { const q = toScreen(...fxPin); for (const [s, w] of [['#fff', 4], ['#3d7ff0', 2]]) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.arc(...q, 9, 0, 7); c.moveTo(q[0] - 15, q[1]); c.lineTo(q[0] + 15, q[1]); c.moveTo(q[0], q[1] - 15); c.lineTo(q[0], q[1] + 15); c.stroke(); } }
   if (T && T.box && T.g) drawMesh(c);
   else if (T && T.box) {
     const q = handles();
@@ -581,6 +582,7 @@ view.addEventListener('pointerdown', e => {
   }
   if (act) return;
   if (e.button === 1 || space) act = e.shiftKey ? spin(p) : pan(p);
+  else if (fxMove) { fxMove(d); act = { move: d => { if (fxMove) fxMove(d); } }; } // 濾鏡視窗開著：在畫布上決定中心點
   else if (T && T.box) act = dragTransform(p, e);
   else if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) { // 筆尾橡皮擦：不切換面板，下筆才不會變慢
     const t = S.tool; S.tool = 'erase';

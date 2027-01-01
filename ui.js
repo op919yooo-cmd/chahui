@@ -82,13 +82,23 @@ function filterCtl(k, v, im, on) { // 各種色調的調整欄位；直接改寫
     keep.hidden = !v[0];
     return [seg(['加粗', '變細'], v[0], i => { v[0] = i; keep.hidden = !i; save(); }), slider('變化量', .5, 10, v[1], x => { v[1] = x; save(); }, { step: .5 }), keep, note('調整目前圖層所有線條的粗細，數值是線的每一側增減幾像素。有選擇範圍時只改範圍內。適合線稿圖層。')];
   }
+  const keep = () => { S.opt.fx = { ...S.opt.fx, [k]: v.slice(0, 3) }; saveCfg(); on(); }, sl = (i, n, o) => slider(n, FILTERS[k].p[i][1], FILTERS[k].p[i][2], v[i], x => { v[i] = x; keep(); }, o);
+  if (k === 'mb') return [sl(0, '角度'), sl(1, '距離', { log: 1 }), seg(['兩側', '單側'], v[2], i => { v[2] = i; keep(); }), note('0 度是水平，90 度是往上。單側會讓痕跡只往角度的方向延伸。')];
+  if (k === 'rb') return [seg(['放射', '旋轉'], v[0], i => { v[0] = i; keep(); }), sl(1, '強度'), note('在畫布上點一下或拖曳，決定中心點。')];
+  if (k === 'mo') return [sl(0, '方塊大小', { log: 1 })];
   if (k !== 'gm') return FILTERS[k].p.map((p, i) => slider(p[0], p[1], p[2], v[i], x => { v[i] = x; on(); }));
   const bar = h('div.gmb'), cs = ['暗部', '中間', '亮部'].map((n, i) => h('input', { type: 'color', value: v[i], 'aria-label': n, title: n, oninput: e => { v[i] = e.target.value; draw(); on(); } }));
   const draw = () => { bar.style.background = 'linear-gradient(90deg,' + v.join() + ')'; cs.forEach((c, i) => { c.value = v[i]; }); };
   draw();
   return [bar, h('div.gmc', null, cs), h('div.gmp', null, GMS.map(([n, ...c]) => h('button', { type: 'button', style: { background: 'linear-gradient(90deg,' + c.join() + ')' }, title: n, 'aria-label': n, onclick: () => { c.forEach((x, i) => { v[i] = x; }); draw(); on(); } }))), note('依明暗換成漸層的顏色：左邊是暗部，右邊是亮部。')];
 }
-const adjInit = k => k === 'curve' ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : k === 'gm' ? GM0.slice() : k === 'lw' ? filterVals('lw', S.opt.lw) : FILTERS[k].p.map(p => p[3]);
+function fxInit(k) { // 沿用上次的數值；放射狀模糊的中心預設為選擇範圍或畫布的中央
+  const v = filterVals(k, S.opt.fx && S.opt.fx[k]);
+  if (k === 'mo') v[0] = Math.round(v[0]);
+  if (k === 'rb') { let b = [0, 0, doc.w, doc.h]; if (S.sel) { const p = S.sel.flatMap(polyOf), x = p.map(q => q[0]), y = p.map(q => q[1]), f = (a, g) => a.reduce((m, c) => g(m, c)); b = [f(x, Math.min), f(y, Math.min), f(x, Math.max), f(y, Math.max)]; } v[2] = Math.round((b[0] + b[2]) / 2); v[3] = Math.round((b[1] + b[3]) / 2); }
+  return v;
+}
+const adjInit = k => ['mb', 'rb', 'mo'].includes(k) ? fxInit(k) : k === 'curve' ? [0, 1, 2, 3].map(() => [0, 0, 255, 255]) : k === 'gm' ? GM0.slice() : k === 'lw' ? filterVals('lw', S.opt.lw) : FILTERS[k].p.map(p => p[3]);
 function adjPick() {
   const close = dlg('新增色調補償圖層', [note('會影響下方所有圖層，原圖不變，之後隨時可以再調整。有選擇範圍時，只套用在範圍內。'), h('div.adjs', null, ADJ.map(k => h('button', { type: 'button', onclick: () => { close(); adjDlg(k); } }, FILTERS[k].n)))], [['取消']], { nofocus: true });
 }
@@ -122,17 +132,21 @@ function filterDlg(k) {
   const F = FILTERS[k], CU = k === 'curve', v = adjInit(k), op = mkOp('fl', { n: k, fv: v });
   if (!F.p.length && !CU && k !== 'gm') { commit(op); return; }
   const c = mk(doc.w, doc.h), base = l.cv.ctx.getImageData(0, 0, doc.w, doc.h), sel = S.sel;
-  let ok = false, q = 0;
-  const run = () => {
-    const im = new ImageData(new Uint8ClampedArray(base.data), doc.w, doc.h);
-    runFilter(im, k, v, hash(op.i)); c.ctx.putImageData(im, 0, 0);
+  const big = k === 'mb' || k === 'rb';
+  let ok = false, q = 0, half = null, tid = 0;
+  const run = fast => { // 較花時間的濾鏡：調整途中先用一半解析度，停下來再算清楚
+    if (fast === true && !half) { const t = mk(Math.ceil(doc.w / 2), Math.ceil(doc.h / 2)); t.ctx.imageSmoothingQuality = 'high'; t.ctx.drawImage(l.cv, 0, 0, doc.w / 2, doc.h / 2); half = { t, d: t.ctx.getImageData(0, 0, t.width, t.height) }; }
+    const B = fast === true ? half.d : base, im = new ImageData(new Uint8ClampedArray(B.data), B.width, B.height);
+    runFilter(im, k, fast === true ? k === 'mb' ? [v[0], v[1] / 2, v[2]] : [v[0], v[1], v[2] / 2, v[3] / 2] : v, hash(op.i));
+    if (fast === true) { half.t.ctx.putImageData(im, 0, 0); c.ctx.clearRect(0, 0, doc.w, doc.h); c.ctx.drawImage(half.t, 0, 0, B.width * 2, B.height * 2); } else c.ctx.putImageData(im, 0, 0);
     doc.over = { l: l.id, draw: (x, r) => { blit(x, l.cv, r); x.save(); if (sel) x.clip(selPath(sel), 'evenodd'); x.clearRect(r.x, r.y, r.w, r.h); blit(x, c, r); x.restore(); } };
     doc.touch();
   };
+  const later = () => { cancelAnimationFrame(q); clearTimeout(tid); q = requestAnimationFrame(() => run(big)); if (big) tid = setTimeout(run, 260); };
   run();
-  const later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
+  if (k === 'rb') { const pin = d => { v[2] = Math.round(clamp(d[0], -2e4, 2e4)); v[3] = Math.round(clamp(d[1], -2e4, 2e4)); fxPin = [v[2], v[3]]; ovDirty = true; }; pin([v[2], v[3]]); fxMove = d => { pin(d); later(); }; }
   dlg(F.n, filterCtl(k, v, base, later), [['取消'], ['套用', () => { ok = true; }, 1]],
-    { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
+    { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); clearTimeout(tid); fxMove = fxPin = null; ovDirty = true; noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
 }
 function borderDlg() {
   if (!S.sel) { toast('請先建立選擇範圍。'); return; }
@@ -404,7 +418,7 @@ const MENUS = {
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], ['網格變形', () => startTransform('mesh')], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
-  '濾鏡': ['lw', 'blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
+  '濾鏡': ['lw', 'blur', 'mb', 'rb', 'sharp', 'mo', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler], 0, [() => (S.opt.grid.on ? '隱藏' : '顯示') + '格線', gridShow, 'Shift+H'], [() => (S.opt.grid.sn ? '關閉' : '開啟') + '吸附格線', gridSnap, 'Shift+G'], ['格線設定…', gridDlg]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
   '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['分享與匯入筆刷…', () => subShare()], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
