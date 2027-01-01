@@ -225,6 +225,7 @@ function applyMeta(id, m, r) {
 }
 function editMeta(id, patch, steps) {
   const a = doc.layer(id).m, b = { ...a, ...patch }, key = Object.keys(patch).join();
+  if (key === 'a') fadeAt = performance.now();
   putMeta(id, b);
   if (steps) { steps.push({ l: id, a, b }); return; }
   const last = S.undo[S.undo.length - 1]; // 連續拖曳滑桿合併成一步
@@ -625,9 +626,9 @@ function frame(now) {
   doc.focus = S.lay;
   if (act && act.rest) act.rest();
   if (doc.lazy.on) doc.eye = eyeRect(); // 量版面有成本，要用到才量
-  const drew = doc.render(true);
+  const held = holding(now), drew = held ? gpu.live() : doc.render(true);
   if (drew) navDirty = true;
-  if (gpu && gpu.d === doc) gpu.tick(drew); else if (doc.stale) { doc.stale = false; doc.copy(); }
+  if (gpu && !held && gpu.d === doc) gpu.tick(drew); else if (!held && doc.stale) { doc.stale = false; doc.copy(); }
   fxTip();
   qbSync();
   if (posDirty && pos) { posDirty = false; $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`; }
@@ -752,6 +753,7 @@ function pick(d) {
   const f = q => {
     const x = Math.floor(q[0]), y = Math.floor(q[1]), l = layerOf(S.lay);
     if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return;
+    unhold(true); if (doc.lazy.on) doc.render(); // 要讀最新的顏色
     const c = (S.tool === 'eye' && cur().rf === 'cur' && l ? l.cv : doc.comp).ctx.getImageData(x, y, 1, 1).data;
     if (c[3] > 8) setColor(rgb2hex(c[0], c[1], c[2]), true);
   };
@@ -1068,12 +1070,13 @@ let pvc = null;
 /* 漸層、集中線這類會蓋滿整張的預覽：把圖層複製到顯示卡上，每次移動都在那裡合成原尺寸，直接貼到畫面。
    只用在拖曳中。comp 和圖層都不會動到，放手後照常由 CPU 畫 */
 class Gpu {
-  constructor(d) { this.d = d; this.dirty = true; }
+  constructor(d) { this.d = d; this.dirty = true; this.hold = ''; this.parts = new Map(); }
   on(f) { onGpu = true; try { return f(); } finally { onGpu = false; } } // f 裡新建的畫布放在顯示卡上
-  static can(d) { // 要讀回像素的圖層（網點、色調補償、邊界效果）不適合；圖層太多時太占記憶體
-    if (!d.show || d.loading || d.busy || d.active.size || d.over) return false;
+  static can(d, over) { // 要讀回像素的圖層（網點、色調補償、邊界效果）不適合；圖層太多時太占記憶體
+    if (!d.show || d.loading || d.busy || d.active.size || (d.over && !over)) return false;
     let n = 4;
     for (const l of d.layers.values()) { if (!l.m || l.m.del) continue; if (l.pend || l.m.tn || l.m.aj || l.m.ef) return false; if (!l.box.empty) n++; }
+    if (over) for (const o of [d.over, ...d.over.also]) n += (o.base ? 1 : 0) + (o.cut ? 1 : 0);
     return n * d.w * d.h <= 4.8e7;
   }
   sync() { // 有變的圖層才重新複製，每幀一個：真正的上傳排在後面才做，量不到時間。全部好了才傳回 true
@@ -1091,6 +1094,7 @@ class Gpu {
       k.of = l.cv; k.ofRev = l.rev; k.rev++; k.box = l.box;
       if (!l.box.empty && !this.ready) return false;
     }
+    if (this.hold === 'xf') for (const o of [d.over, ...d.over.also]) for (const c of [o.base, o.cut]) if (c && !this.parts.has(c)) { const k = mk(d.w, d.h); k.ctx.drawImage(c, 0, 0); this.parts.set(c, k); return false; }
     return true;
   }
   set(ops) {
@@ -1102,14 +1106,27 @@ class Gpu {
     for (const op of ops) d.apply({ cv: k }, op);
   }
   paint() {
-    const { d, ops } = this, x = d.show.ctx, id = ops[0].l;
+    const { ops } = this, id = ops[0].l;
     this.on(() => {
       if (!this.sync()) return;
       const m = this.m;
       this.dirty = false; this.ready = true; m.focus = id;
       m.over = { l: id, draw: (c, r) => { blit(c, m.layers.get(id).cv, r); if (this.cpu) { blit(c, this.ink, r); return; } c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); for (const op of ops) m.apply({ cv: { ctx: c } }, op); c.restore(); } };
-      m.touch(); m.draw();
-      x.globalCompositeOperation = 'copy'; x.drawImage(m.comp, 0, 0); x.globalCompositeOperation = 'source-over';
+      this.put();
+    });
+  }
+  put() { const x = this.d.show.ctx, m = this.m; m.touch(); m.draw(); x.globalCompositeOperation = 'copy'; x.drawImage(m.comp, 0, 0); x.globalCompositeOperation = 'source-over'; }
+  live() { // 移動圖層、調不透明度的途中：doc 先不合成，由這裡顯示最新的樣子。傳回這一幀有沒有更新畫面
+    const { d } = this;
+    if (this.ready && this.at === d.vers) return false;
+    return this.on(() => {
+      if (!this.sync()) return false;
+      const m = this.m, { tx, ty } = T || {};
+      const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, tx, ty); c.restore(); } });
+      this.ready = true; this.at = d.vers; m.focus = S.lay;
+      m.over = this.hold === 'xf' ? { ...move(d.over), also: d.over.also.map(move) } : null;
+      this.put();
+      return true;
     });
   }
   tick(drew) { // 每幀一次。drew：這一幀 doc 更新過畫面（例如朋友畫了一筆）
@@ -1119,8 +1136,27 @@ class Gpu {
   }
   close() { this.d.stale = true; } // 用 comp 蓋回去就好
 }
-let gpu = null;
+let gpu = null, fadeAt = -1e9; // fadeAt：上次調不透明度的時間
+function holding(now) { // 這一幀要不要由顯示卡顯示
+  if (gpu && gpu.d !== doc) gpu = null;
+  if (gpu && !gpu.hold) return false;
+  const big = (w, H) => w * H >= doc.w * doc.h * .3, l = layerOf(S.lay); // 範圍小的，原本的做法就夠快
+  const kind = T ? doc.over && doc.over.also && !T.q && !T.g && T.sx === 1 && T.sy === 1 && !T.r && Number.isInteger(T.tx) && Number.isInteger(T.ty) && big(T.b.w, T.b.h) ? 'xf' : '' // 只有平移。縮放和旋轉要重新取樣，照舊由 CPU 畫
+    : now - fadeAt < 250 && l && (l.m.fo || (!l.box.empty && big(l.box.c - l.box.a, l.box.d - l.box.b))) ? 'a' : '';
+  if (!kind || (gpu && gpu.hold !== kind) || !Gpu.can(doc, kind === 'xf')) { unhold(); return false; }
+  if (!gpu) { gpu = new Gpu(doc); gpu.hold = kind; }
+  return true;
+}
+function unhold(now) { // 換回原本的做法。now：馬上要讀 comp
+  const q = gpu;
+  if (!q || !q.hold) return;
+  gpu = null;
+  if (q.d !== doc || !q.ready) return; // 還沒顯示過：要更新的地方都還記著，照常合成
+  if (q.hold === 'a' && !now) doc.putOff(); else { doc.touch(); doc.stale = true; }
+  if (now) doc.render();
+}
 function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
+  unhold();
   if (gpu && gpu.d !== doc) gpu = null;
   const ok = ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc);
   if (gpu) { if (ok) return gpu; noPreview(); return null; }
@@ -1151,6 +1187,7 @@ function preview(ops) {
   st.at.forEach(a => doc.touch(a));
 }
 const noPreview = () => {
+  unhold();
   if (gpu) { const q = gpu; gpu = null; if (q.d === doc) q.close(); return; }
   const s = pvc && pvc.st, on = s && s.over && doc.over === s.over;
   doc.over = null;
@@ -2113,7 +2150,7 @@ function startTransform(box) {
     const cut = S.sel ? b.cut : l.cv; // 沒有選取範圍就直接用原圖層，圖層多時才不會佔用大量記憶體
     b.cut = null;
     let src = null, wc = null, wv = -1; // 自由變形的預覽：形狀改變時才重算
-    return { l: l.id, draw: (c, r) => {
+    return { l: l.id, base, cut: cut === l.cv ? null : cut, draw: (c, r) => {
       if (base) blit(c, base, r);
       if (T.q || T.g) {
         if (wv !== T.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); if (T.g) meshTo(wc, src, rectOf(T.b), T.gn, T.g, T.fast, l.m.mo && !S.sel); else warpTo(wc, src, rectOf(T.b), T.q, T.fast); wv = T.ver; }
@@ -2121,8 +2158,8 @@ function startTransform(box) {
       }
       c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
   });
-  const x = Math.min(...main.map(p => p.b.x)), y = Math.min(...main.map(p => p.b.y)), b = { x, y, w: Math.max(...main.map(p => p.b.x + p.b.w)) - x, h: Math.max(...main.map(p => p.b.y + p.b.h)) - y };
-  T = { ids: ps.map(p => p.l.id), b, box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0, q: null, g: null, gn: null, hs: [], ver: 0, fast: false };
+  const around = ps => { const x = Math.min(...ps.map(p => p.b.x)), y = Math.min(...ps.map(p => p.b.y)); return { x, y, w: Math.max(...ps.map(p => p.b.x + p.b.w)) - x, h: Math.max(...ps.map(p => p.b.y + p.b.h)) - y }; }, b = around(main);
+  T = { ids: ps.map(p => p.l.id), b, all: around(ps), box, tx: 0, ty: 0, sx: 1, sy: 1, r: 0, q: null, g: null, gn: null, hs: [], ver: 0, fast: false };
   doc.over = { ...parts[0], also: parts.slice(1) };
   const upd = p => { Object.assign(T, p); xfTouch(); }, step = f => () => { T.hs.push(xfSnap()); f(); xfBar(); };
   doc.touch(); xfTouch();
@@ -2205,7 +2242,7 @@ function freeQuad(on) {
   xfBar();
 }
 function xfTouch() { // 變形預覽：只重畫內容原本與現在所在的範圍
-  const { x, y, w, h: H } = T.b, m = tmat(), q = new Rect();
+  const { x, y, w, h: H } = T.all, m = tmat(), q = new Rect(); // all：連同蒙版。蒙版可能比圖層的內容大
   T.ver++;
   if (T.g) { const [a, b, c, d] = meshBox(T.g), e = (c - a) * .3 + 6, f = (d - b) * .3 + 6; q.add(a - e, b - f, 1); q.add(c + e, d + f, 1); }
   else if (T.q) for (let i = 0; i < 8; i += 2) q.add(T.q[i], T.q[i + 1], 6);

@@ -1287,6 +1287,7 @@ class Doc {
     this.bg2 = false;        // 濾鏡是否在背景計算（只有正在編輯的畫布）
     this.lazy = new Cells(w, h); this.turn = 0; this.px = 1.3e5; // 可以分幾幀慢慢更新的格子
     this.show = null;        // 畫面上看到的畫布；comp 留在記憶體負責合成與取色
+    this.vers = 0;           // 畫面內容每次要更新就加 1
     this.stale = false;      // show 上還留著拖曳預覽，要用 comp 蓋回去
   }
   tmp() { return this.pool.pop() || mk(this.w, this.h); }
@@ -1325,8 +1326,10 @@ class Doc {
     c.ctx.clearRect(r.x, r.y, r.w, r.h);
     return c;
   }
-  touch(r) { if (!r) this.whole = true; else if (r.cells) this.cells.or(r.cells); else if (!r.empty) this.cells.box(r.a, r.b, r.c, r.d); this.dirty.join(r || Rect.full(this.w, this.h)); }
-  touchSoon(r) { if (r && r.empty) return; if (r) this.lazy.box(r.a, r.b, r.c, r.d); else { this.lazy.f.fill(1); this.lazy.on = true; } } // 整張都要更新，但可以分幾幀做：看得到的先
+  touch(r) { this.vers++; if (!r) this.whole = true; else if (r.cells) this.cells.or(r.cells); else if (!r.empty) this.cells.box(r.a, r.b, r.c, r.d); this.dirty.join(r || Rect.full(this.w, this.h)); }
+  /* 整張改成慢慢更新。畫面已經由別的方式顯示正確的樣子時用 */
+  putOff() { this.dirty.reset(); this.cells.clear(); this.whole = false; this.touchSoon(); }
+  touchSoon(r) { if (r && r.empty) return; this.vers++; if (r) this.lazy.box(r.a, r.b, r.c, r.d); else { this.lazy.f.fill(1); this.lazy.on = true; } } // 整張都要更新，但可以分幾幀做：看得到的先
   some(all) { // 把排隊的格子搬一部分到這一幀。從上次停下的地方繼續，一直有新的更新時下半部才不會輪不到
     const z = this.lazy, { n, m, f } = z;
     if (!z.on) return;
