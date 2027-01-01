@@ -625,7 +625,9 @@ function frame(now) {
   doc.focus = S.lay;
   if (act && act.rest) act.rest();
   if (doc.lazy.on) doc.eye = eyeRect(); // 量版面有成本，要用到才量
-  if (doc.render(true)) navDirty = true;
+  const drew = doc.render(true);
+  if (drew) navDirty = true;
+  if (gpu && gpu.d === doc) gpu.tick(drew); else if (doc.stale) { doc.stale = false; doc.copy(); }
   fxTip();
   qbSync();
   if (posDirty && pos) { posDirty = false; $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`; }
@@ -1063,8 +1065,74 @@ function paint(d, e) {
 
 /* 預覽用：在暫存層套用操作後疊在圖層上 */
 let pvc = null;
+/* 漸層、集中線這類會蓋滿整張的預覽：把圖層複製到顯示卡上，每次移動都在那裡合成原尺寸，直接貼到畫面。
+   只用在拖曳中。comp 和圖層都不會動到，放手後照常由 CPU 畫 */
+class Gpu {
+  constructor(d) { this.d = d; this.dirty = true; }
+  on(f) { onGpu = true; try { return f(); } finally { onGpu = false; } } // f 裡新建的畫布放在顯示卡上
+  static can(d) { // 要讀回像素的圖層（網點、色調補償、邊界效果）不適合；圖層太多時太占記憶體
+    if (!d.show || d.loading || d.busy || d.active.size || d.over) return false;
+    let n = 4;
+    for (const l of d.layers.values()) { if (!l.m || l.m.del) continue; if (l.pend || l.m.tn || l.m.aj || l.m.ef) return false; if (!l.box.empty) n++; }
+    return n * d.w * d.h <= 4.8e7;
+  }
+  sync() { // 有變的圖層才重新複製，每幀一個：真正的上傳排在後面才做，量不到時間。全部好了才傳回 true
+    const { d } = this;
+    if (!this.m) { this.m = new Doc(d.w, d.h, d.bg); return false; }
+    const m = this.m;
+    for (const id of m.layers.keys()) if (!d.layers.has(id)) m.layers.delete(id);
+    for (const l of d.layers.values()) {
+      if (!l.m) continue;
+      const had = m.layers.has(l.id), k = m.layer(l.id);
+      k.m = l.m;
+      if (k.of === l.cv && k.ofRev === l.rev) continue;
+      if (had) k.cv.ctx.clearRect(0, 0, m.w, m.h);
+      if (!l.box.empty) k.cv.ctx.drawImage(l.cv, 0, 0);
+      k.of = l.cv; k.ofRev = l.rev; k.rev++; k.box = l.box;
+      if (!l.box.empty && !this.ready) return false;
+    }
+    return true;
+  }
+  set(ops) {
+    this.ops = ops = ops.map(o => { o = { ...o }; delete o.al; return o; }); this.dirty = true; // 和原本的預覽一樣不看透明度鎖定
+    this.cpu = ops.some(o => o.k === 'f' || o.s);
+    if (!this.cpu) return;
+    const { d } = this, k = this.ink || (this.ink = mk(d.w, d.h)); // 線條和選取範圍由 CPU 畫，邊緣才和放手後一樣平滑
+    k.ctx.clearRect(0, 0, d.w, d.h);
+    for (const op of ops) d.apply({ cv: k }, op);
+  }
+  paint() {
+    const { d, ops } = this, x = d.show.ctx, id = ops[0].l;
+    this.on(() => {
+      if (!this.sync()) return;
+      const m = this.m;
+      this.dirty = false; this.ready = true; m.focus = id;
+      m.over = { l: id, draw: (c, r) => { blit(c, m.layers.get(id).cv, r); if (this.cpu) { blit(c, this.ink, r); return; } c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); for (const op of ops) m.apply({ cv: { ctx: c } }, op); c.restore(); } };
+      m.touch(); m.draw();
+      x.globalCompositeOperation = 'copy'; x.drawImage(m.comp, 0, 0); x.globalCompositeOperation = 'source-over';
+    });
+  }
+  tick(drew) { // 每幀一次。drew：這一幀 doc 更新過畫面（例如朋友畫了一筆）
+    if (!this.d.layers.has(this.ops[0].l)) { noPreview(); return; }
+    if (!Gpu.can(this.d)) { const o = this.ops; noPreview(); preview(o); return; } // 朋友開始畫、圖層改了設定：換回原本的做法
+    if (drew || this.dirty) this.paint();
+  }
+  close() { this.d.stale = true; } // 用 comp 蓋回去就好
+}
+let gpu = null;
+function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
+  if (gpu && gpu.d !== doc) gpu = null;
+  const ok = ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc);
+  if (gpu) { if (ok) return gpu; noPreview(); return null; }
+  if (!ok) return null;
+  let n = 0;
+  for (const o of ops) { const r = doc.area(o); if (!r.empty) { const q = r.int(doc.w, doc.h); n += q.w * q.h; } }
+  return n < doc.w * doc.h * .3 ? null : gpu = new Gpu(doc);
+}
 /* 圖形、漸層、對話框等拖曳時的預覽。只清除上一次畫到的地方、只更新有變的格子 */
 function preview(ops) {
+  const g = gpuFor(ops);
+  if (g) { g.set(ops); return; }
   const l = layerOf(ops[0].l), whole = ops.some(o => o.c === ''), all = { x: 0, y: 0, w: doc.w, h: doc.h }; // whole：擦除類要連同原內容一起預覽
   if (!pvc || pvc.width !== doc.w || pvc.height !== doc.h) pvc = mk(doc.w, doc.h);
   const was = pvc.st, c = pvc.ctx, same = was && was.whole === whole && (!whole || (was.doc === doc && was.l === l && was.cv === l.cv && was.rev === l.rev)), old = doc.over, on = old && was && old === was.over;
@@ -1083,6 +1151,7 @@ function preview(ops) {
   st.at.forEach(a => doc.touch(a));
 }
 const noPreview = () => {
+  if (gpu) { const q = gpu; gpu = null; if (q.d === doc) q.close(); return; }
   const s = pvc && pvc.st, on = s && s.over && doc.over === s.over;
   doc.over = null;
   if (on) s.at.forEach(a => doc.touch(a)); else doc.touch();

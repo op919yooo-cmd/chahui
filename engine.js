@@ -5,10 +5,11 @@
 const isColor = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
 const SNAP = (navigator.deviceMemory || 8) <= 4 ? 40e6 : 100e6; // 復原快照總像素數（每像素 4 位元組）
+let onGpu = false; // 只有拖曳預覽會打開
 function mk(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  c.ctx = c.getContext('2d', { willReadFrequently: true });
+  c.ctx = c.getContext('2d', { willReadFrequently: !onGpu });
   return c;
 }
 /* 從大畫布複製一塊出來後馬上畫完。否則複製還排在佇列裡時去改那張大畫布，瀏覽器會先把它整張複製一份（1200 萬像素約 10 毫秒） */
@@ -1286,6 +1287,7 @@ class Doc {
     this.bg2 = false;        // 濾鏡是否在背景計算（只有正在編輯的畫布）
     this.lazy = new Cells(w, h); this.turn = 0; this.px = 1.3e5; // 可以分幾幀慢慢更新的格子
     this.show = null;        // 畫面上看到的畫布；comp 留在記憶體負責合成與取色
+    this.stale = false;      // show 上還留著拖曳預覽，要用 comp 蓋回去
   }
   tmp() { return this.pool.pop() || mk(this.w, this.h); }
   release(c, rs = [{ x: 0, y: 0, w: this.w, h: this.h }]) { c.ctx.setTransform(1, 0, 0, 1, 0, 0); c.ctx.globalCompositeOperation = 'source-over'; c.ctx.globalAlpha = 1; for (const r of rs) c.ctx.clearRect(r.x, r.y, r.w, r.h); if (this.pool.length < 4) this.pool.push(c); }
@@ -2074,7 +2076,7 @@ class Doc {
       for (let i = n; i < steps.length; i++) this.paintStep(c, r, null, T, steps[i], 0);
       if (this.show && !all) this.copy(r); else settled(this.comp); // 每格合成完就真正畫完，接著改暫存畫布才不會被整張複製
     }
-    if (all) this.copy();
+    if (all) { this.copy(); this.stale = false; }
     return true;
   }
   flat(bg, skip) {
