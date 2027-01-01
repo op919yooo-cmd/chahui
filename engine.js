@@ -1490,21 +1490,39 @@ class Doc {
   keySoon(l) {
     const n = l.ops.length, last = l.keys.length ? l.keys[l.keys.length - 1].n : 0;
     if (!l.due && n % 12 && (l.cost || 0) < 45) return;
-    if (n % 240 === 0 || n - last >= 36) { this.key(l, true); return; } // 一直沒有空檔就不再等
-    l.due = true;
     clearTimeout(l.dueT);
+    if (n % 240 === 0 || n - last >= 48) { this.key(l, true); return; } // 一直沒有空檔就不再等
+    l.due = true;
+    if (n - last >= 36) { this.keyBg(l); return; }
     l.dueT = setTimeout(() => {
       if (!l.due || l.pend || this.loading) return;
-      if (this.active.size || this.over) this.keySoon(l); else this.key(l, true);
+      if (this.active.size || this.over) this.keySoon(l); else this.keyBg(l);
     }, 250);
+  }
+  /* 分段做快照，一次做完大畫布會停 60 毫秒。做到一半圖層有變就作廢，等下一個空檔 */
+  async keyBg(l) {
+    const n = l.ops.length, rev = l.rev;
+    await breathe(); // 先讓這一筆放完
+    const at = l.rev, cv = l.cv, ok = () => !this.gone && l.due && !l.pend && !this.loading && l.rev === at && l.cv === cv && l.ops.length === n;
+    if (at - rev > 1 || !ok()) { if (!this.gone && l.due && !l.pend && !this.loading) this.keySoon(l); return; }
+    if (l.keys.some(k => k.n >= n)) { l.cost = 0; l.due = false; return; }
+    const r = l.box.empty ? { w: 0 } : l.box.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? new Tiles(r.w, r.h) : null;
+    if (c && !await bands({ x: 0, y: 0, w: r.w, h: r.h }, b => c.each(b, (t, a, h, o) => { t.ctx.drawImage(cv, r.x, r.y + a, r.w, h, 0, a - o, r.w, h); settled(t); }), ok) || !ok()) {
+      if (!this.gone && l.due && !l.pend && !this.loading) this.keySoon(l);
+      return;
+    }
+    this.stashKey(l, n, c, r);
   }
   key(l, now) {
     const n = l.ops.length;
     if (!now && n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
-    l.cost = 0; l.due = false;
-    if (now && l.keys.some(k => k.n >= n)) return;
+    if (now && l.keys.some(k => k.n >= n)) { l.cost = 0; l.due = false; return; }
     const r = l.box.empty ? { w: 0 } : l.box.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null; // 只存有內容的範圍
     if (c) { c.ctx.drawImage(l.cv, -r.x, -r.y); settled(c); }
+    this.stashKey(l, n, c, r);
+  }
+  stashKey(l, n, c, r) { // 收下做好的快照
+    l.cost = 0; l.due = false;
     l.keys.push({ n, c, x: r.x, y: r.y });
     // 保留最近 3 個，以及每 240 筆一個的稀疏快照（最多 2 個）
     const k = this.w * this.h > 2.5e6 ? 2 : 3, near = l.keys.slice(-k), far = l.keys.slice(0, -k).filter(k => k.n % 240 === 0).slice(-2);
