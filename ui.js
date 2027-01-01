@@ -522,6 +522,7 @@ function subsUI() {
 function subCopy() {
   const t = TOOL[S.tool], s = cur();
   if (!s.b) { toast('請先選擇筆刷類工具。'); return; }
+  if (s.vx) { toast('向量橡皮擦不能複製。'); return; }
   if (t.subs.filter(x => x.cus).length >= 40) { toast('每種工具最多 40 個自訂筆刷。'); return; }
   const n = h('input', { type: 'text', value: s.n + ' 2', maxLength: 30 });
   dlg('複製輔助工具', [n, note('會以目前的設定建立自己的筆刷，之後怎麼調都不影響原本的筆刷。')], [['取消'], ['建立', () => { t.subs.push(cleanSub({ n: n.value.trim() || s.n, b: s.b, a: s.a, st: s.st })); setTool(t.id, t.subs.length - 1); showSub(); }, 1]]);
@@ -613,7 +614,7 @@ function subDelete() {
 const TIPN = { round: '圓形', chalk: '粗糙', bristle: '鬃毛', star: '星星', sakura: '櫻花', leaf: '葉子', heart: '愛心', bubble: '泡泡', img: '自訂圖案' }, TEXN = { '': '無', grain: '紙紋', canvas: '畫布', tone: '網點' };
 function detailDlg() {
   const s = cur(), id = S.tool;
-  if (!s.b) { toast('請先選擇筆刷類工具。'); return; }
+  if (!s.b || s.vx) { toast(s.vx ? '向量橡皮擦的設定都在工具屬性裡。' : '請先選擇筆刷類工具。'); return; }
   const back = JSON.stringify({ b: s.b, a: s.a, st: s.st }), box = h('div.det'), pv = h('div.pv');
   let ok = false;
   const show = () => { pv.replaceChildren(brushPrev(s)); ovDirty = true; }, chg = again => { show(); propsUI(); prevLater(); if (again) fill(); };
@@ -720,6 +721,8 @@ function propsUI() {
     const b = s.b, liq = b.k === 'liq', wet = b.k === 'blur' || b.k === 'smudge' || liq, pen = b.k === 'pen', mix = b.k === 'mix', P = { p: 1 };
     const B = (n, k, lo, hi, o = {}) => { const q = o.p ? 100 : 1; out.push(slider(n, lo, hi, (b[k] ?? BD[k]) * q, sv(v => { b[k] = v / q; if (k === 'sz') sizesUI(); ovDirty = true; prevLater(); }), o)); };
     B('筆刷尺寸', 'sz', 1, 800, { log: 1 });
+    if (s.vx) out.push(seg(['擦到交點', '只擦碰到', '整條線'], O.vm, sv(v => { O.vm = v; })), note('一筆一筆地擦除線條。「擦到交點」會把畫過頭的線，從碰到的地方一路擦到與其他線的交點。拖曳時標成紅色的部分，放開後就會消失。'));
+    else {
     if (!wet && !mix) out.push(slider('不透明度', 1, 100, s.a * 100, sv(v => { s.a = v / 100; })));
     if (!pen) B(mix ? '顏料濃度' : wet ? '強度' : '筆刷濃度', 'fl', 1, 100, P);
     if (!pen && !liq && (b.tip || 'round') === 'round') B('硬度', 'hd', 0, 100, P);
@@ -732,6 +735,7 @@ function propsUI() {
     B('筆壓：尺寸', 'ps', 0, 100, P);
     if (!pen) B('筆壓：濃度', 'po', 0, 100, P);
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
+    }
   }
   if (s.b && s.b.k === 'liq') out.push(note(['拖曳來推動線條和顏色，只影響目前圖層。', '畫過的地方會往外撐大。', '畫過的地方會往內縮小。'][s.b.lq || 0]));
   if (t === 'fill' && s.rf === 'gap') out.push(slider('筆刷尺寸', 1, 800, O.gsz, sv(v => { O.gsz = v; ovDirty = true; }), { log: 1 }), slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), note('在漏塗的小空隙上塗過去，只會補上空隙，不會塗到其他地方。'));

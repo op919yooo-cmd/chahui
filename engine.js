@@ -423,6 +423,7 @@ function symMats(y) {
     o.push([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]);
     if (y.m) o.push([-c, -s, -s, c, cx + c * cx + s * cy, cy + s * cx - c * cy]);
   }
+  if (Array.isArray(y.q)) return o.filter((_, i) => y.q.includes(i)); // 只留下其中幾份
   return o.length > 1 ? o : null;
 }
 
@@ -439,6 +440,7 @@ class Stroke {
     this.hsv = rgb2hsv(...this.rgb);
     this.rnd = rng(hash(typeof op.sd === 'string' ? op.sd : op.i)); // sd：修改過的線條沿用原本的亂數
     this.mats = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq' ? null : symMats(op.y);
+    this.vr = op.vr ? [op.vr[0] / 4, op.vr[1] / 4] : null; // 只畫出這段長度（向量橡皮擦擦過的線）
     this.n = 0; this.len = 0; this.gap = 0; this.total = 0; this.ang = 0;
     this.dirty = new Rect(); this.all = new Rect();
     this.car = null;
@@ -489,13 +491,20 @@ class Stroke {
   size(p, len) { const b = this.b; return b.sz * (1 - b.ps + b.ps * p) * this.taper(len); }
   to(x, y, p) {
     const q = this.q, d = Math.hypot(x - q[0], y - q[1]);
-    if (this.dry) { this.len += d; this.q = [x, y, p]; return; }
+    if (this.dry) { this.len += d; this.q = [x, y, p]; if (this.tr && d) this.tr.push(x, y, p, this.len); return; }
     if (d < 1e-6) { this.q = [x, y, p]; return; }
     this.ang = Math.atan2(y - q[1], x - q[0]);
     if (this.b.k === 'pen') {
       const w = Math.max(.35, (this.size(q[2], this.len) + this.size(p, this.len + d)) / 2), c = this.W.ctx;
+      let x0 = q[0], y0 = q[1], x1 = x, y1 = y;
+      if (this.vr) {
+        const a = Math.max(0, (this.vr[0] - this.len) / d), b = Math.min(1, (this.vr[1] - this.len) / d);
+        if (a >= b) { this.len += d; this.q = [x, y, p]; return; }
+        if (b < 1) { x1 = x0 + (x - x0) * b; y1 = y0 + (y - y0) * b; }
+        if (a > 0) { x0 += (x - q[0]) * a; y0 += (y - q[1]) * a; }
+      }
       c.lineWidth = w;
-      const seg = () => { c.beginPath(); c.moveTo(q[0], q[1]); c.lineTo(x, y); c.stroke(); };
+      const seg = () => { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); };
       if (this.mats) { for (const m of this.mats) { c.setTransform(...m); seg(); } c.setTransform(1, 0, 0, 1, 0, 0); } else seg();
       this.mark(q[0], q[1], w); this.mark(x, y, w);
     } else {
@@ -524,6 +533,7 @@ class Stroke {
     const al = b.fl * (1 - b.po + b.po * p);
     if (b.k === 'liq') return this.push(x, y, s / 2, al, solo);
     if (b.k === 'blur' || b.k === 'smudge') return this.drag(x, y, s, al);
+    const hide = this.vr && !solo && (len < this.vr[0] || len > this.vr[1]); // 亂數照常往下走，留下的部分才不會變
     for (let i = 0; i < b.ct; i++) {
       let px = x, py = y, ps = s * b.pz, col = this.c, ang = b.an * Math.PI / 180 + (b.fa ? this.ang : 0);
       if (b.sc) { const a = this.rnd() * 6.2832, r = Math.sqrt(this.rnd()) * s * b.sc; px += Math.cos(a) * r; py += Math.sin(a) * r; }
@@ -533,6 +543,7 @@ class Stroke {
         const [h, sa, v] = this.hsv, k = Math.floor(this.rnd() * 9) / 4 - 1;
         col = rgb2hex(...hsv2rgb((h + k * b.cj * 60 + 360) % 360, clamp(sa * (1 + k * b.cj * .4), 0, 1), clamp(v * (1 - Math.abs(k) * b.cj * .25), 0, 1)));
       }
+      if (hide) continue;
       let tip;
       if (b.k === 'mix') tip = this.mixTip(px, py, ps);
       else tip = getTip(b, col, b.sz * b.pz);
@@ -680,6 +691,14 @@ class Stroke {
   free() { this.W.ctx.restore(); this.doc.release(this.W); }
 }
 function opPoints(op) { return op._p || (op._p = dec(op.p, 3)); }
+function strokeTrace(op) { // 筆劃實際走過的路徑 [x, y, 筆壓, 累計長度]…，與畫出來的完全一致
+  if (op._tr) return op._tr;
+  const s = Object.create(Stroke.prototype), p = opPoints(op);
+  Object.assign(s, { op, dry: true, n: 0, len: 0, tr: [p[0] / 4, p[1] / 4, p[2] / 255, 0] });
+  for (let i = 0; i + 2 < p.length; i += 3) s.add(p[i] / 4, p[i + 1] / 4, p[i + 2] / 255);
+  if (s.n > 1) s.end();
+  return op._tr = Float32Array.from(s.tr);
+}
 function runStroke(doc, op, src) {
   const p = opPoints(op), s = new Stroke(doc, op, src);
   if (s.b.to) { // 收筆需要先知道總長
@@ -1687,7 +1706,10 @@ function cleanOp(o) {
   if (q.s && !okSel(q.s)) delete q.s;
   fixOp(q);
   try {
-    if (q.k === 'b') { q._p = dec(String(q.p), 3); if (q._p.length < 3) return null; }
+    if (q.k === 'b') {
+      q._p = dec(String(q.p), 3); if (q._p.length < 3) return null;
+      if (q.vr && !(Array.isArray(q.vr) && q.vr.length === 2 && q.vr.every(v => typeof v === 'number' && isFinite(v)) && q.vr[0] < q.vr[1])) delete q.vr;
+    }
     else if (q.k === 'g' || q.k === 'im' || q.k === 'xf') { const a = q[{ g: 'g', im: 'r', xf: 'm' }[q.k]]; if (!Array.isArray(a) || a.length < 4) return null; }
     else if (q.k === 'pf' || q.k === 'ms') {
       const ok = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'number' && Math.abs(v) <= 1e5);

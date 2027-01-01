@@ -50,7 +50,7 @@ const TOOLS = [
     br('櫻花', { tip: 'sakura', sz: 90, sp: .28, ps: .2, sc: .6, pz: .3, jt: .6, ra: 1, cj: .12 }, 1, 0), br('星空', { tip: 'star', sz: 90, sp: .3, ps: .2, sc: .6, pz: .2, jt: .8, ra: 1, cj: .2 }, 1, 0), br('落葉', { tip: 'leaf', sz: 90, sp: .25, ps: .2, sc: .6, pz: .3, jt: .5, ra: 1, cj: .35 }, 1, 0),
     br('愛心', { tip: 'heart', sz: 26, sp: 1.2, ps: .4, jt: .2 }, 1, 0), br('泡泡', { tip: 'bubble', sz: 100, sp: .3, ps: .2, sc: .6, pz: .35, jt: .8 }, 1, 0), br('網點', { sz: 60, sp: .08, ps: .3, tx: 'tone', ta: 1 }), br('虛線', { sz: 8, sp: 2.2, ps: 0 }, 1, 25)] },
   { id: 'erase', n: '橡皮擦', k: 'e', ic: 'M8.5 20 4 15.5a1.5 1.5 0 0 1 0-2L13 4.5a1.5 1.5 0 0 1 2 0L19.500 9a1.5 1.5 0 0 1 0 2L10.5 20zM8.5 9l6.5 6.5M10 20h10', subs: [
-    br('較硬', { k: 'pen', sz: 24, ps: .7, er: 1 }), br('較軟', { sz: 60, hd: .1, fl: .35, sp: .07, ps: .3, po: .6, er: 1 }), br('軟橡皮', { sz: 40, hd: .2, fl: .12, sp: .07, ps: .2, po: .8, er: 1, tx: 'grain', ta: .4 })] },
+    br('較硬', { k: 'pen', sz: 24, ps: .7, er: 1 }), br('較軟', { sz: 60, hd: .1, fl: .35, sp: .07, ps: .3, po: .6, er: 1 }), br('軟橡皮', { sz: 40, hd: .2, fl: .12, sp: .07, ps: .2, po: .8, er: 1, tx: 'grain', ta: .4 }), { ...br('向量', { k: 'pen', sz: 12, ps: 0, er: 1 }), vx: 1 }] },
   { id: 'blend', n: '色彩混合', k: 'j', ic: 'M12 3.5c3.500 4.500 5.500 7.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-3 2-6 5.500-10.500M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5', subs: [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }, { n: '圍起來填色', rf: 'enc' }, { n: '漏塗補色', rf: 'gap' }] },
@@ -101,7 +101,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { pu: { r: 200, f: 1 }, gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { vm: 0, pu: { r: 200, f: 1 }, gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -518,6 +518,7 @@ function drawOver(now) {
   if (hover && pos && !T && gridTool()) { const q = toScreen(...gridPt(pos)); c.beginPath(); c.rect(q[0] - 3.5, q[1] - 3.5, 7, 7); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke(); } // 會吸到的格點
   if (PL) plDots(c);
   if (OB && S.tool === 'obj') drawOb(c);
+  if (VE) { inDoc(); drawVe(c); inView(); }
   if (fxPin) { const q = toScreen(...fxPin); for (const [s, w] of [['#fff', 4], ['#3d7ff0', 2]]) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.arc(...q, 9, 0, 7); c.moveTo(q[0] - 15, q[1]); c.lineTo(q[0] + 15, q[1]); c.moveTo(q[0], q[1] - 15); c.lineTo(q[0], q[1] + 15); c.stroke(); } }
   if (T && T.box && T.g) drawMesh(c);
   else if (T && T.box) {
@@ -592,7 +593,7 @@ view.addEventListener('pointerdown', e => {
   else if (T && T.box) act = dragTransform(p, e);
   else if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) { // 筆尾橡皮擦：不切換面板，下筆才不會變慢
     const t = S.tool; S.tool = 'erase';
-    try { act = paint(d, e); } finally { S.tool = t; }
+    try { act = HAND.erase(d, e); } finally { S.tool = t; }
     if (act) act.er = true;
   } else if (e.pointerType === 'touch' && S.pens) act = pan(p); // 用過觸控筆後，手指只負責移動畫布
   else if (e.button === 0 && e.ctrlKey && e.altKey && !e.shiftKey && tipSize()) act = dragSize(p);
@@ -1122,6 +1123,7 @@ const HAND = {
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
   eye: d => pick(d),
   obj: (d, e, p) => objTool(d, p),
+  erase: (d, e) => cur().vx && !editMask() ? vecErase(d) : paint(d, e),
   move: (d, e, p) => S.opt.auto ? grabLayer(d, p) : moveLayer(d),
   sel: (d, e) => {
     const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
@@ -1293,11 +1295,12 @@ function lineAt(l, d) { // 這個位置的線條，由最可能的排到最不�
     const M = lineMat(l, i, [p[mid] / 4, p[mid + 1] / 4]);
     if (!M) continue;
     if (!op._bb) { const q = new Rect(); for (let k = 0; k + 2 < p.length; k += 3) q.add(p[k] / 4, p[k + 1] / 4, 0); op._bb = q; }
+    const seen = op.vr ? obSeen(op).flatMap(q => [q[0] * 4, q[1] * 4, 0]) : p;
     for (const m of symMats(op.y) || [[1, 0, 0, 1, 0, 0]]) {
       const A = m3(M, affine(m)), q = matPt(matInv(A), ...d), e = matPt(A, q[0] + 1, q[1]), z = Math.max(.05, Math.hypot(e[0] - d[0], e[1] - d[1])), r = R / z, g = Math.max(r, rad), B = op._bb;
       if (!(q[0] > B.a - g && q[0] < B.c + g && q[1] > B.b - g && q[1] < B.d + g)) continue;
       let best = 1e9;
-      for (let k = 0; k + 2 < p.length; k += 3) { const a = k ? k - 3 : 0, t = segT(p[a] / 4, p[a + 1] / 4, p[k] / 4, p[k + 1] / 4, q[0], q[1]); best = Math.min(best, t[1]); }
+      for (let k = 0; k + 2 < seen.length; k += 3) { const a = k ? k - 3 : 0, t = segT(seen[a] / 4, seen[a + 1] / 4, seen[k] / 4, seen[k + 1] / 4, q[0], q[1]); best = Math.min(best, t[1]); }
       if (best <= g) { out.push({ l, op, M, m: A, f: best <= r ? 0 : 1 }); break; }
     }
   }
@@ -1342,6 +1345,12 @@ function obTry(l, old) { // 拖曳中的預覽。筆劃很多的圖層：先畫�
   }
   return textTrial(l, old);
 }
+function obSeen(op) { // 看得到的那一段
+  if (!op.vr) return obCurve(op);
+  const t = strokeTrace(op), o = [];
+  for (let i = 0; i < t.length; i += 4) if (t[i + 3] >= op.vr[0] / 4 && t[i + 3] <= op.vr[1] / 4) o.push([t[i], t[i + 1], t[i + 2]]);
+  return o.length ? o : [[t[0], t[1], t[2]]];
+}
 function obSwap(op) { // 換成修改後的線條，留在原本的順序
   const old = OB.op, n = bareOp(op), st = [];
   if (JSON.stringify(n) === JSON.stringify(bareOp(old))) return;
@@ -1361,26 +1370,202 @@ function obDup() {
 const obShift = (p, v) => p.map((q, k) => k % 3 === 2 ? q : q + Math.round(v[k % 3] * 4));
 function obMove(op, v) { // v：以線條自己的座標計算的位移；選擇範圍裁切的形狀跟著走
   const o = { ...op, p: enc(obShift(opPoints(op), v), 3) };
-  delete o._p; delete o._b; delete o._bb; delete o._ar;
+  for (const k in o) if (k[0] === '_') delete o[k];
   if (o.s) o.s = o.s.map(s => encPoly(polyOf(s).map(p => [p[0] + v[0], p[1] + v[1]])));
   return o;
 }
 function obPull(op, a) { // 拉動線條：抓住的地方跟著走，離得越遠影響越小
   const c = obCurve(op), O = S.opt.pu;
   let g = 0, best = 1e9;
-  c.forEach((p, i) => { const e = Math.hypot(p[0] - a[0], p[1] - a[1]); if (e < best) { best = e; g = i; } });
   const s = [0];
   for (let i = 1; i < c.length; i++) s.push(s[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]));
-  const L = s[s.length - 1], z = c[c.length - 1], ring = c.length > 3 && Math.hypot(c[0][0] - z[0], c[0][1] - z[1]) < .5, near = Math.max(4, 12 / S.v.z), R = Math.max(near, O.r), ends = O.f && !ring;
+  const L = s[s.length - 1], va = op.vr ? op.vr[0] / 4 : 0, vb = op.vr ? Math.min(L, op.vr[1] / 4) : L;
+  c.forEach((p, i) => { if (s[i] < va - 3 || s[i] > vb + 3) return; const e = Math.hypot(p[0] - a[0], p[1] - a[1]); if (e < best) { best = e; g = i; } });
+  const z = c[c.length - 1], ring = !op.vr && c.length > 3 && Math.hypot(c[0][0] - z[0], c[0][1] - z[1]) < .5, near = Math.max(4, 12 / S.v.z), R = Math.max(near, O.r), ends = O.f && !ring;
   const w = s.map((v, i) => {
     let e = Math.abs(v - s[g]);
     if (ring) e = Math.min(e, L - e);
     if (e >= R) return 0;
     let k = (1 - (e / R) ** 2) ** 2;
-    if (ends) for (const [from, me] of [[s[g], v], [L - s[g], L - v]]) if (from > near && from < R) { const t = clamp(me / from, 0, 1); k = Math.min(k, t * t * (3 - 2 * t)); } // 抓的不是端點，端點就不動
+    if (ends) for (const [from, me] of [[s[g] - va, v - va], [vb - s[g], vb - v]]) if (from > near && from < R) { const t = clamp(me / from, 0, 1); k = Math.min(k, t * t * (3 - 2 * t)); } // 抓的不是端點，端點就不動
     return k;
   });
-  return v => { const o = { ...op, p: enc(c.flatMap((p, i) => q4([p[0] + v[0] * w[i], p[1] + v[1] * w[i], p[2]])), 3) }; delete o._p; delete o._b; delete o._bb; delete o._ar; return o; };
+  return v => { const o = { ...op, p: enc(c.flatMap((p, i) => q4([p[0] + v[0] * w[i], p[1] + v[1] * w[i], p[2]])), 3) }; for (const k in o) if (k[0] === '_') delete o[k]; if (o.vr) o.vr = obRange(c, s, o, w, v); return o; };
+}
+function obRange(c, s, o, w, v) { // 線被拉長或縮短後，換算成新的起訖長度
+  const n = [0], q = c.map((p, i) => [p[0] + v[0] * w[i], p[1] + v[1] * w[i]]);
+  for (let i = 1; i < q.length; i++) n.push(n[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]));
+  const L = s[s.length - 1], t = strokeTrace(o), k = t[t.length - 1] / (n[n.length - 1] || 1);
+  const at = x => { if (x <= 0 || x >= L) return x; let i = 1; while (s[i] < x) i++; return (n[i - 1] + (n[i] - n[i - 1]) * (x - s[i - 1]) / (s[i] - s[i - 1] || 1)) * k; };
+  const r = [Math.round(at(o.vr[0] / 4) * 4), o.vr[1] / 4 >= L ? VEND : Math.round(at(o.vr[1] / 4) * 4)];
+  return r[0] < r[1] ? r : o.vr;
+}
+/* ---------- 向量橡皮擦：把一筆一筆的線，擦到與其他線的交點 ---------- */
+let VE = null;
+const VEND = 4e6; // 「到結尾」
+function veLines(l) { // 圖層上看得見的每一條線（對稱的每一份各算一條）
+  const out = [], ops = l.ops;
+  let last = -1;
+  ops.forEach((o, i) => { if (!o.u && ['xf', 'pf', 'ms', 'clr'].includes(o.k)) last = i; });
+  lineMat.x = lineMat.x || mk(1, 1).ctx;
+  ops.forEach((op, i) => {
+    if (!okLine(op)) return;
+    const p = opPoints(op), mid = Math.floor(p.length / 6) * 3, M = i > last ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : lineMat(l, i, [p[mid] / 4, p[mid + 1] / 4]);
+    if (!M) return;
+    if (!op._bb) { const q = new Rect(); for (let k = 0; k + 2 < p.length; k += 3) q.add(p[k] / 4, p[k + 1] / 4, 0); op._bb = q; }
+    const B = op._bb, b = normBrush(op.b), ms = symMats(op.y), idx = ms && Array.isArray(op.y.q) ? [...op.y.q].sort((a, b) => a - b) : null;
+    (ms || [[1, 0, 0, 1, 0, 0]]).forEach((m, j) => {
+      const A = m3(M, affine(m)), bb = new Rect(), z = Math.sqrt(Math.abs(A[0] * A[4] - A[1] * A[3])) || 1, w = b.sz * z * (b.k === 'pen' ? 1 : 1 + b.sc * 2);
+      for (const q of [[B.a, B.b], [B.c, B.b], [B.a, B.d], [B.c, B.d]]) bb.add(...matPt(A, ...q).slice(0, 2), w / 2);
+      out.push({ op, j: idx ? idx[j] : j, sym: !!ms, A, bb, w, b, vr: op.vr ? [op.vr[0] / 4, op.vr[1] / 4] : [0, VEND / 4], cuts: [] });
+    });
+  });
+  return out;
+}
+function vePath(L) { // 換算到畫面上位置的路徑 [x, y, 線寬, 長度]…，只含看得到的部分
+  if (L.t) return L.t;
+  const t = strokeTrace(L.op), o = [], b = L.b;
+  for (let i = 0; i < t.length; i += 4) {
+    if (t[i + 3] < L.vr[0] - .01 || t[i + 3] > L.vr[1] + .01) continue;
+    const q = matPt(L.A, t[i], t[i + 1]);
+    o.push(q[0], q[1], L.w * (1 - b.ps + b.ps * t[i + 2]), t[i + 3]);
+  }
+  L.end = t[t.length - 1];
+  L.ring = L.vr[0] <= 0 && L.vr[1] >= L.end && L.end > 12 && Math.hypot(t[0] - t[t.length - 4], t[1] - t[t.length - 3]) < 1;
+  return L.t = Float32Array.from(o);
+}
+const overlap = (p, q) => p.a <= q.c && q.a <= p.c && p.b <= q.d && q.b <= p.d;
+function veCross(L, V) { // 這條線與其他線（以及自己）相交處的長度
+  if (L.xs) return L.xs;
+  const t = vePath(L), n = t.length / 4, C = 16, grid = new Map(), xs = [], ink = (x, y) => veInk(V, x, y);
+  const cells = (ax, ay, bx, by, f) => { for (let x = Math.floor(Math.min(ax, bx) / C); x <= Math.floor(Math.max(ax, bx) / C); x++) for (let y = Math.floor(Math.min(ay, by) / C); y <= Math.floor(Math.max(ay, by) / C); y++) f(x * 65536 + y); };
+  for (let i = 1; i < n; i++) { const a = i * 4 - 4, b = i * 4; cells(t[a], t[a + 1], t[b], t[b + 1], k => { const g = grid.get(k); if (g) g.push(i); else grid.set(k, [i]); }); }
+  const a0 = t[3], a1 = t[t.length - 1];
+  for (const o of V.lines) {
+    if (!overlap(L.bb, o.bb)) continue;
+    const q = vePath(o), m = q.length / 4, self = o === L;
+    for (let j = 1; j < m; j++) {
+      const c = j * 4 - 4, e = j * 4;
+      cells(q[c], q[c + 1], q[e], q[e + 1], k => {
+        const g = grid.get(k);
+        if (g) for (const i of g) {
+          const a = i * 4 - 4, b = i * 4;
+          if (self) { const gap = Math.abs(t[b + 3] - q[e + 3]); if (gap < Math.max(10, L.w * 1.5) || (L.ring && gap > L.end - 10)) continue; }
+          const rx = t[b] - t[a], ry = t[b + 1] - t[a + 1], sx = q[e] - q[c], sy = q[e + 1] - q[c + 1], D = rx * sy - ry * sx;
+          if (!D) continue;
+          const dx = q[c] - t[a], dy = q[c + 1] - t[a + 1], u = (dx * sy - dy * sx) / D, v = (dx * ry - dy * rx) / D;
+          if (u >= 0 && u <= 1 && v >= 0 && v <= 1 && ink(t[a] + rx * u, t[a + 1] + ry * u)) xs.push(t[a + 3] + (t[b + 3] - t[a + 3]) * u);
+        }
+      });
+    }
+    if (!self && m) for (const e of [0, (m - 1) * 4]) { // 另一條線剛好停在這條線上，也算交點
+      const h = veNear(t, q[e], q[e + 1]);
+      if (h.d <= (h.w + q[e + 2]) / 2 && h.s - a0 > h.w && a1 - h.s > h.w && ink(h.x, h.y)) xs.push(h.s);
+    }
+  }
+  return L.xs = xs.sort((a, b) => a - b);
+}
+function veNear(t, x, y) { // 路徑上離這一點最近的地方
+  let d = 1e9, s = 0, w = 0, X = 0, Y = 0;
+  if (t.length === 4) return { d: Math.hypot(t[0] - x, t[1] - y), s: t[3], w: t[2], x: t[0], y: t[1] };
+  for (let i = 4; i < t.length; i += 4) {
+    const dx = t[i] - t[i - 4], dy = t[i + 1] - t[i - 3], L = dx * dx + dy * dy, k = L ? clamp(((x - t[i - 4]) * dx + (y - t[i - 3]) * dy) / L, 0, 1) : 0, px = t[i - 4] + dx * k, py = t[i - 3] + dy * k, e = Math.hypot(px - x, py - y);
+    if (e < d) { d = e; s = t[i - 1] + (t[i + 3] - t[i - 1]) * k; w = t[i + 2]; X = px; Y = py; }
+  }
+  return { d, s, w, x: X, y: Y };
+}
+function veInk(V, x, y, r = 1) { // 那裡還看得到墨水嗎（可能已經被一般橡皮擦擦掉）
+  if (!V.px) V.px = V.l.cv.ctx.getImageData(0, 0, doc.w, doc.h).data;
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return true;
+  for (let j = Math.max(0, y - r); j <= Math.min(doc.h - 1, y + r); j++) for (let i = Math.max(0, x - r); i <= Math.min(doc.w - 1, x + r); i++) if (V.px[(j * doc.w + i) * 4 + 3] > 8) return true;
+  return false;
+}
+const veGone = (L, s) => L.cuts.some(c => s >= c[0] && s <= c[1]);
+function veTouch(V, x, y) { // 橡皮擦中心經過的一點
+  if (S.sel && !lineMat.x.isPointInPath(selPath(S.sel), x, y, 'evenodd')) return;
+  const r = V.r, mode = S.opt.vm, hit = [], box = new Rect(); box.add(x, y, r);
+  V.any = V.any || veInk(V, x, y);
+  for (const L of V.lines) {
+    if (!overlap(L.bb, box)) continue;
+    const t = vePath(L);
+    if (!t.length) continue;
+    if (mode === 1) { // 只擦碰到的部分
+      if (t.length === 4) { if (Math.hypot(t[0] - x, t[1] - y) <= r + t[2] / 2) L.cuts = [L.vr]; continue; }
+      let a = -1, b = -1;
+      const put = () => { if (a < 0) return; const c = [a <= t[3] + .6 ? L.vr[0] : a, b >= t[t.length - 1] - .6 ? L.vr[1] : b]; L.cuts = L.cuts.filter(k => { if (k[0] > c[1] || k[1] < c[0]) return true; c[0] = Math.min(c[0], k[0]); c[1] = Math.max(c[1], k[1]); return false; }); L.cuts.push(c); a = -1; };
+      for (let i = 0; i < t.length; i += 4) if (Math.hypot(t[i] - x, t[i + 1] - y) <= r + t[i + 2] / 2) { if (a < 0) a = t[i + 3]; b = t[i + 3]; } else put();
+      put();
+      continue;
+    }
+    const h = veNear(t, x, y);
+    if (h.d <= r + h.w / 2 && !veGone(L, h.s) && veInk(V, h.x, h.y, L.b.k === 'pen' ? 1 : Math.ceil(h.w / 2))) hit.push({ L, h });
+  }
+  hit.sort((a, b) => (a.h.d - a.h.w / 2) - (b.h.d - b.h.w / 2));
+  hit.forEach(({ L, h }, i) => {
+    if (i && h.d > h.w / 2 + 1) return; // 中心壓到的線都算；只是靠近的話，挑最近的一條
+    if (mode === 2) { L.cuts = [L.vr]; return; }
+    const xs = veCross(L, V);
+    let a = L.vr[0], b = L.vr[1];
+    for (const s of xs) if (s <= h.s) a = s; else { b = s; break; }
+    if (L.ring && xs.length && (a === L.vr[0] || b === L.vr[1])) { L.cuts.push([xs[xs.length - 1], L.vr[1]], [L.vr[0], xs[0]]); return; } // 封閉的線：跨過起點繼續算
+    L.cuts.push([a, b]);
+  });
+}
+function vecErase(d) {
+  const l = can();
+  if (!l || lockedIn([l])) return null;
+  if (l.pend) doc.build(l);
+  const V = VE = { l, lines: veLines(l), r: cur().b.sz / 2 }, rev = l.rev;
+  let p = d;
+  veTouch(V, ...d); ovDirty = true;
+  return {
+    fine: true,
+    move: q => {
+      const L = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.ceil(L / Math.max(2, V.r / 3));
+      for (let i = 1; i <= n; i++) veTouch(V, p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n);
+      p = q; ovDirty = true;
+    },
+    end: () => { VE = null; ovDirty = true; if (V.lines.some(L => L.cuts.length)) veDone(V); else if (V.any) toast('這裡沒有可以單獨擦除的線（填色、匯入或合併過的內容），請改用一般的橡皮擦。'); },
+    cancel: () => { VE = null; ovDirty = true; }
+  };
+}
+function veDone(V) { // 每條擦過的線，換成剩下的幾段
+  const by = new Map(), st = [];
+  for (const L of V.lines) if (L.cuts.length && !L.op.u) by.set(L.op, [...(by.get(L.op) || []), L]);
+  if (!by.size) return;
+  doc.batch(() => {
+    for (const [old, hit] of by) {
+      const put = x => { const n = { ...bareOp(old), ...x, i: opId(), t: old.t, sd: old.sd || old.i }; delete n.v; delete n.u; if (!n.vr) delete n.vr; commit(n, st); };
+      setU(old.i, 1); st.push({ un: old.i });
+      if (hit[0].sym) { // 對稱的線：沒碰到的那幾份原樣留下
+        const all = Array.isArray(old.y.q) ? old.y.q : symMats(old.y).map((_, i) => i), rest = all.filter(j => !hit.some(L => L.j === j));
+        if (rest.length) put({ y: { ...old.y, q: rest } });
+      }
+      for (const L of hit) {
+        const y = L.sym ? { y: { ...old.y, q: [L.j] } } : {};
+        let a = L.vr[0];
+        vePath(L);
+        for (const c of [...L.cuts.sort((p, q) => p[0] - q[0]), [L.vr[1], L.vr[1]]]) {
+          if (Math.min(c[0], L.end) - a > .75) put({ ...y, vr: [Math.round(a * 4), c[0] >= L.end ? VEND : Math.round(c[0] * 4)] });
+          a = Math.max(a, c[1]);
+        }
+      }
+    }
+  });
+  pushUndo(st);
+}
+function drawVe(c) { // 放開後會消失的部分
+  c.lineCap = c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,70,90,.85)';
+  for (const L of VE.lines) if (L.cuts.length) {
+    const t = vePath(L);
+    for (const k of L.cuts) {
+      let on = false, w = 0, m = 0;
+      c.beginPath();
+      for (let i = 0; i < t.length; i += 4) { if (t[i + 3] < k[0] || t[i + 3] > k[1]) { on = false; continue; } if (on) c.lineTo(t[i], t[i + 1]); else { c.moveTo(t[i], t[i + 1]); c.lineTo(t[i] + .01, t[i + 1]); } on = true; w += t[i + 2]; m++; }
+      c.lineWidth = Math.max(2 / S.v.z, m ? w / m : 1) + 1 / S.v.z; c.stroke();
+    }
+  }
 }
 function objTool(d, p) {
   obSync();
@@ -1415,7 +1600,7 @@ function obEdit(f) { // 調整滑桿：先預覽，停下來才寫入
 function obDone() { const t = obTrial; obTrial = null; if (!t || t.doc !== doc) return; t.tr.off(); if (OB && OB.op === t.old) obSwap(t.op); }
 function drawOb(c) {
   if (OB.rev !== OB.l.rev || S.lay !== OB.l.id || OB.op.u) { obSync(); if (!OB) return; }
-  const q = obCurve(OB.now || OB.op), n = Math.max(1, Math.floor(q.length / 900)), at = p => toScreen(...matPt(OB.m, p[0], p[1]).slice(0, 2));
+  const q = obSeen(OB.now || OB.op), n = Math.max(1, Math.floor(q.length / 900)), at = p => toScreen(...matPt(OB.m, p[0], p[1]).slice(0, 2));
   c.beginPath(); q.forEach((p, i) => { if (i % n && i < q.length - 1) return; const s = at(p); i ? c.lineTo(...s) : c.moveTo(...s); });
   c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 3.5; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke();
   for (const p of [q[0], q[q.length - 1]]) { const s = at(p); c.beginPath(); c.arc(s[0], s[1], 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.stroke(); }
