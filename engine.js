@@ -437,7 +437,7 @@ class Stroke {
     this.c = isColor(op.c) ? op.c : '#000000';
     this.rgb = hex2rgb(this.c);
     this.hsv = rgb2hsv(...this.rgb);
-    this.rnd = rng(hash(op.i));
+    this.rnd = rng(hash(typeof op.sd === 'string' ? op.sd : op.i)); // sd：修改過的線條沿用原本的亂數
     this.mats = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq' ? null : symMats(op.y);
     this.n = 0; this.len = 0; this.gap = 0; this.total = 0; this.ang = 0;
     this.dirty = new Rect(); this.all = new Rect();
@@ -1270,6 +1270,30 @@ class Doc {
     while (i && l.pre.length - i < 20 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
     l.pre = l.pre.slice(i);
   }
+  /* 這筆操作會畫到的範圍；會牽動整個圖層，或要讀取底下顏色的操作傳回 null */
+  reach(op) {
+    if (op._ar) return op._ar;
+    if (op.k === 'b') {
+      const b = op._b || (op._b = normBrush(op.b));
+      if (b.k !== 'pen' && b.k !== 'stamp') return null;
+      const p = opPoints(op), q = new Rect(), e = b.k === 'pen' ? b.sz + 2 : b.sz * (.8 * Math.max(1, b.pz) + b.sc) + 4, ms = symMats(op.y) || [[1, 0, 0, 1, 0, 0]];
+      for (let i = 0; i + 2 < p.length; i += 3) for (const m of ms) { const x = p[i] / 4, y = p[i + 1] / 4; q.add(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], e); }
+      return op._ar = q;
+    }
+    return ['f', 't', 'im', 'g', 'clr'].includes(op.k) ? op._ar = this.area(op) : null;
+  }
+  /* 在 c 上只重畫 R 這塊，略過 skip；i：變動的是第幾筆。有無法分區重畫的操作時傳回 false */
+  region(l, c, R, i, skip) {
+    const k = l.keys.filter(k => k.n <= i).pop(), rest = l.ops.slice(k ? k.n : 0).filter(o => !o.u && o !== skip), r = R.int(this.w, this.h);
+    if (!rest.every(o => this.reach(o))) return false;
+    const t = this.tmp(); // 不裁切地重畫，再搬回這一塊：裁切會讓柔邊的捨入不同
+    if (k && k.c) t.ctx.drawImage(k.c, k.x, k.y);
+    for (const o of rest) { const a = this.reach(o); if (a.a < r.x + r.w && a.c > r.x && a.b < r.y + r.h && a.d > r.y) this.apply({ cv: t }, o); }
+    c.clearRect(r.x, r.y, r.w, r.h);
+    blit(c, t, r);
+    this.release(t);
+    return true;
+  }
   run(l, op, live, keep) { const t = performance.now(), r = this.apply(l, op, live, keep); l.box.join(r); l.cost = (l.cost || 0) + performance.now() - t; return r; }
   key(l) {
     const n = l.ops.length;
@@ -1293,7 +1317,17 @@ class Doc {
       sum -= px(l); l.pre = []; l.keys = n ? l.keys.slice(-n) : []; sum += px(l);
     }
   }
-  rebuild(l, i) {
+  batch(f) { // 一次做好幾個替換時，每個圖層最後只重畫一次
+    if (this.hold || this.refs || this.loading) { f(); return; }
+    const h = this.hold = new Map();
+    try { f(); } finally { this.hold = null; for (const [l, q] of h) this.rebuild(l, q.i, q.R); }
+  }
+  rebuild(l, i, R) { // R：只有這個範圍受影響
+    if (this.hold) { const q = this.hold.get(l); this.hold.set(l, q ? { i: Math.min(i, q.i), R: q.R && R ? new Rect().join(q.R).join(R) : null } : { i, R }); return; }
+    if (R && l.ops.length - i > 1 && this.region(l, l.cv.ctx, R, i)) {
+      l.keys = l.keys.filter(k => k.n <= i); l.pre = []; l.box.join(R); l.cost = 1e3; this.key(l); // 畫好的結果存成快照，接著復原才會快
+      l.rev++; this.touch(R); return;
+    }
     l.keys = l.keys.filter(k => k.n <= i); l.pre = [];
     const k = l.keys[l.keys.length - 1], c = l.cv.ctx, rest = l.ops.slice(k ? k.n : 0);
     l.cost = 0;
@@ -1325,7 +1359,7 @@ class Doc {
     const use = live && n === a.length && live.rev === l.rev && !op.u;
     if (live && !use) live.free();
     if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use) this.touch(q); } this.key(l); l.rev++; }
-    else { a.splice(n, 0, op); this.rebuild(l, n); }
+    else { a.splice(n, 0, op); this.rebuild(l, n, this.reach(op)); }
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
     return true;
   }
@@ -1343,7 +1377,7 @@ class Doc {
   }
   toggle(l, op) {
     const n = l.ops.indexOf(op), top = l.pre[l.pre.length - 1];
-    if ((op.u && !(top && top.op === op)) || !l.ops.slice(n + 1).every(o => o.u)) { this.rebuild(l, n); return; }
+    if ((op.u && !(top && top.op === op)) || !l.ops.slice(n + 1).every(o => o.u)) { this.rebuild(l, n, this.reach(op)); return; }
     l.keys = l.keys.filter(k => k.n <= n); // 後面都已復原：只需還原或重畫這一步的區塊
     if (op.u) {
       l.pre.pop();

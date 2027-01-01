@@ -271,7 +271,7 @@ function renameDlg(id) {
   n.select();
 }
 function keysDlg() {
-  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['Ctrl + Alt + 拖曳', '往右變大、往左變小，直接看著圓圈調整筆刷大小'], ['Shift + G / H', '吸附格線 / 顯示格線'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['網格變形中拖曳', '拖格點改變形狀，拖空白處移動整體；Ctrl + Z 退回一步'], ['Shift + L', '暫停或啟用尺規'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
+  const k = [['P N B A E', '沾水筆、鉛筆、毛筆、噴槍、橡皮擦'], ['J G U F T', '色彩混合、填充、漸層、圖形、文字'], ['M W K L', '選取、自動選取、移動圖層、尺規'], ['O', '物件：選取畫好的線條再修改'], ['按住上面的鍵', '暫時換成那個工具，放開就換回'], ['筆尾橡皮擦', '翻過觸控筆就能擦除（需要筆本身支援）'], ['[ ]', '筆刷變小、變大'], ['Ctrl + Alt + 拖曳', '往右變大、往左變小，直接看著圓圈調整筆刷大小'], ['Shift + G / H', '吸附格線 / 顯示格線'], ['X / C', '切換主副色 / 切換透明色'], ['Alt 或右鍵', '暫時使用吸管'], ['Shift + 點擊', '從上一筆的終點拉直線'], ['空白鍵 + 拖曳', '移動畫布（加 Shift 為旋轉）'], ['滾輪', '縮放（Shift 旋轉、Alt 調整筆刷大小）'], ['Ctrl+Z / Ctrl+Y', '復原、重做（只影響你自己的操作）'], ['Ctrl+T', '放大・縮小・旋轉'], ['Ctrl+A / D / Shift+I', '全選、取消選取、反轉選取'], ['Ctrl+E', '與下方圖層合併'], ['Tab', '隱藏或顯示面板'], ['Ctrl + 拖曳變形的控制點', '改成自由變形，可個別移動四個角'], ['網格變形中拖曳', '拖格點改變形狀，拖空白處移動整體；Ctrl + Z 退回一步'], ['Shift + L', '暫停或啟用尺規'], ['Ctrl + Shift + 點畫面', '選取點到的圖層'], ['Ctrl / Shift + 點圖層', '選取多個圖層（平板可點圖層前的方格）'], ['雙指', '縮放、旋轉、移動畫布'], ['雙指 / 三指輕點', '復原 / 重做'], ['觸控筆', '用過一次後，單指只會移動畫布，避免手掌誤觸']];
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
@@ -705,6 +705,14 @@ function gradCtl() {
     h('button', { type: 'button', onclick: () => { const i = mine(); if (i < 0) { toast('請先點選要刪除的自訂漸層。'); return; } S.opt.grs.splice(i, 1); saveCfg(); sets(); } }, '刪除自訂')),
   seg(['不重複', '重複', '折返'], G.rp, v => { G.rp = v; saveCfg(); }), check('反轉方向', G.rv, v => { G.rv = v ? 1 : 0; saveCfg(); }), slider('不透明度', 1, 100, G.a * 100, v => { G.a = v / 100; saveCfg(); }), note('點漸層條新增顏色，左右拖曳色標可以移動。')];
 }
+function objCtl(s) {
+  const U = S.opt.pu, out = s.pu ? [slider('影響範圍', 10, 2000, U.r, v => { U.r = v; saveCfg(); }, { log: 1 }), check('固定兩端', U.f, v => { U.f = v ? 1 : 0; saveCfg(); })] : [], how = s.pu ? '拖曳線條上的一點，把線拉到想要的位置。抓住端點就能移動端點。' : '點一下線條選取，拖曳就能移動。在同一個地方再點一次，會換成下面的線。';
+  if (!OB) return [...out, note(how), note('沾水筆、鉛筆、毛筆、裝飾筆和圖形工具畫的線都可以選。')];
+  const b = normBrush(OB.op.b), a = OB.op.a ?? 1;
+  out.push(slider('線條尺寸', 1, 800, b.sz, v => obEdit(o => { o.b.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, Math.round(a * 100), v => obEdit(o => { o.a = v / 100; })),
+    h('div.grr', null, h('button', { type: 'button', onclick: () => { const c = color(); if (!c) { toast('請先選擇顏色，透明色不能用在這裡。'); return; } obDone(); if (OB && !lockedIn([OB.l])) { obSwap({ ...OB.op, c }); histColor(c); } } }, '套用顏色'), h('button', { type: 'button', onclick: () => { obDone(); obDup(); } }, '複製'), h('button', { type: 'button', onclick: () => { obDone(); obDel(); } }, '刪除')), note(how));
+  return out;
+}
 function propsUI() {
   const t = S.tool, s = cur(), O = S.opt, out = [], sv = f => v => { f(v); saveCfg(); };
   $('#ppan header').firstChild.textContent = '工具屬性［' + s.n + '］';
@@ -751,6 +759,7 @@ function propsUI() {
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
   } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; if (PL) PL.dirty = true; }))); if (S.sub.fig === 1) out.push(slider('圓角', 0, 100, f.rd || 0, sv(v => { f.rd = v; }))); if (s.ng) out.push(slider('邊數', 3, 20, f.ng || 6, sv(v => { f.ng = v; })), note('拖曳出大小，按住 Shift 就是正多邊形。')); if (!S.sub.fig || s.pl) out.push(slider('起筆', 0, 400, f.ti || 0, sv(v => { f.ti = v; if (PL) PL.dirty = true; })), slider('收筆', 0, 400, f.to || 0, sv(v => { f.to = v; if (PL) PL.dirty = true; }))); if (s.pl) out.push(note('點一下加一個節點，拖曳節點可以移動。點綠色的第一點會閉合，再點一次最後一點（或按 Enter）就完成。' + (s.pl === 2 ? '點中間的節點可以切換成尖角。' : ''))); }
+  if (t === 'obj') out.push(...objCtl(s));
   if (t === 'grad' && s.gs) out.push(...gradCtl());
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字，會放在新的圖層。點放好的文字可以重新編輯，拖曳可以移動。'));
   if (t === 'ruler') {
@@ -1223,9 +1232,10 @@ addEventListener('keydown', e => {
   else if (e.repeat && k.length === 1 && k >= 'a' && k <= 'z') hit = true;
   else if (k === 'x') useColor(S.ci === 1 ? 0 : 1);
   else if (k === 'c') useColor(S.ci === 2 ? 0 : 2);
+  else if (OB && S.tool === 'obj' && !e.altKey && (k === 'delete' || k === 'backspace')) { obDone(); obDel(); }
   else if (k === 'delete' || k === 'backspace') { if (e.altKey) fillAll(); else clearLayer(); }
   else if (k === 'tab') document.body.classList.toggle('zen');
-  else if (k === 'escape') { closePop(); if (act && act.cancel) act.cancel(); act = null; }
+  else if (k === 'escape') { closePop(); if (OB && !act) obSet(null); if (act && act.cancel) act.cancel(); act = null; }
   else { const t = TOOLS.find(q => q.k === k); if (t && !e.altKey) holdTool(t.id, k); else hit = k === 'alt'; }
   if (hit) e.preventDefault();
 });

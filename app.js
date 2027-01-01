@@ -30,6 +30,7 @@ const TOOLS = [
   { id: 'zoom', n: '放大鏡', k: 'z', ic: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21M8 10.5h5M10.5 8v5', subs: [{ n: '放大' }, { n: '縮小' }] },
   { id: 'hand', n: '移動畫布', k: 'h', ic: 'M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 6.5-6 6.5S6.5 18 4 13.5c-.6-1.2 1-2.3 2-1.2L8 14.5', subs: [{ n: '手掌' }, { n: '旋轉畫布' }] },
   { id: 'move', n: '圖層移動', k: 'k', ic: 'M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5', subs: [{ n: '移動圖層' }] },
+  { id: 'obj', n: '物件', k: 'o', ic: 'M5 3l12 6.500-5 1.500-1.500 5zM13.500 13.500 20 20M4 20c2-4 4-4 5-2', subs: [{ n: '選取線條' }, { n: '拉動線條', pu: 1 }] },
   { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }, { n: '選取筆', pen: 1 }, { n: '消去選取筆', pen: 2 }, { n: '折線選取', pl: 1 }] },
   { id: 'wand', n: '自動選取', k: 'w', ic: 'M4 20 14 10M16.5 3v4M14.5 5h4M19.5 9.5v3M18 11h3M9.5 4v2.5M8.3 5.2h2.5', subs: [{ n: '參照全部圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }] },
   { id: 'eye', n: '吸管', k: 'i', ic: 'M4 20l1-4 8-8 3 3-8 8zM12 7l5 5M14.5 6.5l2-2a2 2 0 0 1 3 3l-2 2', subs: [{ n: '取得顯示顏色', rf: 'all' }, { n: '從圖層取得顏色', rf: 'cur' }] },
@@ -100,7 +101,7 @@ const S = {
   tool: 'pen', sub: {}, col: ['#1d1d24', '#ffffff'], ci: 0, // ci: 0 主色 1 副色 2 透明
   lay: 'l1', sel: null, undo: [], redo: [], ruler: null, clock: 0, seq: 0,
   v: { x: 0, y: 0, z: 1, r: 0, f: 1 },
-  opt: { gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
+  opt: { pu: { r: 200, f: 1 }, gr: { c: GRADS[0][1].map(s => s.slice()), a: 1, rv: 0, rp: 0 }, grs: [], grid: { on: 0, sn: 0, s: 100, n: 4 }, tol: 8, gap: 2, grow: 1, cont: true, fm: 0, smode: 0, auto: false, spz: 60, spp: 0, bdw: 6, bdp: 0, lc: '#3d7ff0', ef: [6, '#ffffff'], tn: [8, 45], fz: 48, ff: 'sans', bo: false, gsz: 60, encr: false, vid: { s: 0, p: 0, r: 0 }, ta: 0, lh: 1.3, ol: 0, oc: '#ffffff', curve: 1, fig: { sz: 6, a: 1 }, ln: { n: 90, w: 14, j: 50 }, pn: { b: 6, g: 24 }, bl: { b: 4, s: 0, w: 40, c: 20, t: 0 } },
   me: { n: '', c: '' }, pens: false
 };
 let doc = null, code = '', room = { n: '', bg: '#ffffff', r: [0, ''] }, metaRev = {}, chat = new Map(), net = null, peers = new Map(), lives = new Map();
@@ -112,6 +113,7 @@ function loadCfg() {
   if (!S.me.c) S.me.c = MYCOL[Math.floor(Math.random() * MYCOL.length)];
   if (!c) return;
   Object.assign(S.opt, c.opt);
+  const U = S.opt.pu || {}; S.opt.pu = { r: num(U.r, 10, 2000, 200), f: U.f ? 1 : 0 };
   const Q = S.opt.gr || {}; S.opt.gr = { c: gradStops(Q.c) || GRADS[0][1].map(s => s.slice()), a: num(Q.a, .01, 1, 1), rv: Q.rv ? 1 : 0, rp: [1, 2].includes(Q.rp) ? Q.rp : 0 }; S.opt.grs = (Array.isArray(S.opt.grs) ? S.opt.grs : []).map(gradStops).filter(Boolean).slice(0, 24);
   const G = S.opt.grid || {}; S.opt.grid = { on: G.on ? 1 : 0, sn: G.sn ? 1 : 0, s: num(G.s, 4, 2000, 100), n: Math.round(num(G.n, 1, 20, 4)) };
   if (Array.isArray(c.col) && c.col.length === 2 && c.col.every(isColor)) S.col = c.col;
@@ -203,14 +205,16 @@ function editMeta(id, patch, steps) {
 function hist(from, to, u) {
   if (act) return;
   if (T) { if (!u) return; const s = T.hs && T.hs.pop(); if (s) { Object.assign(T, s); xfBar(); doc.touch(); xfTouch(); } else endTransform(false); return; } // 變形途中：一步一步復原
+  if (obTrial) obDone(); // 線條的調整還沒寫入：先寫入，再一起復原
   const e = from.pop();
   if (!e) return;
-  for (const s of u ? [...e].reverse() : e) {
+  doc.batch(() => { for (const s of u ? [...e].reverse() : e) {
     if (s.op) setU(s.op, u);
     else if (s.un) setU(s.un, u ? 0 : 1);
     else if (s.l) putMeta(s.l, u ? s.a : s.b);
     else if ('sa' in s) { S.sel = u ? s.sa : s.sb; ovDirty = true; }
-  }
+  } });
+  obSync();
   to.push(e); syncCmd(); changed();
 }
 const undo = () => PL ? plBack() : hist(S.undo, S.redo, 1), redo = () => hist(S.redo, S.undo, 0);
@@ -513,6 +517,7 @@ function drawOver(now) {
   inView();
   if (hover && pos && !T && gridTool()) { const q = toScreen(...gridPt(pos)); c.beginPath(); c.rect(q[0] - 3.5, q[1] - 3.5, 7, 7); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke(); } // 會吸到的格點
   if (PL) plDots(c);
+  if (OB && S.tool === 'obj') drawOb(c);
   if (fxPin) { const q = toScreen(...fxPin); for (const [s, w] of [['#fff', 4], ['#3d7ff0', 2]]) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.arc(...q, 9, 0, 7); c.moveTo(q[0] - 15, q[1]); c.lineTo(q[0] + 15, q[1]); c.moveTo(q[0], q[1] - 15); c.lineTo(q[0], q[1] + 15); c.stroke(); } }
   if (T && T.box && T.g) drawMesh(c);
   else if (T && T.box) {
@@ -1116,6 +1121,7 @@ const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
   eye: d => pick(d),
+  obj: (d, e, p) => objTool(d, p),
   move: (d, e, p) => S.opt.auto ? grabLayer(d, p) : moveLayer(d),
   sel: (d, e) => {
     const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
@@ -1260,13 +1266,166 @@ function textTrial(l, old) { // 即時預覽：把圖層重播到文字之前，
     off: () => { if (doc === d) noPreview(); }
   };
 }
+/* ---------- 物件工具：畫完的線條可以單獨選取，再移動、拉彎、改粗細與顏色 ---------- */
+let OB = null; // { l: 圖層, op, M: 之後做過的變形, m: 點到的是對稱的哪一份, ids: 改過的每個版本 }
+const okLine = o => o.k === 'b' && !o.u && o.c !== '' && !(o.b && (o.b.er || ['blur', 'smudge', 'liq'].includes(o.b.k)));
+function lineMat(l, i, mid) { // 第 i 筆之後的移動與變形合起來的矩陣；被清掉或彎曲過就傳回 null
+  let M = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  for (let j = i + 1; j < l.ops.length; j++) {
+    const o = l.ops[j];
+    if (o.u || !['xf', 'pf', 'ms', 'clr'].includes(o.k) || (o.s && !lineMat.x.isPointInPath(selPath(o.s), ...matPt(M, ...mid).slice(0, 2), 'evenodd'))) continue;
+    if (o.k === 'clr' || o.k === 'ms') return null;
+    const m = o.k === 'pf' ? quadMat(o.r, o.q) : [o.m[0], o.m[2], o.m[4], o.m[1], o.m[3], o.m[5], 0, 0, 1];
+    if (m) M = m3(m, M);
+  }
+  return M;
+}
+const affine = m => [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+function lineAt(l, d) { // 這個位置的線條，由最可能的排到最不可能的
+  const R = Math.max(1, 6 / S.v.z), x = Math.floor(d[0] - R), y = Math.floor(d[1] - R), n = Math.ceil(R * 2) + 1, out = [];
+  lineMat.x = lineMat.x || mk(1, 1).ctx;
+  if (l.pend) doc.build(l);
+  if (!l.cv.ctx.getImageData(x, y, n, n).data.some((v, k) => k % 4 === 3 && v > 8)) return out; // 已經擦掉的地方
+  for (let i = l.ops.length - 1; i >= 0; i--) {
+    const op = l.ops[i];
+    if (!okLine(op)) continue;
+    const p = opPoints(op), mid = Math.floor(p.length / 6) * 3, b = normBrush(op.b), rad = b.sz * (b.k === 'pen' ? .5 : .5 + b.sc);
+    const M = lineMat(l, i, [p[mid] / 4, p[mid + 1] / 4]);
+    if (!M) continue;
+    if (!op._bb) { const q = new Rect(); for (let k = 0; k + 2 < p.length; k += 3) q.add(p[k] / 4, p[k + 1] / 4, 0); op._bb = q; }
+    for (const m of symMats(op.y) || [[1, 0, 0, 1, 0, 0]]) {
+      const A = m3(M, affine(m)), q = matPt(matInv(A), ...d), e = matPt(A, q[0] + 1, q[1]), z = Math.max(.05, Math.hypot(e[0] - d[0], e[1] - d[1])), r = R / z, g = Math.max(r, rad), B = op._bb;
+      if (!(q[0] > B.a - g && q[0] < B.c + g && q[1] > B.b - g && q[1] < B.d + g)) continue;
+      let best = 1e9;
+      for (let k = 0; k + 2 < p.length; k += 3) { const a = k ? k - 3 : 0, t = segT(p[a] / 4, p[a + 1] / 4, p[k] / 4, p[k + 1] / 4, q[0], q[1]); best = Math.min(best, t[1]); }
+      if (best <= g) { out.push({ l, op, M, m: A, f: best <= r ? 0 : 1 }); break; }
+    }
+  }
+  return out.sort((a, b) => a.f - b.f);
+}
+function segT(ax, ay, bx, by, x, y) { const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? clamp(((x - ax) * dx + (y - ay) * dy) / L, 0, 1) : 0; return [t, Math.hypot(ax + dx * t - x, ay + dy * t - y)]; }
+function obSet(o) { const same = OB && o && OB.op === o.op; OB = o; ovDirty = true; if (!same && S.tool === 'obj') propsUI(); }
+function obSync() { // 復原、重做或圖層有變動後，改指向目前有效的版本
+  if (!OB) return;
+  const l = doc.layers.get(OB.l.id), on = l && l === OB.l && !l.m.del && S.lay === l.id && OB.ids.map(i => doc.known.get(i)).reverse().find(o => o && !o.u && l.ops.includes(o));
+  if (!on) { obSet(null); return; }
+  const p = opPoints(on), mid = Math.floor(p.length / 6) * 3, M = lineMat(l, l.ops.indexOf(on), [p[mid] / 4, p[mid + 1] / 4]);
+  if (!M) { obSet(null); return; }
+  const moved = on !== OB.op;
+  OB.op = on; OB.rev = l.rev; OB.m = m3(m3(M, matInv(OB.M)), OB.m); OB.M = M; ovDirty = true;
+  if (moved && S.tool === 'obj') propsUI();
+}
+function obPick(h) { if (S.lay !== h.l.id) selectLayer(h.l); obSet({ ...h, ids: [h.op.i], rev: h.l.rev }); }
+function obCurve(op) { // 筆劃實際走過的曲線，點距不超過 3 像素。傳回 [x, y, 筆壓]…
+  const p = opPoints(op), q = [];
+  for (let i = 0; i + 2 < p.length; i += 3) q.push([p[i] / 4, p[i + 1] / 4, p[i + 2] / 255]);
+  if (q.length < 2) return q;
+  const o = [q[0]], put = (a, c, b) => { const n = Math.max(1, Math.ceil((Math.hypot(a[0] - c[0], a[1] - c[1]) + Math.hypot(c[0] - b[0], c[1] - b[1])) / 3)); for (let i = 1; i <= n; i++) { const t = i / n, u = 1 - t; o.push([0, 1, 2].map(k => u * u * a[k] + 2 * u * t * c[k] + t * t * b[k])); } }, half = (a, b) => a.map((v, k) => (v + b[k]) / 2);
+  if (op.sh) { for (let i = 1; i < q.length; i++) put(q[i - 1], half(q[i - 1], q[i]), q[i]); return o; }
+  let m = q[0];
+  for (let i = 1; i < q.length; i++) { const n = half(q[i - 1], q[i]); put(m, q[i - 1], n); m = n; }
+  put(m, half(m, q[q.length - 1]), q[q.length - 1]);
+  return o;
+}
+function obTry(l, old) { // 拖曳中的預覽。筆劃很多的圖層：先畫在最上面，放開後才排回原本的順序
+  const i = l.ops.indexOf(old), d = doc;
+  if (l.ops.length > 40) {
+    const A = mk(d.w, d.h), B = mk(d.w, d.h), R = d.reach(old);
+    A.ctx.drawImage(l.cv, 0, 0);
+    if (R && d.region(l, A.ctx, R, i, old)) {
+      let op = null, stale = false;
+      return {
+        show: o => { op = o; stale = true; d.over = { l: l.id, draw: (c, r) => { if (stale) { stale = false; B.ctx.clearRect(0, 0, d.w, d.h); B.ctx.drawImage(A, 0, 0); d.apply({ cv: B }, op); } blit(c, B, r); } }; d.touch(); },
+        off: () => { if (doc === d) noPreview(); }
+      };
+    }
+  }
+  return textTrial(l, old);
+}
+function obSwap(op) { // 換成修改後的線條，留在原本的順序
+  const old = OB.op, n = bareOp(op), st = [];
+  if (JSON.stringify(n) === JSON.stringify(bareOp(old))) return;
+  delete n.v; delete n.u;
+  Object.assign(n, { i: opId(), t: old.t, sd: old.sd || old.i });
+  doc.batch(() => { setU(old.i, 1); st.push({ un: old.i }); commit(n, st); });
+  pushUndo(st); OB.ids.push(n.i); obSync();
+}
+function obDel() { if (!OB || lockedIn([OB.l])) return; const i = OB.op.i; setU(i, 1); pushUndo([{ un: i }]); changed(); obSet(null); }
+function obDup() {
+  if (!OB || lockedIn([OB.l])) return;
+  const o = OB.op, h = OB, n = bareOp(obMove(o, [16, 16]));
+  delete n.v; delete n.u;
+  Object.assign(n, { i: opId(), t: o.t, sd: o.sd || o.i });
+  commit(n); obSet({ ...h, op: doc.known.get(n.i), ids: [n.i] }); obSync();
+}
+const obShift = (p, v) => p.map((q, k) => k % 3 === 2 ? q : q + Math.round(v[k % 3] * 4));
+function obMove(op, v) { // v：以線條自己的座標計算的位移；選擇範圍裁切的形狀跟著走
+  const o = { ...op, p: enc(obShift(opPoints(op), v), 3) };
+  delete o._p; delete o._b; delete o._bb; delete o._ar;
+  if (o.s) o.s = o.s.map(s => encPoly(polyOf(s).map(p => [p[0] + v[0], p[1] + v[1]])));
+  return o;
+}
+function obPull(op, a) { // 拉動線條：抓住的地方跟著走，離得越遠影響越小
+  const c = obCurve(op), O = S.opt.pu;
+  let g = 0, best = 1e9;
+  c.forEach((p, i) => { const e = Math.hypot(p[0] - a[0], p[1] - a[1]); if (e < best) { best = e; g = i; } });
+  const s = [0];
+  for (let i = 1; i < c.length; i++) s.push(s[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]));
+  const L = s[s.length - 1], z = c[c.length - 1], ring = c.length > 3 && Math.hypot(c[0][0] - z[0], c[0][1] - z[1]) < .5, near = Math.max(4, 12 / S.v.z), R = Math.max(near, O.r), ends = O.f && !ring;
+  const w = s.map((v, i) => {
+    let e = Math.abs(v - s[g]);
+    if (ring) e = Math.min(e, L - e);
+    if (e >= R) return 0;
+    let k = (1 - (e / R) ** 2) ** 2;
+    if (ends) for (const [from, me] of [[s[g], v], [L - s[g], L - v]]) if (from > near && from < R) { const t = clamp(me / from, 0, 1); k = Math.min(k, t * t * (3 - 2 * t)); } // 抓的不是端點，端點就不動
+    return k;
+  });
+  return v => { const o = { ...op, p: enc(c.flatMap((p, i) => q4([p[0] + v[0] * w[i], p[1] + v[1] * w[i], p[2]])), 3) }; delete o._p; delete o._b; delete o._bb; delete o._ar; return o; };
+}
+function objTool(d, p) {
+  obSync();
+  const list = doc.order().reverse().filter(l => { if (l.m.fo || l.m.aj) return false; for (let q = l; q; q = q.up) if (!q.m.v) return false; return true; }), c = list.find(l => l.id === S.lay);
+  let hits = c ? lineAt(c, d) : [];
+  const was = OB && hits.findIndex(h => h.op === OB.op);
+  if (!hits.length) for (const l of list) if (l !== c && (hits = lineAt(l, d)).length) break;
+  if (!hits.length) { obSet(null); return null; }
+  const again = OB && was >= 0;
+  if (!again) obPick(hits[0]); else OB.m = hits[was].m;
+  if (lockedIn([OB.l])) return null;
+  const inv = matInv(OB.m), a = matPt(inv, ...d), old = OB.op, pull = cur().pu;
+  let tr = null, op = null, f = null;
+  return {
+    move: (q, _, s) => {
+      if (!OB || (!tr && Math.hypot(s[0] - p[0], s[1] - p[1]) < 4)) return;
+      if (!tr) { tr = obTry(OB.l, old); f = pull ? obPull(old, a) : v => obMove(old, v); }
+      const b = matPt(inv, ...q);
+      op = f([b[0] - a[0], b[1] - a[1]]); OB.now = op; tr.show(op); ovDirty = true;
+    },
+    end: () => { if (tr) tr.off(); if (OB) OB.now = null; ovDirty = true; if (op && OB) obSwap(op); else if (again && hits.length > 1) obPick(hits[(was + 1) % hits.length]); }, // 在同一個地方再點一次：換下面那條線
+    cancel: () => { if (tr) tr.off(); if (OB) OB.now = null; ovDirty = true; }
+  };
+}
+let obTrial = null;
+const obLater = debounce(() => obDone(), 450);
+function obEdit(f) { // 調整滑桿：先預覽，停下來才寫入
+  if (!OB || lockedIn([OB.l])) return;
+  if (!obTrial || obTrial.old !== OB.op) { obTrial = { old: OB.op, doc, op: { ...OB.op, b: { ...OB.op.b } }, tr: obTry(OB.l, OB.op) }; delete obTrial.op._b; delete obTrial.op._ar; }
+  f(obTrial.op); delete obTrial.op._b; obTrial.op.b = slimBrush(obTrial.op.b); obTrial.tr.show(obTrial.op); obLater();
+}
+function obDone() { const t = obTrial; obTrial = null; if (!t || t.doc !== doc) return; t.tr.off(); if (OB && OB.op === t.old) obSwap(t.op); }
+function drawOb(c) {
+  if (OB.rev !== OB.l.rev || S.lay !== OB.l.id || OB.op.u) { obSync(); if (!OB) return; }
+  const q = obCurve(OB.now || OB.op), n = Math.max(1, Math.floor(q.length / 900)), at = p => toScreen(...matPt(OB.m, p[0], p[1]).slice(0, 2));
+  c.beginPath(); q.forEach((p, i) => { if (i % n && i < q.length - 1) return; const s = at(p); i ? c.lineTo(...s) : c.moveTo(...s); });
+  c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.lineWidth = 3.5; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke();
+  for (const p of [q[0], q[q.length - 1]]) { const s = at(p); c.beginPath(); c.arc(s[0], s[1], 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.stroke(); }
+}
 const textName = x => String(x).trim().split('\n')[0].slice(0, 12) || '文字';
 function textSwap({ l, op: old }, op) {
   const n = bareOp(op), st = [], key = o => JSON.stringify(Object.entries(bareOp(o)).sort((a, b) => a[0] < b[0] ? -1 : 1));
   if (key(n) === key(old)) return;
   delete n.v; delete n.u;
-  setU(old.i, 1); st.push({ un: old.i });
-  if (String(op.x).trim()) commit(Object.assign(n, { i: opId(), t: old.t }), st);
+  doc.batch(() => { setU(old.i, 1); st.push({ un: old.i }); if (String(op.x).trim()) commit(Object.assign(n, { i: opId(), t: old.t }), st); });
   if (l.m.n === textName(old.x) && textName(op.x) !== l.m.n) editMeta(l.id, { n: textName(op.x) }, st);
   pushUndo(st); changed();
 }
