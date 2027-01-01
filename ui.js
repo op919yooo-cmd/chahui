@@ -614,6 +614,62 @@ function colorUI() {
   x.fillStyle = s; x.fillRect(a, a, n, n); x.fillStyle = v; x.fillRect(a, a, n, n);
   const dot = (px, py) => { x.beginPath(); x.arc(px, py, 5.5, 0, 7); x.lineWidth = 3; x.strokeStyle = '#000'; x.stroke(); x.lineWidth = 1.6; x.strokeStyle = '#fff'; x.stroke(); }, r = hsv[0] * Math.PI / 180;
   dot(m + Math.cos(r) * 82, m + Math.sin(r) * 82); dot(a + hsv[1] * n, a + (1 - hsv[2]) * n);
+  mixUI(c);
+}
+/* 中間色：四角放顏色，中間是它們混合的結果。近似色：以目前的顏色為中心，往兩個方向慢慢變化 */
+const MX = { t: 0, c: ['#fff1e6', '#d98468', '#7cbcec', '#46307c'], x: 0, y: 2, r: 50, h: 0, base: '', pick: '', at: null }, MIX = { n: 9, m: 7, y: 34, h: 116, cw: 40, ch: 28 }, NEAR = { n: 9, m: 9, y: 0, h: 150 }, AXES = ['色相', '彩度', '明度'];
+function mixAt(u, v) { const q = MX.c.map(hex2rgb), w = [(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v]; return rgb2hex(...[0, 1, 2].map(k => q.reduce((n, c, i) => n + c[k] * w[i], 0))); }
+function nearAt(u, v) { // u、v 為 -1～1，0 是原本的顏色
+  const c = rgb2hsv(...hex2rgb(MX.base)), to = (p, t) => t > 0 ? p + (1 - p) * t : p * (1 + t);
+  if (!c[1]) c[0] = MX.h; // 灰色沒有色相，沿用設定中心時的色相
+  for (const [ax, d] of [[MX.x, u], [MX.y, v]]) {
+    const t = d * MX.r / 100;
+    if (ax === 0) c[0] = (c[0] + t * 180 + 360) % 360;
+    else if (ax === 1) c[1] = to(c[1], t);
+    else { c[2] = to(c[2], t); if (t > 0) c[1] *= 1 - t * .7; } // 變亮時也稍微變淡，純色才有得選
+  }
+  return rgb2hex(...hsv2rgb(...c));
+}
+const mixCell = (i, j) => MX.t === 1 ? mixAt(i / (MIX.n - 1), j / (MIX.m - 1)) : i === 4 && j === 4 ? MX.base : nearAt(i / 4 - 1, 1 - j / 4);
+function mixUI(c) {
+  if (c !== MX.pick) { MX.base = c; MX.h = hsv[0]; MX.pick = ''; MX.at = null; } // 從別的地方換了顏色，才更新中心
+  if (!MX.t) return;
+  const cv = $('#mixc'), G = MX.t === 1 ? MIX : NEAR, x = cv.getContext('2d'), w = RING / G.n, k = G.h / G.m, H = MX.t === 1 ? RING : NEAR.h;
+  if (cv.height !== H * 2) cv.height = H * 2;
+  x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, RING, H);
+  for (let j = 0; j < G.m; j++) for (let i = 0; i < G.n; i++) { x.fillStyle = mixCell(i, j); const a = Math.round(i * w * 2) / 2, b = Math.round(j * k * 2) / 2; x.fillRect(a, G.y + b, Math.round((i + 1) * w * 2) / 2 - a, Math.round((j + 1) * k * 2) / 2 - b); }
+  if (MX.t === 1) {
+    MX.c.forEach((q, i) => { const a = i % 2 ? RING - G.cw : 0, b = i > 1 ? RING - G.ch : 0; x.fillStyle = q; x.fillRect(a, b, G.cw, G.ch); x.strokeStyle = '#6b6e76'; x.lineWidth = 1; x.strokeRect(a + .5, b + .5, G.cw - 1, G.ch - 1); });
+    x.fillStyle = '#9a9da8'; x.font = '11px "Noto Sans TC","Microsoft JhengHei UI",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('點四角放入', RING / 2, 8); x.fillText('目前的顏色', RING / 2, 21); x.textAlign = 'start';
+  }
+  const p = MX.at || (MX.t === 2 ? [4, 4] : null);
+  if (p) for (const [q, o] of [['#000', 1], ['#fff', 2]]) { x.strokeStyle = q; x.lineWidth = 1.2; x.strokeRect(p[0] * w + o, G.y + p[1] * k + o, w - o * 2, k - o * 2); }
+}
+const mixSave = () => ls.set('mix', { t: MX.t, c: MX.c, x: MX.x, y: MX.y, r: MX.r });
+function mixTab(t) { MX.t = t; MX.at = null; if (MX.pick) { MX.base = S.col[S.ci === 2 ? 0 : S.ci]; MX.h = hsv[0]; MX.pick = ''; } $('#kpan').dataset.t = t; document.querySelectorAll('#kpan .ktab').forEach((b, i) => b.classList.toggle('on', i === t)); mixSave(); colorUI(); }
+function mixInit(cv) {
+  const o = ls.get('mix', {});
+  if (Array.isArray(o.c) && o.c.length === 4 && o.c.every(isColor)) MX.c = o.c;
+  for (const [k, hi] of [['t', 2], ['x', 2], ['y', 2], ['r', 100]]) if (Number.isInteger(o[k]) && o[k] >= 0 && o[k] <= hi) MX[k] = o[k];
+  let on = false;
+  const pos = e => { const r = cv.getBoundingClientRect(), k = RING / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+  const pick = e => { const G = MX.t === 1 ? MIX : NEAR, [x, y] = pos(e), i = clamp(Math.floor(x / RING * G.n), 0, G.n - 1), j = clamp(Math.floor((y - G.y) / G.h * G.m), 0, G.m - 1), c = mixCell(i, j); MX.at = [i, j]; MX.pick = c; setColor(c, true); };
+  cv.onpointerdown = e => {
+    e.preventDefault();
+    const [x, y] = pos(e);
+    if (MX.t === 1 && (y < MIX.y - 3 || y > MIX.y + MIX.h + 3)) {
+      const i = (x < MIX.cw + 6 ? 0 : x > RING - MIX.cw - 6 ? 1 : -9) + (y > RING / 2 ? 2 : 0);
+      if (i >= 0) { MX.c[i] = S.col[S.ci === 2 ? 0 : S.ci]; mixSave(); MX.at = null; colorUI(); }
+      return;
+    }
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 合成事件 */ }
+    on = true; pick(e);
+  };
+  cv.onpointermove = e => { if (on) pick(e); }; cv.onpointerup = cv.onpointercancel = () => { on = false; };
+}
+function mixCtl() { // 近似色的兩個方向與變化幅度
+  const ax = (n, k) => h('select', { title: n, 'aria-label': n, onchange: e => { const o = k === 'x' ? 'y' : 'x', v = +e.target.value; if (MX[o] === v) MX[o] = MX[k]; MX[k] = v; mixSave(); MX.at = null; $('.mixr').replaceWith(mixCtl()); mixUI(MX.pick); } }, AXES.map((a, i) => h('option', { value: i, selected: i === MX[k] }, (k === 'x' ? '↔ ' : '↕ ') + a)));
+  return h('div.mixr', null, ax('左右方向', 'x'), ax('上下方向', 'y'), h('input', { type: 'range', min: 10, max: 100, value: MX.r, title: '變化幅度', 'aria-label': '變化幅度', oninput: e => { MX.r = +e.target.value; mixSave(); MX.at = null; mixUI(MX.pick); } }));
 }
 const PAL = ['#ffffff', '#e4e4e8', '#c2c4cc', '#9a9da8', '#6f7280', '#4b4d59', '#2f303a', '#1d1d24', '#5a3825', '#8a5a3a', '#b98a60', '#e0bc92', '#fff1e6', '#ffe0cc', '#fbc9ae', '#f0a98a', '#d98468', '#b8604c', '#8c3f38', '#5c2830', '#f7b8c4', '#ee7f98', '#d94a6c', '#a82a50', '#ffd9a0', '#ffb84d', '#f58a2c', '#d95f1e', '#fff2a8', '#ffdf4d', '#e6b422', '#a67c12', '#dcf0b0', '#a9d468', '#6aa84a', '#38703c', '#bfeadf', '#6cc9b8', '#2f9488', '#1d5f62', '#c4e4fa', '#7cbcec', '#3f86cf', '#2a5496', '#dccdf5', '#a98be0', '#7552b8', '#46307c'];
 function palUI() { const b = c => h('button', { style: { background: c }, title: c, 'aria-label': c, onclick: () => setColor(c, true) }); $('.pal.a').replaceChildren(...PAL.map(b)); $('.pal.h').replaceChildren(...hc.map(b)); }
@@ -746,12 +802,14 @@ function build() {
     h('input', { type: 'file', id: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importImage(f); } }));
   $('#tools').append(...TOOLS.map(t => { const b = h('button', { title: `${t.n}（${t.k.toUpperCase()}）`, 'aria-label': t.n, svg: t.ic, onclick: () => setTool(t.id) }); b.dataset.t = t.id; return b; }),
     h('div.sw', null, h('i.c0', { title: '主要顏色', onclick: () => useColor(0) }), h('i.c1', { title: '輔助顏色', onclick: () => useColor(1) }), h('i.ct', { title: '透明色', onclick: () => useColor(2) })));
+  const mixc = h('canvas', { id: 'mixc', width: RING * 2, height: RING * 2, 'aria-label': '色盤' });
+  mixInit(mixc);
   const wheel = h('canvas', { id: 'wheel', width: RING * 2, height: RING * 2 }), hex = h('input', { type: 'text', maxLength: 7, 'aria-label': '色碼', onchange: e => { let v = e.target.value.trim().toLowerCase(); if (v[0] !== '#') v = '#' + v; if (isColor(v)) setColor(v, true); else colorUI(); } });
   $('#left').append(
     panel('span', '輔助工具', h('div.subs'), h('div.lbt.sbt', null, [
       ['複製輔助工具', 'M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6', subCopy], ['變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', subRename, 1], ['輔助工具詳細', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', detailDlg], ['重設這個筆刷', 'M5 5v5h5M5.500 10a7.500 7.500 0 1 1-.5 5', subReset], ['刪除輔助工具', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', subDelete, 1]
     ].map(b => { const e = h('button', { title: b[0], 'aria-label': b[0], svg: b[1], onclick: b[2] }); if (b[3]) e.dataset.c = 1; return e; }))), panel('ppan', '工具屬性', h('div.props')), panel('zpan', '筆刷尺寸', h('div.sizes')),
-    panel('kpan', '色環', wheel, h('div.hex', null, h('i'), hex)), panel('qpan', '色票與歷史紀錄', h('div.pal.h', { style: { paddingTop: '6px' } }), h('div.pal.a')));
+    panel('kpan', ['色環', '中間色', '近似色'].map((n, i) => h('button.ktab', { type: 'button', onclick: e => { const p = $('#kpan'); if (!p.classList.contains('shut')) e.stopPropagation(); mixTab(i); } }, n)), wheel, mixc, mixCtl(), h('div.hex', null, h('i'), hex)), panel('qpan', '色票與歷史紀錄', h('div.pal.h', { style: { paddingTop: '6px' } }), h('div.pal.a')));
   let wm = 0;
   const at = e => { const r = wheel.getBoundingClientRect(), k = RING / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
   const wv = e => {
@@ -772,7 +830,7 @@ function build() {
   $('#status').append(h('span'), h('span'));
   hc = ls.get('hc', []).filter(isColor);
   takeHsv(S.col[0]);
-  palUI(); colorUI(); setTool(S.tool); facesUI();
+  palUI(); mixTab(MX.t); setTool(S.tool); facesUI();
 }
 
 /* ---------- 快速鍵 ---------- */
