@@ -660,7 +660,7 @@ function frame(now) {
   if (doc.lazy.on) doc.eye = eyeRect(); // 量版面有成本，要用到才量
   const held = holding(now), drew = held ? gpu.live() : doc.render(true);
   if (drew) navDirty = true;
-  if (gpu && !held && gpu.d === doc) gpu.tick(drew); else if (!held && doc.stale) { doc.stale = false; doc.copy(); }
+  if (gpu && !held && gpu.d === doc) gpu.tick(drew); else if (!held && doc.stale && !doc.veil) { doc.stale = false; doc.copy(); }
   fxTip();
   qbSync();
   if (posDirty && pos) { posDirty = false; $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`; }

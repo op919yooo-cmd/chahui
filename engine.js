@@ -1288,6 +1288,8 @@ class Doc {
     this.lazy = new Cells(w, h); this.turn = 0; this.px = 1.3e5; // 可以分幾幀慢慢更新的格子
     this.show = null;        // 畫面上看到的畫布；comp 留在記憶體負責合成與取色
     this.vers = 0;           // 畫面內容每次要更新就加 1
+    this.veil = false;       // 大範圍的更新正分幾幀算，算完才一次換到 show
+    this.bigAt = -1e9;       // 上次大範圍更新的時間
     this.stale = false;      // show 上還留著拖曳預覽，要用 comp 蓋回去
   }
   tmp() { return this.pool.pop() || mk(this.w, this.h); }
@@ -2060,9 +2062,31 @@ class Doc {
     }
     blit(c, U, r);
   }
+  /* 合併、復原、改合成模式這類一次性的大範圍更新：分幾幀算，畫面先維持原樣，全部算好才一次換上，不會停住也不會看到一塊塊更新。
+     正在畫、正在預覽，或短時間內一直變（拖滑桿）時照舊馬上更新 */
+  calm() {
+    const now = performance.now();
+    if (this.veil) {
+      if (this.active.size || this.over) { this.veil = false; this.copy(); } // 開始畫了：換上目前算好的，其餘照樣慢慢補
+      else if (!this.dirty.empty) { this.bigAt = now; return true; } // 又有新的變動：這一幀全部算完
+      return false;
+    }
+    if (this.dirty.empty || !this.show || this.loading || this.active.size || this.over) return false;
+    let n = 0;
+    if (!this.whole) for (const v of this.cells.f) n += v;
+    if (!this.whole && n < this.cells.f.length * .3) return false;
+    const often = now - this.bigAt < 150;
+    this.bigAt = now;
+    if (often) return false;
+    if (this.whole) this.lazy.f.fill(1); else this.lazy.or(this.cells);
+    this.lazy.on = this.veil = true;
+    this.dirty.reset(); this.cells.clear(); this.whole = false;
+    return false;
+  }
   render(slow) { // slow：可以慢慢更新的部分，這一幀只做一些
+    if (slow && this.calm()) slow = false;
     if (!this.lazy.on) return this.draw();
-    const t = performance.now(), end = t + 10;
+    const t = performance.now(), end = t + (this.veil ? 13 : 10);
     let r = false, now = t;
     do { // 一小塊一小塊做到約 10 毫秒。每塊的成本差很多（色調補償比單純複製慢十幾倍），所以邊做邊看時間
       const a = now;
@@ -2070,7 +2094,10 @@ class Doc {
       now = performance.now();
       if (slow) this.px = clamp(this.px * clamp(5 / Math.max(.3, now - a), .25, 2), 6.6e4, 1e6);
     } while (this.lazy.on && now + (now - t) / 3 < end);
-    return r;
+    if (!this.veil) return r;
+    if (this.lazy.on) return false;
+    this.veil = this.stale = false; this.copy();
+    return true;
   }
   draw() {
     for (const { s } of this.active) {
@@ -2091,9 +2118,9 @@ class Doc {
       if (n) this.fill(c, r, T, steps, n);
       else if (this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
       for (let i = n; i < steps.length; i++) this.paintStep(c, r, null, T, steps[i], 0);
-      if (this.show && !all) this.copy(r); else settled(this.comp); // 每格合成完就真正畫完，接著改暫存畫布才不會被整張複製
+      if (this.show && !all && !this.veil) this.copy(r); else settled(this.comp); // 每格合成完就真正畫完，接著改暫存畫布才不會被整張複製
     }
-    if (all) { this.copy(); this.stale = false; }
+    if (all && !this.veil) { this.copy(); this.stale = false; }
     return true;
   }
   flat(bg, skip) {
