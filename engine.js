@@ -13,6 +13,8 @@ function mk(w, h) {
   c.ctx = c.getContext('2d', { willReadFrequently: true });
   return c;
 }
+/* 從大畫布複製一塊出來後馬上畫完。否則複製還排在佇列裡時去改那張大畫布，瀏覽器會先把它整張複製一份（1200 萬像素約 10 毫秒） */
+const settled = c => { c.ctx.getImageData(0, 0, 1, 1); return c; };
 function rng(s) { return rngOf({ a: s }); }
 function rngOf(R) { // R.a 是目前的狀態，可以先記下來再還原
   return () => {
@@ -761,7 +763,11 @@ class Stroke {
     ctx.restore();
   }
   flush() { const d = this.dirty; if (this.org && !d.empty) this.warp(d.int(this.W.width, this.W.height)); this.all.join(d); const r = new Rect().join(d); d.reset(); return r; }
-  free() { this.W.ctx.restore(); this.doc.release(this.W); }
+  free() {
+    this.W.ctx.restore();
+    const D = this.doc, p = Math.ceil(this.b.sz / 2) + 8, r = this.direct ? undefined : new Rect().join(this.all).join(this.dirty); // 只清畫過的地方，旋轉的筆尖會超出一點
+    D.release(this.W, r && (r.empty ? { x: 0, y: 0, w: 0, h: 0 } : D.grow(r.int(D.w, D.h), p)));
+  }
 }
 function opPoints(op) { return op._p || (op._p = dec(op.p, 3)); }
 function strokeTrace(op) { // 筆劃實際走過的路徑 [x, y, 筆壓, 累計長度]…，與畫出來的完全一致
@@ -1209,7 +1215,7 @@ class Doc {
     this.dirty = Rect.full(w, h);
   }
   tmp() { return this.pool.pop() || mk(this.w, this.h); }
-  release(c) { c.ctx.setTransform(1, 0, 0, 1, 0, 0); c.ctx.globalCompositeOperation = 'source-over'; c.ctx.globalAlpha = 1; c.ctx.clearRect(0, 0, this.w, this.h); if (this.pool.length < 4) this.pool.push(c); }
+  release(c, r = { x: 0, y: 0, w: this.w, h: this.h }) { c.ctx.setTransform(1, 0, 0, 1, 0, 0); c.ctx.globalCompositeOperation = 'source-over'; c.ctx.globalAlpha = 1; c.ctx.clearRect(r.x, r.y, r.w, r.h); if (this.pool.length < 4) this.pool.push(c); }
   dabOf(tag, n) { const k = tag + n; let c = this.dabs.get(k); if (!c) { if (this.dabs.size > 60) this.dabs.clear(); this.dabs.set(k, c = mk(n, n)); } return c; }
   dab(n) { return this.dabOf('a', n); }
   dab2(n) { return this.dabOf('b', n); }
@@ -1366,10 +1372,10 @@ class Doc {
   }
   keep(l, op, all) {
     const r = all.empty ? { x: 0, y: 0, w: 0, h: 0 } : all.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null;
-    if (c) c.ctx.drawImage(l.cv, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    if (c) { c.ctx.drawImage(l.cv, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h); settled(c); }
     l.pre.push({ op, r, c, all: new Rect().join(all), n: r.w * r.h });
     let sum = 0, i = l.pre.length; // 每個圖層最多約 3～6 張畫布的量
-    while (i && l.pre.length - i < 20 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
+    while (i && l.pre.length - i < 120 && (sum += l.pre[i - 1].n) <= this.w * this.h * (this.w * this.h > 2.5e6 ? 3 : 6)) i--;
     l.pre = l.pre.slice(i);
   }
   /* 這筆操作會畫到的範圍；會牽動整個圖層，或要讀取底下顏色的操作傳回 null */
@@ -1397,12 +1403,25 @@ class Doc {
     return true;
   }
   run(l, op, live, keep) { const t = performance.now(), r = this.apply(l, op, live, keep); l.box.join(r); l.cost = (l.cost || 0) + performance.now() - t; return r; }
-  key(l) {
+  /* 畫圖途中的快照等手停下來再做，才不會卡到下一筆 */
+  keySoon(l) {
+    const n = l.ops.length, last = l.keys.length ? l.keys[l.keys.length - 1].n : 0;
+    if (!l.due && n % 12 && (l.cost || 0) < 45) return;
+    if (n % 240 === 0 || n - last >= 36) { this.key(l, true); return; } // 一直沒有空檔就不再等
+    l.due = true;
+    clearTimeout(l.dueT);
+    l.dueT = setTimeout(() => {
+      if (!l.due || l.pend || this.loading) return;
+      if (this.active.size || this.over) this.keySoon(l); else this.key(l, true);
+    }, 250);
+  }
+  key(l, now) {
     const n = l.ops.length;
-    if (n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
-    l.cost = 0;
+    if (!now && n % 12 && (l.cost || 0) < 45) return; // 重播成本高時提早建立快照，復原才會快
+    l.cost = 0; l.due = false;
+    if (now && l.keys.some(k => k.n >= n)) return;
     const r = l.box.empty ? { w: 0 } : l.box.int(this.w, this.h), c = r.w > 0 && r.h > 0 ? mk(r.w, r.h) : null; // 只存有內容的範圍
-    if (c) c.ctx.drawImage(l.cv, -r.x, -r.y);
+    if (c) { c.ctx.drawImage(l.cv, -r.x, -r.y); settled(c); }
     l.keys.push({ n, c, x: r.x, y: r.y });
     // 保留最近 3 個，以及每 240 筆一個的稀疏快照（最多 2 個）
     const k = this.w * this.h > 2.5e6 ? 2 : 3, near = l.keys.slice(-k), far = l.keys.slice(0, -k).filter(k => k.n % 240 === 0).slice(-2);
@@ -1436,8 +1455,8 @@ class Doc {
     c.clearRect(0, 0, this.w, this.h);
     if (k && k.c) c.drawImage(k.c, k.x, k.y);
     l.ops = l.ops.slice(0, k ? k.n : 0);
-    const alive = rest.map((o, j) => o.u ? -1 : j).filter(j => j >= 0), near = alive.length ? alive[Math.max(0, alive.length - 12)] : 0; // 最後幾步留下區塊紀錄，接著復原才會快
-    rest.forEach((op, j) => { l.ops.push(op); if (!op.u) this.run(l, op, null, j >= near); this.key(l); });
+    const alive = rest.map((o, j) => o.u ? -1 : j).filter(j => j >= 0), near = alive.length ? alive[Math.max(0, alive.length - 40)] : 0; // 最後幾步留下區塊紀錄，接著復原才會快
+    rest.forEach((op, j) => { l.ops.push(op); if (!op.u) this.run(l, op, null, j >= near); if (rest.length - j <= 36 || l.ops.length % 240 === 0) this.key(l); }); // 更早的快照反正留不下來
     l.rev++;
     this.touch();
   }
@@ -1460,7 +1479,7 @@ class Doc {
     while (n && opLess(op, a[n - 1])) n--;
     const use = live && n === a.length && live.rev === l.rev && !op.u;
     if (live && !use) live.free();
-    if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use) this.touch(q); } this.key(l); l.rev++; }
+    if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use) this.touch(q); } this.keySoon(l); l.rev++; }
     else { a.splice(n, 0, op); this.rebuild(l, n, this.reach(op)); }
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
     return true;
@@ -1506,7 +1525,7 @@ class Doc {
       for (let i = 0; i < q.length; i++) {
         l.ops.push(q[i]);
         if (!q[i].u) this.run(l, q[i]);
-        this.key(l);
+        if (q.length - i <= 36 || l.ops.length % 240 === 0) this.key(l);
         done++;
         if (performance.now() - t0 > 40) {
           if (tick) tick(done, ops.length);
