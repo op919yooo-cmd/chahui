@@ -621,7 +621,7 @@ class Stroke {
     ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r);
     if (k) { ctx.clearRect(k.x, k.y, k.w, k.h); blit(ctx, this.doc.V, k); }
   }
-  hit(x, y, r, e) { this.dirty.add(x, y, r); r = e || r; this.cells.box(x - r, y - r, x + r, y + r); } // e：格子要記得更大的半徑
+  hit(x, y, r, e) { this.dirty.add(x, y, r); r = e || r; if (!this.hard) this.cells.box(x - r, y - r, x + r, y + r); } // e：格子要記得更大的半徑。硬邊筆的格子由 fillSegs 記
   mark(x, y, r, e) {
     const ms = this.mats;
     if (!ms) { this.hit(x, y, r, e); return; }
@@ -738,7 +738,7 @@ class Stroke {
   fillSegs(g) {
     const c = this.W.ctx, X = Math.max(0, Math.floor(g.l)), Y = Math.max(0, Math.floor(g.t)), w = Math.min(this.W.width, Math.ceil(g.r)) - X, h = Math.min(this.W.height, Math.ceil(g.u)) - Y;
     if (w <= 0 || h <= 0) return;
-    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0, E = g.E, hd = this.b.k === 'stamp' && this.b.hd < .97 ? this.b.hd : 1, ex = E ? .5 / this.b.ro : 0;
+    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, was = o.slice(), col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0, E = g.E, hd = this.b.k === 'stamp' && this.b.hd < .97 ? this.b.hd : 1, ex = E ? .5 / this.b.ro : 0;
     const A = new Int32Array(h), B = new Int32Array(h); // 每一列已經填滿的範圍，後面的線段可以跳過
     let lo, hi;
     for (let k = 0; k < s.length; k += 6) {
@@ -818,6 +818,18 @@ class Stroke {
       }
     }
     c.putImageData(im, X, Y);
+    this.noteCells(X, Y, w, h, o, was);
+  }
+  /* 記下要更新的格子。大筆刷的筆身中間早就塗滿了，只記像素真的有變的格子，畫面就只需要重畫前緣 */
+  noteCells(X, Y, w, h, o, was) {
+    const C = this.cells, n = C.n;
+    for (let j = Y >> CZ; j << CZ < Y + h; j++) for (let i = X >> CZ; i << CZ < X + w; i++) {
+      if (C.f[j * n + i]) continue;
+      let hit = false;
+      const a = Math.max(0, (i << CZ) - X), b = Math.min(w, (i + 1 << CZ) - X);
+      for (let y = Math.max(0, (j << CZ) - Y), E = Math.min(h, (j + 1 << CZ) - Y); y < E && !hit; y++) for (let p = y * w + a, e = y * w + b; p < e; p++) if (o[p] !== was[p]) { hit = true; break; }
+      if (hit) { C.f[j * n + i] = 1; C.on = true; }
+    }
   }
   step(p, len) { return Math.max(.6, this.b.sp * Math.max(this.size(p, len), this.b.sz * .06)); }
   dot(x, y, p, solo, len = this.len) {
