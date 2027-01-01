@@ -534,14 +534,14 @@ function setTool(id, sub) {
 const strokePrev = new Map();
 let prevDoc = null;
 function brushPrev(s) { // 筆觸縮圖
-  const key = JSON.stringify(s.b);
+  const key = JSON.stringify(s.b) + (s.vp || 0);
   let c = strokePrev.get(key);
   if (!c) {
     const d = prevDoc || (prevDoc = new Doc(208, 52, '')), b = { ...s.b, er: 0 }, l = { cv: mk(208, 52) }, pts = [], x = l.cv.ctx, wet = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq';
     b.sz = wet ? 34 : Math.min(b.sz * (b.sc ? 1 : 1.6), b.sc ? 44 : b.k === 'pen' ? 13 : 26);
     if (b.ti) { b.ti = 20; b.to = 40; }
     if (wet) for (let i = 0; i < 9; i++) { x.fillStyle = i % 2 ? '#e8e9ec' : '#7d828c'; x.fillRect(12 + i * 21, 12, 21, 28); }
-    for (let i = 0; i <= 40; i++) { const t = i / 40; pts.push(...q4([16 + t * 176, 26 - Math.sin(t * 6.283) * 11, wet ? .8 : Math.sin(t * Math.PI) * .9 + .08])); }
+    for (let i = 0; i <= 40; i++) { const t = i / 40; pts.push(...q4([16 + t * 176, 26 - Math.sin(t * 6.283) * 11, wet ? .8 : (Math.sin(t * Math.PI) * .9 + .08) * (1 - (s.vp || 0) / 100 * SPEED_MAX * Math.sin(t * Math.PI) ** 2)])); }
     d.apply(l, { i: 'prev', k: 'b', b, c: '#e8e9ec', a: Math.max(s.a, .8), p: '', _p: pts });
     strokePrev.set(key, c = l.cv);
     if (strokePrev.size > 200) strokePrev.delete(strokePrev.keys().next().value);
@@ -565,7 +565,7 @@ function subCopy() {
   if (s.vx) { toast('向量橡皮擦不能複製。'); return; }
   if (t.subs.filter(x => x.cus).length >= 40) { toast('每種工具最多 40 個自訂筆刷。'); return; }
   const n = h('input', { type: 'text', value: s.n + ' 2', maxLength: 30 });
-  dlg('複製輔助工具', [n, note('會以目前的設定建立自己的筆刷，之後怎麼調都不影響原本的筆刷。')], [['取消'], ['建立', () => { t.subs.push(cleanSub({ n: n.value.trim() || s.n, b: s.b, a: s.a, st: s.st })); setTool(t.id, t.subs.length - 1); showSub(); }, 1]]);
+  dlg('複製輔助工具', [n, note('會以目前的設定建立自己的筆刷，之後怎麼調都不影響原本的筆刷。')], [['取消'], ['建立', () => { t.subs.push(cleanSub({ n: n.value.trim() || s.n, b: s.b, a: s.a, st: s.st, vp: s.vp })); setTool(t.id, t.subs.length - 1); showSub(); }, 1]]);
   n.select();
 }
 /* 把畫好的圖案登錄成筆刷 */
@@ -644,7 +644,7 @@ function subRename() {
 }
 function subReset() {
   const t = TOOL[S.tool], s = cur(), o = JSON.parse(JSON.stringify(original(t, S.sub[t.id] || 0)));
-  s.b = o.b; s.a = o.a; s.st = o.st; setTool(t.id); toast('「' + s.n + '」已回到初始設定。');
+  s.b = o.b; s.a = o.a; s.st = o.st; s.vp = o.vp || 0; setTool(t.id); toast('「' + s.n + '」已回到初始設定。');
 }
 function subDelete() {
   const t = TOOL[S.tool], i = S.sub[t.id] || 0, s = t.subs[i];
@@ -656,13 +656,14 @@ const TIPN = { round: '圓形', chalk: '粗糙', bristle: '鬃毛', star: '星�
 function detailDlg() {
   const s = cur(), id = S.tool;
   if (!s.b || s.vx) { toast(s.vx ? '向量橡皮擦的設定都在工具屬性裡。' : '請先選擇筆刷類工具。'); return; }
-  const back = JSON.stringify({ b: s.b, a: s.a, st: s.st }), box = h('div.det'), pv = h('div.pv');
+  const back = JSON.stringify({ b: s.b, a: s.a, st: s.st, vp: s.vp || 0 }), box = h('div.det'), pv = h('div.pv');
   let ok = false;
   const show = () => { pv.replaceChildren(brushPrev(s)); ovDirty = true; }, chg = again => { show(); propsUI(); prevLater(); if (again) fill(); };
   const fill = () => {
     const b = s.b, k = b.k, liq = k === 'liq', wet = k === 'blur' || k === 'smudge' || liq, pen = k === 'pen', mix = k === 'mix', out = [];
     const sl = (n, q, lo, hi, m = 100, o = {}) => out.push(slider(n, lo, hi, (b[q] ?? BD[q]) * m, v => { b[q] = v / m; chg(); }, o)), head = t => out.push(h('h3', null, t));
     head('筆刷尺寸'); sl('筆刷尺寸', 'sz', 1, 800, 1, { log: 1 }); sl('筆壓：尺寸', 'ps', 0, 100);
+    out.push(slider('速度：筆壓', 0, 100, s.vp || 0, v => { s.vp = v; chg(); }), note('畫得越快，筆壓越輕。滑鼠和手指沒有筆壓，也能畫出粗細變化。效果會跟著「筆壓：尺寸」和「筆壓：濃度」。'));
     head('墨水');
     if (!wet && !mix) out.push(slider('不透明度', 1, 100, s.a * 100, v => { s.a = v / 100; chg(); }));
     if (!pen) { sl(wet ? '強度' : mix ? '顏料濃度' : '筆刷濃度', 'fl', 1, 100); sl('筆壓：濃度', 'po', 0, 100); }
@@ -774,7 +775,7 @@ function propsUI() {
     if (b.sc) { B('粒子尺寸', 'pz', 1, 100, P); B('粒子密度', 'ct', 1, 30); }
     if (!pen && !liq) B('間隔', 'sp', 3, 300, P);
     out.push(slider('手震修正', 0, 100, s.st, sv(v => { s.st = v; })));
-    B('筆壓：尺寸', 'ps', 0, 100, P);
+    B('筆壓：尺寸', 'ps', 0, 100, P); out.push(slider('速度：筆壓', 0, 100, s.vp || 0, sv(v => { s.vp = v; prevLater(); })));
     if (!pen) B('筆壓：濃度', 'po', 0, 100, P);
     if (!wet && !mix) { B('起筆', 'ti', 0, 300); B('收筆', 'to', 0, 300); }
     }

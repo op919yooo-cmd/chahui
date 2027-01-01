@@ -62,13 +62,13 @@ const TOOLS = [
 const TOOL = Object.fromEntries(TOOLS.map(t => [t.id, t]));
 const PRESET = JSON.stringify(TOOLS.map(t => t.subs));
 /* 自訂筆刷接在內建之後；o 是重設時要回到的內容 */
-const cleanSub = q => { const f = x => ({ b: normBrush(x && x.b), a: num(x && x.a, .01, 1, 1), st: num(x && x.st, 0, 100, 15) }); return { n: String(q.n || '自訂筆刷').slice(0, 30), ...f(q), cus: 1, o: f(q.o || q) }; };
+const cleanSub = q => { const f = x => ({ b: normBrush(x && x.b), a: num(x && x.a, .01, 1, 1), st: num(x && x.st, 0, 100, 15), vp: num(x && x.vp, 0, 100, 0) }); return { n: String(q.n || '自訂筆刷').slice(0, 30), ...f(q), cus: 1, o: f(q.o || q) }; };
 const original = (t, i) => { const s = t.subs[i]; return s.cus ? s.o : JSON.parse(PRESET)[TOOLS.indexOf(t)][i]; };
 /* 筆刷代碼：CHB1. + base64url（[工具, 名稱, 與預設不同的設定, 不透明度, 手震修正]…） */
 const CHB = /CHB1\.([\w-]{8,})/;
 function packSubs(list) { // list：[[工具 id, 筆刷]…]
   const r = b => { const o = slimBrush(b); for (const k in o) if (typeof o[k] === 'number') o[k] = +o[k].toFixed(3); return o; };
-  const u = new TextEncoder().encode(JSON.stringify(list.map(([id, s]) => [id, s.n, r(s.b), +s.a.toFixed(3), +s.st.toFixed(1)])));
+  const u = new TextEncoder().encode(JSON.stringify(list.map(([id, s]) => [id, s.n, r(s.b), +s.a.toFixed(3), +s.st.toFixed(1), ...(s.vp ? [Math.round(s.vp)] : [])])));
   let t = '';
   for (const c of u) t += String.fromCharCode(c);
   return 'CHB1.' + btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -83,7 +83,7 @@ function readSubs(text) {
   if (!m || m[1].length > 2e5) return [];
   try {
     const a = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
-    return !Array.isArray(a) ? [] : a.slice(0, 400).filter(q => Array.isArray(q) && typeof q[0] === 'string' && TOOLS.some(t => t.id === q[0]) && isBrush(q[0]) && q[2] && typeof q[2] === 'object').map(q => [q[0], cleanSub({ n: q[1], b: q[2], a: q[3], st: q[4] })]);
+    return !Array.isArray(a) ? [] : a.slice(0, 400).filter(q => Array.isArray(q) && typeof q[0] === 'string' && TOOLS.some(t => t.id === q[0]) && isBrush(q[0]) && q[2] && typeof q[2] === 'object').map(q => [q[0], cleanSub({ n: q[1], b: q[2], a: q[3], st: q[4], vp: q[5] })]);
   } catch { return []; }
 }
 const chatCut = s => s.slice(0, s.startsWith('CHB1.') ? 2e4 : 500); // 筆刷代碼可能比較長
@@ -123,12 +123,12 @@ function loadCfg() {
     if (isBrush(t.id) && Array.isArray(cus)) t.subs.push(...cus.slice(0, 40).map(cleanSub));
     if (c.sub && t.subs[c.sub[t.id]]) S.sub[t.id] = c.sub[t.id];
     const q = c.br && c.br[t.id];
-    if (q && isBrush(t.id)) t.subs.forEach((s, i) => { if (!s.cus && q[i]) { s.b = { ...s.b, ...q[i].b }; s.a = q[i].a; s.st = q[i].st; } });
+    if (q && isBrush(t.id)) t.subs.forEach((s, i) => { if (!s.cus && q[i]) { s.b = { ...s.b, ...q[i].b }; s.a = q[i].a; s.st = q[i].st; s.vp = num(q[i].vp, 0, 100, 0); } });
   }
 }
 const saveCfg = debounce(() => ls.set('cfg', {
   tool: S.tool, sub: S.sub, col: S.col, opt: S.opt,
-  br: Object.fromEntries(TOOLS.filter(t => isBrush(t.id)).map(t => [t.id, t.subs.filter(s => !s.cus).map(s => ({ b: s.b, a: s.a, st: s.st }))])),
+  br: Object.fromEntries(TOOLS.filter(t => isBrush(t.id)).map(t => [t.id, t.subs.filter(s => !s.cus).map(s => ({ b: s.b, a: s.a, st: s.st, vp: s.vp || 0 }))])),
   cus: Object.fromEntries(TOOLS.filter(t => t.subs.some(s => s.cus)).map(t => [t.id, t.subs.filter(s => s.cus)]))
 }), 500);
 const cur = () => TOOL[S.tool].subs[S.sub[S.tool] || 0];
@@ -886,6 +886,18 @@ const sym = () => { const R = S.ruler; return R && !R.off && (R.t === 'sym' || R
 const q4 = p => [Math.round(p[0] * 4), Math.round(p[1] * 4), Math.round(p[2] * 255)];
 let lastEnd = null;
 
+/* 速度：畫得越快，筆壓越輕。下筆時就算進筆壓，紀錄格式不變 */
+const SPEED_MAX = .88;
+function speedo(e, amt) { // 傳回函式：吃進每個事件，給出筆壓要乘的倍率
+  let [x, y] = ptr(e), t = e.timeStamp, v = 0;
+  if (!amt) return () => 1;
+  return ev => {
+    const [a, b] = ptr(ev), dt = Math.max(0, ev.timeStamp - t), k = Math.exp(-dt / 40);
+    v = v * k + Math.hypot(a - x, b - y) * (dt > .01 ? (1 - k) / dt : 1 / 40); // 螢幕上每毫秒移動的像素，與縮放和裝置回報率無關
+    x = a; y = b; t = Math.max(t, ev.timeStamp);
+    return 1 - amt / 100 * SPEED_MAX * Math.pow(clamp((v - .15) / 2.6, 0, 1), .7);
+  };
+}
 /* 筆刷類工具 */
 function paint(d, e) {
   const l = can();
@@ -902,7 +914,8 @@ function paint(d, e) {
   }
   if (gp) d = gp.q;
   const st = new Stroke(doc, op, l.cv), rev = l.rev, a = { l: l.id, s: st }, pts = [], snap = snapper(...d), arc = snap && S.ruler.t === 'cir', tau = gp ? 0 : 150 * Math.pow(s.st / 100, 1.9); // 手震修正的時間常數（毫秒），與裝置回報率無關
-  let c = [d[0], d[1], pressure(e)], raw = c.slice(), s1 = c.slice(), s2 = c.slice(), last = e.timeStamp, sent = 0, at = 0, first = true, done = false, raw0 = raw;
+  let c = [d[0], d[1], pressure(e)], raw = c.slice(), s1 = c.slice(), s2 = c.slice(), last = e.timeStamp, sent = 0, at = 0, first = true, done = false, raw0 = raw, hard = raw[2];
+  const speed = speedo(e, s.vp);
   doc.active.add(a);
   const add = p => { const q = q4(p), n = pts.length; if (n && q[0] === pts[n - 3] && q[1] === pts[n - 2]) return; pts.push(...q); st.add(q[0] / 4, q[1] / 4, q[2] / 255); };
   const flush = force => {
@@ -934,9 +947,12 @@ function paint(d, e) {
     fine: true,
     move: (p, ev) => {
       if (done) return;
+      const pr = pressure(ev); // 有些裝置離開前會回報 0，沿用前一點
+      if (pr) hard = pr;
+      const w = hard * speed(ev);
       if (snap) p = snap(...p);
       if (gp) {
-        const way = gp.go(...p), w = pressure(ev) || c[2];
+        const way = gp.go(...p);
         p = way.pop();
         if (gp.cv) way.forEach((k, i) => { const a = [...k, c[2] + (w - c[2]) * (i + 1) / (way.length + 1)]; add(a); raw = raw0 = a; s1 = a.slice(); s2 = a.slice(); });
         else for (const k of way) { // 轉角前後各補一點，角才不會被磨圓
@@ -944,7 +960,7 @@ function paint(d, e) {
           for (const a of [u(raw, .5), [...k, w], u(p, .5)]) { add(a); raw = raw0 = a; s1 = a.slice(); s2 = a.slice(); }
         }
       }
-      raw = [p[0], p[1], pressure(ev) || c[2]];
+      raw = [p[0], p[1], w];
       const dt = clamp(ev.timeStamp - last, 1, 40), m = tau ? Math.min(8, Math.ceil(dt / 4)) : 1, from = raw0;
       last = ev.timeStamp;
       const to = raw;
