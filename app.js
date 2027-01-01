@@ -152,7 +152,7 @@ const opId = () => SESS + '.' + (++S.seq);
 const editMask = () => { const l = layerOf(S.lay); if (!l || !(S.mk || l.m.aj)) return null; doc.tree(); return l.mask; }; // 正在編輯的蒙版
 function mkOp(k, o) {
   const l = layerOf(S.lay), M = editMask(), op = { i: opId(), t: tick(), l: M ? M.id : S.lay, k, ...o };
-  if (S.sel) op.s = S.sel;
+  if (S.sel) { op.s = S.sel.slice(); if (S.sel.f) op.sf = S.sel.f; }
   if (M) { // 蒙版：畫上顏色＝顯示，橡皮擦或透明色＝隱藏
     const hide = '#000000';
     if (k === 'b') { const w = op.b.k === 'blur' || op.b.k === 'smudge' || op.b.k === 'liq'; if (op.b.er) { op.b = { ...op.b }; delete op.b.er; op.c = hide; } else if (!w) op.c = op.c === '' ? hide : ''; }
@@ -218,6 +218,7 @@ function hist(from, to, u) {
   to.push(e); syncCmd(); changed();
 }
 const undo = () => PL ? plBack() : hist(S.undo, S.redo, 1), redo = () => hist(S.redo, S.undo, 0);
+const softly = a => { if (a && S.sel && S.sel.f) a.f = S.sel.f; return a; }; // 修改選擇範圍時，維持原本的邊界暈開
 function setSel(polys) { const sb = polys && polys.length ? polys : null, sa = S.sel; S.sel = sb; pushUndo([{ sa, sb }]); ovDirty = true; }
 
 const changed = debounce(() => { // 房間清單縮圖
@@ -793,7 +794,7 @@ function paint(d, e) {
     if (arc) { const q = snap(c[0], c[1]); c[0] = q[0]; c[1] = q[1]; } // 同心圓：平滑後再貼回圓弧
   };
   add(c); flush(true);
-  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y && l.id === S.lay && !l.m.tn) tail = () => { // 尚未定稿的尾段，直接接到筆尖
+  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y && !op.sf && l.id === S.lay && !l.m.tn) tail = () => { // 尚未定稿的尾段，直接接到筆尖
     const w = p => Math.max(.35, s.b.sz * (1 - s.b.ps + s.b.ps * p)) * (s.b.ti ? clamp(st.len / s.b.ti, 0, 1) : 1), x = ov;
     x.save();
     if (op.s) x.clip(selPath(op.s), 'evenodd');
@@ -1655,7 +1656,7 @@ function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   if (!S.sel) return;
   const a = selMask(S.sel, doc.w, doc.h), b = selMask(f, doc.w, doc.h);
   for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
-  setSel(trace(a, doc.w, doc.h));
+  setSel(softly(trace(a, doc.w, doc.h)));
 }
 /* 圍起來填色、漏塗補色：從範圍的邊緣往內流，流不到的地方就是封閉的區域 */
 function closedIn(M, open, W, H, gap, grow) { // M 範圍、open 可以流動的像素；傳回封閉區域的遮罩。只計算範圍附近
@@ -1754,8 +1755,9 @@ function refImage(d, rf) { // 填充與自動選取要參照的畫面
 /* ---------- 變形 ---------- */
 function bounds(c, sel) {
   const w = doc.w, H = doc.h, t = mk(w, H);
-  if (sel) t.ctx.clip(selPath(sel), 'evenodd');
+  if (sel && !sel.f) t.ctx.clip(selPath(sel), 'evenodd');
   t.ctx.drawImage(c, 0, 0);
+  if (sel && sel.f) softKeep(t.ctx, softMask(sel, sel.f, w, H), { x: 0, y: 0, w, h: H });
   const d = new Uint32Array(t.ctx.getImageData(0, 0, w, H).data.buffer);
   let x0 = w, y0 = H, x1 = -1, y1 = -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (d[y * w + x] >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
@@ -1794,7 +1796,7 @@ function startTransform(box) {
   if (!main.length) { toast(ls.length > 2 ? '選到的圖層沒有內容。' : '這個圖層（或選取範圍）沒有內容。'); return false; }
   const parts = ps.map(({ l, b }) => { // 不動的部分 + 變形中的部分
     let base = null;
-    if (S.sel) { base = mk(doc.w, doc.h); const x = base.ctx; x.drawImage(l.cv, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); }
+    if (S.sel) { base = mk(doc.w, doc.h); const x = base.ctx; x.drawImage(l.cv, 0, 0); if (S.sel.f) softKeep(x, softMask(S.sel, S.sel.f, doc.w, doc.h), { x: 0, y: 0, w: doc.w, h: doc.h }, true); else { x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); } }
     const cut = S.sel ? b.cut : l.cv; // 沒有選取範圍就直接用原圖層，圖層多時才不會佔用大量記憶體
     b.cut = null;
     let src = null, wc = null, wv = -1; // 自由變形的預覽：形狀改變時才重算
@@ -1871,7 +1873,7 @@ function endMesh(ok) {
   movePanels(ids, p => at(...p), st);
   if (S.sel) { // 選取範圍的邊也跟著彎
     const sb = S.sel.map(s => { const a = polyOf(s), o = []; a.forEach((p, i) => { const q = a[(i + 1) % a.length], n = clamp(Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 8), 1, 200); for (let k = 0; k < n; k++) { const v = at(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n); o.push([clamp(v[0], -2e4, 2e4), clamp(v[1], -2e4, 2e4)]); } }); return encPoly(o); });
-    st.push({ sa: S.sel, sb }); S.sel = sb; syncCmd();
+    softly(sb); st.push({ sa: S.sel, sb }); S.sel = sb; syncCmd();
   }
   pushUndo(st);
 }
@@ -1950,7 +1952,7 @@ function endQuad(ok) {
   if (S.sel) { // 選取範圍跟著變形；超出透視能表示的範圍就取消選取
     let far = false;
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) { const p = matPt(m, a[i] / 2, a[i + 1] / 2); if (!(p[2] > .02) || Math.abs(p[0]) > 2e4 || Math.abs(p[1]) > 2e4) { far = true; break; } o.push(Math.round(p[0] * 2), Math.round(p[1] * 2)); } return enc(o, 2); });
-    st.push({ sa: S.sel, sb: far ? null : sb }); S.sel = far ? null : sb; syncCmd();
+    softly(sb); st.push({ sa: S.sel, sb: far ? null : sb }); S.sel = far ? null : sb; syncCmd();
   }
   pushUndo(st);
 }
@@ -1966,7 +1968,7 @@ function endTransform(ok) {
   movePanels(ids, p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]], st);
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
-    st.push({ sa: S.sel, sb }); S.sel = sb;
+    softly(sb); st.push({ sa: S.sel, sb }); S.sel = sb;
   }
   pushUndo(st);
 }
@@ -2011,12 +2013,12 @@ const clearLayer = () => { if (can()) commit(mkOp('clr', {})); };
 const fillAll = () => { if (can()) commit(mkOp('f', { c: color(), f: [pageRect()] })); };
 const allSel = () => setSel([pageRect()]);
 const deselect = () => { if (S.sel) setSel(null); };
-function invertSel() { if (!S.sel) return; const m = selMask(S.sel, doc.w, doc.h); setSel(trace(m.map(v => v ^ 1), doc.w, doc.h)); }
+function invertSel() { if (!S.sel) return; const m = selMask(S.sel, doc.w, doc.h); setSel(softly(trace(m.map(v => v ^ 1), doc.w, doc.h))); }
 function growSel(n) {
   if (!S.sel) return;
   let m = selMask(S.sel, doc.w, doc.h);
   m = n < 0 ? dilate(m.map(v => v ^ 1), doc.w, doc.h, -n).map(v => v ^ 1) : dilate(m, doc.w, doc.h, n);
-  setSel(trace(m, doc.w, doc.h));
+  setSel(softly(trace(m, doc.w, doc.h)));
 }
 function layerSel() {
   const l = layerOf(S.lay), d = l.cv.ctx.getImageData(0, 0, doc.w, doc.h).data, m = new Uint8Array(doc.w * doc.h);
@@ -2307,6 +2309,7 @@ async function mergeFolder(f) { // 把資料夾的內容合成一個圖層
   pushUndo(st); layersUI();
 }
 /* 圖層蒙版 */
+const hideBy = (sel, inside) => { const f = inside ? sel.slice() : [pageRect(), ...sel]; return sel.f ? { f: [pageRect()], s: f, sf: sel.f } : { f }; }; // 把範圍外（內）塗成隱藏
 function addMask(inside) {
   const l = layerOf(S.lay), st = [], id = 'M' + rid(9), m = cleanMeta({ n: '蒙版', mo: l.id });
   doc.tree();
@@ -2314,7 +2317,7 @@ function addMask(inside) {
   if (l.m.lk) { toast('「' + l.m.n + '」已鎖定。'); return; }
   putMeta(id, m); st.push({ l: id, a: { ...m, del: 1 }, b: m });
   if (S.sel) { // 預設隱藏選擇範圍外
-    commit({ i: opId(), t: tick(), l: id, k: 'f', c: '#000000', f: inside ? S.sel : [pageRect(), ...S.sel] }, st);
+    commit({ i: opId(), t: tick(), l: id, k: 'f', c: '#000000', ...hideBy(S.sel, inside) }, st);
     st.push({ sa: S.sel, sb: null }); S.sel = null; ovDirty = true;
   }
   S.mk = true; pushUndo(st); layersUI();

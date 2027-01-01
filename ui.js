@@ -110,7 +110,7 @@ function adjDlg(k, l0) { // l0：修改已有的色調補償圖層
   if (!l0) { // 預覽只在自己的畫面上，按確定才送出
     const l = doc.layer(id), x = doc.layer(M);
     l.m = spotMeta({ n: FILTERS[kind].n, aj: { k: kind, v } }); x.m = cleanMeta({ n: '蒙版', mo: id });
-    if (sel) { x.cv.ctx.fill(selPath([pageRect(), ...sel]), 'evenodd'); x.rev++; }
+    if (sel) { doc.apply(x, { i: 'x', k: 'f', c: '#000000', ...hideBy(sel) }); x.rev++; }
   }
   const run = () => { if (doc !== D) return; const l = doc.layer(id); l.m = { ...l.m, aj: { k: kind, v: JSON.parse(JSON.stringify(v)) } }; doc.touch(); }, later = () => { cancelAnimationFrame(q); q = requestAnimationFrame(run); };
   run();
@@ -122,7 +122,7 @@ function adjDlg(k, l0) { // l0：修改已有的色調補償圖層
     if (!ok) return;
     const st = [], L = makeLayer({ n: FILTERS[kind].n, aj: { k: kind, v } }, st), m = cleanMeta({ n: '蒙版', mo: L });
     putMeta(M, m); st.push({ l: M, a: { ...m, del: 1 }, b: m });
-    if (sel) { putOp(M, 'f', { c: '#000000', f: [pageRect(), ...sel] }, st); st.push({ sa: S.sel, sb: null }); S.sel = null; ovDirty = true; }
+    if (sel) { putOp(M, 'f', { c: '#000000', ...hideBy(sel) }, st); st.push({ sa: S.sel, sb: null }); S.sel = null; ovDirty = true; }
     pushUndo(st); layersUI(); propsUI();
   } });
 }
@@ -139,7 +139,7 @@ function filterDlg(k) {
     const B = fast === true ? half.d : base, im = new ImageData(new Uint8ClampedArray(B.data), B.width, B.height);
     runFilter(im, k, fast === true ? k === 'mb' ? [v[0], v[1] / 2, v[2]] : [v[0], v[1], v[2] / 2, v[3] / 2] : v, hash(op.i));
     if (fast === true) { half.t.ctx.putImageData(im, 0, 0); c.ctx.clearRect(0, 0, doc.w, doc.h); c.ctx.drawImage(half.t, 0, 0, B.width * 2, B.height * 2); } else c.ctx.putImageData(im, 0, 0);
-    doc.over = { l: l.id, draw: (x, r) => { blit(x, l.cv, r); x.save(); if (sel) x.clip(selPath(sel), 'evenodd'); x.clearRect(r.x, r.y, r.w, r.h); blit(x, c, r); x.restore(); } };
+    doc.over = { l: l.id, draw: (x, r) => { blit(x, l.cv, r); if (sel && sel.f) { softMix(x, c, softMask(sel, sel.f, doc.w, doc.h), r, doc.T); return; } x.save(); if (sel) x.clip(selPath(sel), 'evenodd'); x.clearRect(r.x, r.y, r.w, r.h); blit(x, c, r); x.restore(); } };
     doc.touch();
   };
   const later = () => { cancelAnimationFrame(q); clearTimeout(tid); q = requestAnimationFrame(() => run(big)); if (big) tid = setTimeout(run, 260); };
@@ -147,6 +147,27 @@ function filterDlg(k) {
   if (k === 'rb') { const pin = d => { v[2] = Math.round(clamp(d[0], -2e4, 2e4)); v[3] = Math.round(clamp(d[1], -2e4, 2e4)); fxPin = [v[2], v[3]]; ovDirty = true; }; pin([v[2], v[3]]); fxMove = d => { pin(d); later(); }; }
   dlg(F.n, filterCtl(k, v, base, later), [['取消'], ['套用', () => { ok = true; }, 1]],
     { side: true, nofocus: true, close: () => { cancelAnimationFrame(q); clearTimeout(tid); fxMove = fxPin = null; ovDirty = true; noPreview(); if (ok && !(CU && v.every(c => c.join() === '0,0,255,255'))) { op.t = tick(); commit(op); } } });
+}
+function featherDlg() { // 選擇範圍的邊緣漸漸變淡
+  if (!S.sel) { toast('請先建立選擇範圍。'); return; }
+  if (doc.loading || T) return;
+  const D = doc, s0 = S.sel;
+  let f = s0.f || 20, ok = false, q = 0;
+  const run = () => { // 用顏色深淺表示會選到多少
+    if (doc !== D) return;
+    const c = mk(doc.w, doc.h), x = c.ctx;
+    if (f) { const m = softMask(s0, f, doc.w, doc.h); x.drawImage(m.cv, m.x, m.y); } else x.fill(selPath(s0), 'evenodd');
+    x.globalCompositeOperation = 'source-in'; x.fillStyle = '#3d7ff0'; x.fillRect(0, 0, doc.w, doc.h);
+    selInk = c; ovDirty = true;
+  };
+  run();
+  dlg('邊界暈開', [slider('暈開範圍', 0, 200, f, v => { f = Math.round(v); cancelAnimationFrame(q); q = requestAnimationFrame(run); }), note('之後的填色、畫筆、清除、濾鏡和變形，都會在邊緣漸漸變淡。設為 0 就恢復清楚的邊緣。')],
+    [['取消'], ['確定', () => { ok = true; }, 1]], { side: true, nofocus: true, close: () => {
+      cancelAnimationFrame(q); selInk = null; ovDirty = true;
+      if (!ok || doc !== D || S.sel !== s0 || f === (s0.f || 0)) return;
+      const n = s0.slice(); if (f) n.f = f;
+      setSel(n); syncCmd();
+    } });
 }
 function borderDlg() {
   if (!S.sel) { toast('請先建立選擇範圍。'); return; }
@@ -417,7 +438,7 @@ const MENUS = {
   '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['開啟 PSD…', () => $('#psdf').click()], ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg], ['匯出縮時影片…', videoDlg]],
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], ['網格變形', () => startTransform('mesh')], 0, ['將圖案登錄為筆刷…', tipDlg], 0, ['變更畫布尺寸…', () => sizeDlg()], ['變更影像解析度…', () => sizeDlg(null, true)], ['依選擇範圍裁切…', cropToSel], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
-  '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
+  '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['邊界暈開…', featherDlg], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],
   '濾鏡': ['lw', 'blur', 'mb', 'rb', 'sharp', 'mo', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler], 0, [() => (S.opt.grid.on ? '隱藏' : '顯示') + '格線', gridShow, 'Shift+H'], [() => (S.opt.grid.sn ? '關閉' : '開啟') + '吸附格線', gridSnap, 'Shift+G'], ['格線設定…', gridDlg]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
@@ -445,7 +466,7 @@ function syncCmd() {
   if (!b('undo')) return;
   b('undo').disabled = !S.undo.length; b('redo').disabled = !S.redo.length;
   b('desel').disabled = b('inv').disabled = !S.sel; b('sym').classList.toggle('on', !!S.ruler); b('grid').classList.toggle('on', !!S.opt.grid.sn);
-  $('#status').children[1].textContent = S.ruler ? (S.ruler.off ? '尺規已暫停' : '尺規使用中') : S.sel ? '選取範圍使用中' : '';
+  $('#status').children[1].textContent = S.ruler ? (S.ruler.off ? '尺規已暫停' : '尺規使用中') : S.sel ? '選取範圍使用中' + (S.sel.f ? '（邊界暈開 ' + S.sel.f + ' px）' : '') : '';
 }
 
 /* ---------- 選取範圍啟動列 ---------- */
@@ -453,7 +474,8 @@ const LAUNCH = [
   ['取消選擇', 'M5 7V5h2M17 5h2v2M19 17v2h-2M7 19H5v-2M9 9l6 6M15 9l-6 6', deselect],
   ['反轉選擇範圍', 'M4 4h16v16H4zM9 9h6v6H9zM4 4l5 5M20 4l-5 5M4 20l5-5M20 20l-5-5', invertSel],
   ['擴大選擇範圍', 'M9 9h6v6H9zM5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4', () => growSel(3)],
-  ['縮小選擇範圍', 'M4 4h16v16H4zM8 11h3V8M13 8v3h3M16 13h-3v3M11 16v-3H8', () => growSel(-3)], 0,
+  ['縮小選擇範圍', 'M4 4h16v16H4zM8 11h3V8M13 8v3h3M16 13h-3v3M11 16v-3H8', () => growSel(-3)],
+  ['邊界暈開', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 3v1.500M12 19.500V21M3 12h1.500M19.500 12H21M5.600 5.600l1.100 1.100M17.300 17.300l1.100 1.100M5.600 18.400l1.100-1.100M17.300 6.700l1.100-1.100', () => featherDlg()], 0,
   ['清除', 'M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13', clearLayer],
   ['清除選擇範圍外', 'M4 4h16v16H4zM8.500 8.500h7v7h-7zM4 9l5-5M4 20l4.500-4.500M15.500 8.500 20 4M15 20l5-5', clearOutside], 0,
   ['剪下並貼到新圖層', 'M7 16.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M17 16.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5M8.500 17 16 3M15.500 17 8 3', () => selToLayer(true)],
@@ -534,8 +556,9 @@ function tipFrom() { // 目前圖層（或選擇範圍內）的內容
   if (!l || doc.loading || T) return null;
   if (l.m.fo || l.m.aj) { toast('請先選擇有圖案的圖層。'); return null; }
   const c = mk(doc.w, doc.h);
-  if (S.sel) c.ctx.clip(selPath(S.sel), 'evenodd');
+  if (S.sel && !S.sel.f) c.ctx.clip(selPath(S.sel), 'evenodd');
   c.ctx.drawImage(l.cv, 0, 0);
+  if (S.sel && S.sel.f) softKeep(c.ctx, softMask(S.sel, S.sel.f, doc.w, doc.h), { x: 0, y: 0, w: doc.w, h: doc.h });
   const t = makeTip(c.ctx.getImageData(0, 0, doc.w, doc.h));
   if (!t) toast(S.sel ? '選擇範圍裡沒有內容。' : '這個圖層沒有內容。請先在圖層上畫好圖案。');
   return t;

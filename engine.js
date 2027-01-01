@@ -267,6 +267,51 @@ function selPath(sel) {
   pathCache.set(key, p);
   return p;
 }
+/* 邊界暈開：選擇範圍化成柔邊的遮罩。f：往內外各暈開多少像素。畫布邊緣不會變淡 */
+const softCache = new Map();
+function softMask(sel, f, w, h) {
+  const key = [w, h, f, ...sel].join('|');
+  let m = softCache.get(key);
+  if (m) { softCache.delete(key); softCache.set(key, m); return m; }
+  const q = new Rect(), R = Math.max(1, Math.round(f / 3));
+  for (const s of sel) { const a = dec(s, 2); for (let i = 0; i + 1 < a.length; i += 2) q.add(a[i] / 2, a[i + 1] / 2, R * 3 + 1); }
+  const r = q.int(w, h), cv = mk(Math.max(1, r.w), Math.max(1, r.h));
+  m = { cv, x: r.x, y: r.y };
+  if (r.w > 0 && r.h > 0) {
+    cv.ctx.translate(-r.x, -r.y); cv.ctx.fill(selPath(sel), 'evenodd'); cv.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const im = cv.ctx.getImageData(0, 0, r.w, r.h), d = im.data, n = r.w * r.h, k = 1 / (R * 2 + 1);
+    let a = new Float32Array(n), b = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = d[i * 4 + 3];
+    const pass = (N, L, s, t) => { // 沿一個方向做方框模糊；N 條、每條 L 點，s 是點距、t 是條距
+      for (let j = 0; j < N; j++) {
+        const o = j * t, e = o + (L - 1) * s;
+        let v = a[o] * (R + 1);
+        for (let i = 1; i <= R; i++) v += a[o + Math.min(i, L - 1) * s];
+        for (let i = 0, p = o; i < L; i++, p += s) { b[p] = v * k; v += (i + R + 1 < L ? a[p + (R + 1) * s] : a[e]) - (i >= R ? a[p - R * s] : a[o]); }
+      }
+      [a, b] = [b, a];
+    };
+    for (let i = 0; i < 3; i++) { pass(r.h, r.w, 1, r.w); pass(r.w, r.h, r.w, 1); }
+    for (let i = 0; i < n; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 0; d[i * 4 + 3] = a[i] + .5; }
+    cv.ctx.putImageData(im, 0, 0);
+  }
+  while (softCache.size > 3) softCache.delete(softCache.keys().next().value);
+  softCache.set(key, m);
+  return m;
+}
+function softKeep(ctx, m, r, out) { // 只留下範圍內（out：範圍外）的內容，r 是要處理的區塊
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+  ctx.globalCompositeOperation = out ? 'destination-out' : 'destination-in';
+  ctx.drawImage(m.cv, m.x, m.y);
+  ctx.restore();
+}
+function softMix(ctx, src, m, r, T) { // 範圍內換成 src，邊緣漸漸過渡；T：暫存畫布
+  T.ctx.clearRect(r.x, r.y, r.w, r.h); blit(T.ctx, src, r); softKeep(T.ctx, m, r);
+  softKeep(ctx, m, r, true);
+  ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter'; blit(ctx, T, r); ctx.restore();
+}
 const okSel = s => Array.isArray(s) && s.length && s.every(q => typeof q === 'string') ? s : null;
 
 /* ---------- 自由變形：把矩形 r=[x,y,w,h] 對應到四邊形 q=[左上,右上,右下,左下] ---------- */
@@ -449,7 +494,7 @@ class Stroke {
       x.drawImage(src, 0, 0);
       x.save();
       if (b.k === 'liq') return;
-      if (op.s) x.clip(selPath(op.s), 'evenodd');
+      if (op.s && !op.sf) x.clip(selPath(op.s), 'evenodd');
       if (op.al) x.globalCompositeOperation = 'source-atop';
     } else {
       x.save();
@@ -646,7 +691,7 @@ class Stroke {
         o[q + 3] = op.al ? S[s + 3] : A + .5;
       }
     }
-    if (!op.s) { c.putImageData(im, r.x, r.y); return; }
+    if (!op.s || op.sf) { c.putImageData(im, r.x, r.y); return; }
     c.putImageData(org, 0, 0, r.x, r.y, r.w, r.h); // 有選取範圍：先還原，再只換掉範圍內
     const t = mk(r.w, r.h);
     t.ctx.putImageData(im, 0, 0);
@@ -655,10 +700,10 @@ class Stroke {
   /* 將這一筆疊到目標（已含圖層內容）上 */
   drawTo(ctx, r) {
     if (r.w <= 0 || r.h <= 0) return;
-    if (this.direct) { ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r); return; }
-    const b = this.b, op = this.op;
+    const b = this.b, op = this.op, m = op.s && op.sf ? softMask(op.s, op.sf, this.W.width, this.W.height) : null;
+    if (this.direct) { if (m) softMix(ctx, this.W, m, r, this.doc.T); else { ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r); } return; }
     let src = this.W;
-    if (b.tx || b.we) {
+    if (b.tx || b.we || m) {
       const T = this.doc.T, t = T.ctx;
       t.clearRect(r.x, r.y, r.w, r.h);
       blit(t, src, r);
@@ -678,10 +723,11 @@ class Stroke {
         t.fillRect(r.x, r.y, r.w, r.h);
         t.restore();
       }
+      if (m) softKeep(t, m, r);
       src = T;
     }
     ctx.save();
-    if (op.s) ctx.clip(selPath(op.s), 'evenodd');
+    if (op.s && !m) ctx.clip(selPath(op.s), 'evenodd');
     ctx.globalAlpha = num(op.a, 0, 1, 1);
     ctx.globalCompositeOperation = this.er ? 'destination-out' : op.al ? 'source-atop' : 'source-over';
     blit(ctx, src, r);
@@ -1187,6 +1233,15 @@ class Doc {
         s.free();
         return s.all;
       }
+      if (op.s && op.sf) { // 柔邊：先當作沒有選擇範圍做一次，再依遮罩混合
+        const m = softMask(op.s, op.sf, W, H), full = { x: 0, y: 0, w: W, h: H }, t = this.tmp(), o = { ...op };
+        delete o.s; delete o.sf; delete o.kp;
+        t.ctx.drawImage(l.cv, 0, 0);
+        if (op.k === 'xf' || op.k === 'pf' || op.k === 'ms') { softKeep(t.ctx, m, full); this.apply({ cv: t }, o); softKeep(c, m, full, true); c.drawImage(t, 0, 0); }
+        else { this.apply({ cv: t }, o); softMix(c, t, m, area.int(W, H), this.T); }
+        this.release(t);
+        return area;
+      }
       const paint = () => {
         if (op.s) c.clip(selPath(op.s), 'evenodd');
         c.globalAlpha = num(op.a, 0, 1, 1);
@@ -1273,10 +1328,10 @@ class Doc {
   }
   /* 操作影響的範圍（寧大勿小） */
   area(op) {
-    const full = Rect.full(this.w, this.h), bound = s => { const q = new Rect(); for (const p of s) { const a = dec(p, 2); for (let i = 0; i + 1 < a.length; i += 2) q.add(a[i] / 2, a[i + 1] / 2, 1); } return q; };
+    const full = Rect.full(this.w, this.h), pad = op.sf ? Math.max(1, Math.round(op.sf / 3)) * 3 + 2 : 1, bound = (s, pad = 1) => { const q = new Rect(); for (const p of s) { const a = dec(p, 2); for (let i = 0; i + 1 < a.length; i += 2) q.add(a[i] / 2, a[i + 1] / 2, pad); } return q; };
     try {
       if (op.k === 'f' && okSel(op.f)) return bound(op.f);
-      if ((op.k === 'g' || op.k === 't' || op.k === 'clr') && op.s) return bound(op.s);
+      if ((op.k === 'g' || op.k === 't' || op.k === 'clr') && op.s) return bound(op.s, pad);
       if (op.k === 'im') { const [x, y, w, h] = op.r.map(v => num(v, -1e4, 1e4, 1)), q = new Rect(); q.add(x, y, 1); q.add(x + w, y + h, 1); return q; }
     } catch { /* 資料不完整就當成整張 */ }
     return full;
@@ -1704,6 +1759,7 @@ function cleanOp(o) {
   const q = Object.assign({}, o);
   for (const k in q) if (k[0] === '_') delete q[k];
   if (q.s && !okSel(q.s)) delete q.s;
+  if (q.sf !== undefined && !(q.s && typeof q.sf === 'number' && q.sf >= 1 && q.sf <= 200)) delete q.sf;
   fixOp(q);
   try {
     if (q.k === 'b') {
