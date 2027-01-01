@@ -489,7 +489,7 @@ function setView(p) {
   v.z = clamp(v.z, .04, 32); v.r = ((v.r + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   if (doc) { v.x = clamp(v.x, -doc.w * .5, doc.w * 1.5); v.y = clamp(v.y, -doc.h * .5, doc.h * 1.5); }
   $('#stage').style.transform = 'matrix(' + vmat().map(n => n.toFixed(5)).join() + ')';
-  $('#stage').classList.toggle('px', v.z > 2.5);
+  $('#stage').classList.toggle('px', v.z > 12); // 超過 1200% 才顯示像素格，其餘平滑放大，線條才不會看起來有鋸齒
   ovDirty = navDirty = true;
   navUI();
 }

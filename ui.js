@@ -222,7 +222,7 @@ function textDlg(d, h0) { // h0：重新編輯已放好的文字
 }
 async function roomsDlg() {
   const list = await Store.rooms().catch(() => []), name = h('input', { type: 'text', placeholder: '例如：週五茶繪', maxLength: 40 }), join = h('input', { type: 'text', placeholder: '貼上邀請連結或房間代碼' });
-  const sizes = [['1600 × 1200（橫幅插畫）', 1600, 1200], ['1920 × 1080（桌布）', 1920, 1080], ['1200 × 1600（直幅插畫）', 1200, 1600], ['1080 × 1920（手機）', 1080, 1920], ['1500 × 1500（方形）', 1500, 1500], ['1000 × 750（輕量，適合舊平板）', 1000, 750], ['2400 × 1700（大尺寸）', 2400, 1700], ['1754 × 2480（A4・210 dpi）', 1754, 2480], ['2150 × 3035（B5・300 dpi）', 2150, 3035], ['2480 × 3508（A4・300 dpi）', 2480, 3508], ['2894 × 4093（A4・350 dpi）', 2894, 4093], ['自訂尺寸…', 0, 0]];
+  const sizes = [['2400 × 1700（預設）', 2400, 1700], ['1600 × 1200（橫幅插畫，較輕）', 1600, 1200], ['1920 × 1080（桌布）', 1920, 1080], ['1200 × 1600（直幅插畫）', 1200, 1600], ['1080 × 1920（手機）', 1080, 1920], ['1500 × 1500（方形）', 1500, 1500], ['1000 × 750（輕量，適合舊平板）', 1000, 750], ['1754 × 2480（A4・210 dpi）', 1754, 2480], ['2150 × 3035（B5・300 dpi）', 2150, 3035], ['2480 × 3508（A4・300 dpi）', 2480, 3508], ['2894 × 4093（A4・350 dpi）', 2894, 4093], ['自訂尺寸…', 0, 0]];
   const dim = (n, v) => h('input', { type: 'number', min: 64, max: 8000, value: v, 'aria-label': n, oninput: () => hint() }), cw = dim('寬', 2000), ch = dim('高', 2000), own = h('div.own', { hidden: true }, cw, '×', ch, 'px'), big = note(''), pair = () => { const s = sizes[+sz.value]; return s[1] ? [s[1], s[2]] : [Math.round(+cw.value), Math.round(+ch.value)]; };
   const hint = () => { const [a, b] = pair(), n = a * b; own.hidden = !!sizes[+sz.value][1]; big.hidden = true; if (!okCode('abcdefghij-' + a + 'x' + b)) { big.hidden = false; big.textContent = '每邊至少 64，寬乘高最多 ' + MAXPX / 1e4 + ' 萬像素。'; } else if (n > 5e6) { big.hidden = false; big.textContent = '大畫布比較吃記憶體：每個圖層約 ' + Math.round(n * 4 / 1e6) + ' MB。平板建議選 A4・210 dpi 以下，一起畫的朋友也要用最新版。'; } };
   const sz = pick1(sizes.map((s, i) => [String(i), s[0]]), '0'), bg = pick1(PAPER, '#ffffff');
@@ -1497,7 +1497,7 @@ async function checkShell() {
   await Store.open();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const q = location.hash.slice(1), last = ls.get('last', '');
-  await openRoom(okCode(q) ? q : okCode(last) ? last : newCode(1600, 1200));
+  await openRoom(okCode(q) ? q : okCode(last) ? last : newCode(2400, 1700));
   if (!S.me.n && okCode(q)) meDlg();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
   checkShell();
