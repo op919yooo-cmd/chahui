@@ -1219,8 +1219,12 @@ function drawLayers() {
 const folded = new Set(ls.get('fold', []));
 const layRows = () => doc.order().reverse().filter(l => { for (let p = l.up; p; p = p.up) if (folded.has(p.id)) return false; return true; });
 function fold(id) { if (!folded.delete(id)) folded.add(id); ls.set('fold', [...folded].slice(-200)); layersUI(); }
-function thumb(l, cv) { const c = cv.getContext('2d'), k = Math.min(80 / doc.w, 64 / doc.h); c.clearRect(0, 0, 80, 64); c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k); if (l.m.lc) tintOn(c, l.m.lc, { x: 0, y: 0, w: 80, h: 64 }, () => c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k)); }
-function thumbs() { document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l && l.m && !l.m.fo && !l.m.aj) thumb(l, r.querySelector('canvas:not(.mc)')); if (l && l.mask && r.querySelector('.mc')) thumb(l.mask, r.querySelector('.mc')); }); }
+function thumb(l, cv) { cv.of = l; cv.rev = l.rev; // 縮圖放在記憶體（willReadFrequently）：放顯示卡的話，每次都要先把整張圖層搬過去
+  const c = cv.getContext('2d', { willReadFrequently: true }), k = Math.min(80 / doc.w, 64 / doc.h); c.clearRect(0, 0, 80, 64); c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k); if (l.m.lc) tintOn(c, l.m.lc, { x: 0, y: 0, w: 80, h: 64 }, () => c.drawImage(l.cv, (80 - doc.w * k) / 2, (64 - doc.h * k) / 2, doc.w * k, doc.h * k)); }
+function thumbs() { // 只重畫內容有變的圖層
+  const up = (l, cv) => { if (cv.of !== l || cv.rev !== l.rev) thumb(l, cv); };
+  document.querySelectorAll('.lay').forEach(r => { const l = doc.layers.get(r.dataset.id); if (l && l.m && !l.m.fo && !l.m.aj) up(l, r.querySelector('canvas:not(.mc)')); if (l && l.mask && r.querySelector('.mc')) up(l.mask, r.querySelector('.mc')); });
+}
 function dragLayer(e, id) {
   const el = e.currentTarget, rows = [...document.querySelectorAll('.lay')], self = doc.layer(id), kin = self.m.fo ? inside(id).map(l => l.id) : [], rs = rows.filter(r => r.dataset.id !== id && !kin.includes(r.dataset.id)), y0 = e.clientY;
   let to = -1;

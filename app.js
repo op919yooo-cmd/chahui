@@ -253,6 +253,7 @@ function setSel(polys) { const sb = polys && polys.length ? polys : null, sa = S
 
 const changed = debounce(() => { // 房間清單縮圖
   if (!doc) return;
+  if (act && act.ink) { changed(); return; } // 正在畫：收筆後再做，才不會卡在筆劃中間
   const k = 160 / Math.max(doc.w, doc.h), c = mk(Math.max(1, Math.round(doc.w * k)), Math.max(1, Math.round(doc.h * k)));
   c.ctx.imageSmoothingQuality = 'high'; c.ctx.drawImage(doc.comp, 0, 0, c.width, c.height);
   save(() => Store.putRoom({ id: code, n: room.n, t: Date.now(), th: c.toDataURL('image/jpeg', .75) }));
