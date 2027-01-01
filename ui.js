@@ -221,26 +221,128 @@ function keysDlg() {
   dlg('快速鍵與手勢', h('div.keys', null, k.flatMap(([a, b]) => [h('b', null, a), h('span', null, b)])), [['關閉', () => {}, 1]]);
 }
 function curveDlg() { dlg('筆壓設定', [note('數值越小，輕輕畫就會變粗；越大則需要更用力。'), slider('筆壓曲線', .3, 3, S.opt.curve, v => { S.opt.curve = v; saveCfg(); }, { step: .05 })], [['完成', () => {}, 1]], { nofocus: true }); }
-function replayDlg() {
+/* 依畫的順序重建畫布。已經合併掉的圖層，在合併之前仍然看得到 */
+function replayer(draft) {
   const src = doc, set = new Set();
   const take = l => l.ops.forEach(o => { if (!o.u && !set.has(o)) { set.add(o); if (o.fr) take(src.layer(o.fr)); if (o.ma) take(src.layer(o.ma)); } }); // 合併來源與蒙版也要重播
   src.order().forEach(l => { take(l); if (l.mask) take(l.mask); });
-  const ops = [...set].sort((a, b) => opLess(a, b) ? -1 : 1);
-  if (!ops.length) { toast('還沒有可以重播的筆劃。'); return; }
-  const d = new Doc(src.w, src.h, src.bg), bar = h('input', { type: 'range', min: 0, max: ops.length, value: 0, disabled: true, 'aria-label': '進度' }), per = Math.max(1, ops.length / 1200);
-  for (const l of src.layers.values()) if (l.m) d.layer(l.id).m = { ...l.m };
+  const ops = [...set].sort((a, b) => opLess(a, b) ? -1 : 1), d = new Doc(src.w, src.h, src.bg), last = new Map();
+  for (const l of src.layers.values()) if (l.m) d.layer(l.id).m = { ...l.m, ...(l.m.dr && !draft ? { v: 0 } : {}) };
   d.key = d.keep = () => {}; // 重播不需要快照
-  let i = 0, acc = 0, stop = false;
+  ops.forEach((o, i) => { for (const k of [o.k === 'mg' && o.fr, o.k === 'am' && o.ma]) if (k && src.layer(k).m && src.layer(k).m.del) last.set(k, i); });
+  for (const k of last.keys()) delete d.layer(k).m.del;
+  let n = 0;
+  return {
+    d, ops, get n() { return n; },
+    next() { const o = ops[n]; d.insert({ ...o }); for (const k of [o.fr, o.ma]) if (k && last.get(k) === n) { d.layer(k).m.del = 1; d.touch(); } n++; }
+  };
+}
+function replayDlg() {
+  const P = replayer(true), d = P.d, ops = P.ops;
+  if (!ops.length) { toast('還沒有可以重播的筆劃。'); return; }
+  const bar = h('input', { type: 'range', min: 0, max: ops.length, value: 0, disabled: true, 'aria-label': '進度' }), per = Math.max(1, ops.length / 1200);
+  let acc = 0, stop = false;
   Object.assign(d.comp.style, { width: '100%', maxHeight: '60vh', objectFit: 'contain', background: '#55575c' });
-  dlg('縮時重播', [d.comp, bar], [['關閉', () => {}, 1]], { close: () => { stop = true; } });
+  dlg('縮時重播', [d.comp, bar], [['匯出影片…', videoDlg], ['關閉', () => {}, 1]], { close: () => { stop = true; } });
   (function step() {
     if (stop) return;
     const t0 = performance.now();
     acc = Math.min(acc + per, per * 3);
-    while (acc >= 1 && i < ops.length && performance.now() - t0 < 30) { d.insert({ ...ops[i++] }); acc--; }
-    d.render(); bar.value = i; bar.style.setProperty('--f', i / ops.length * 100 + '%');
-    if (i < ops.length) setTimeout(step, ops.length < 200 ? 70 : 16);
+    while (acc >= 1 && P.n < ops.length && performance.now() - t0 < 30) { P.next(); acc--; }
+    d.render(); bar.value = P.n; bar.style.setProperty('--f', P.n / ops.length * 100 + '%');
+    if (P.n < ops.length) setTimeout(step, ops.length < 200 ? 70 : 16);
   })();
+}
+
+/* ---------- 縮時影片 ---------- */
+const FPS = 30;
+function mp4(W, H, conf, list) { // 只有一條 H.264 影像軌的 MP4；索引放在前面，可以邊下載邊播
+  const u = (v, n = 4) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (8 * (n - 1 - i))) % 256), z = n => Array(n).fill(0), str = t => [...t].map(c => c.charCodeAt(0));
+  const box = (t, ...kids) => { const b = kids.flat(); return [...u(b.length + 8), ...str(t), ...b]; }, N = list.length, mat = [...u(65536), ...z(12), ...u(65536), ...z(12), ...u(0x40000000)], C = conf.colorSpace || {};
+  const pri = { bt709: 1, bt470bg: 5, smpte170m: 6 }[C.primaries] || 1, tra = { bt709: 1, smpte170m: 6, 'iec61966-2-1': 13 }[C.transfer] || 1, mx = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6 }[C.matrix] ?? 1;
+  const keys = list.flatMap((c, i) => c.key ? [i + 1] : []), size = list.reduce((n, c) => n + c.d.length, 0), d = conf.description, avcc = [...new Uint8Array(d.buffer || d, d.byteOffset || 0, d.byteLength)];
+  const moov = at => box('moov',
+    box('mvhd', z(12), u(FPS), u(N), u(65536), u(256, 2), z(10), mat, z(24), u(2)),
+    box('trak', box('tkhd', u(3), z(8), u(1), z(4), u(N), z(16), mat, u(W * 65536), u(H * 65536)),
+      box('mdia', box('mdhd', z(12), u(FPS), u(N), u(0x55c4, 2), z(2)), box('hdlr', z(8), str('vide'), z(12), str('video'), z(1)),
+        box('minf', box('vmhd', u(1), z(8)), box('dinf', box('dref', z(4), u(1), box('url ', u(1)))),
+          box('stbl', box('stsd', z(4), u(1), box('avc1', z(6), u(1, 2), z(16), u(W, 2), u(H, 2), u(0x480000), u(0x480000), z(4), u(1, 2), z(32), u(24, 2), u(65535, 2), box('avcC', avcc), box('colr', str('nclx'), u(pri, 2), u(tra, 2), u(mx, 2), [C.fullRange ? 128 : 0]))),
+            box('stts', z(4), u(1), u(N), u(1)), box('stss', z(4), u(keys.length), keys.flatMap(k => u(k))), box('stsc', z(4), u(1), u(1), u(N), u(1)),
+            box('stsz', z(8), u(N), list.flatMap(c => u(c.d.length))), box('stco', z(4), u(1), u(at)))))));
+  const head = box('ftyp', str('isom'), u(512), str('isomiso2avc1mp41')), m = moov(head.length + moov(0).length + 8);
+  return new Blob([new Uint8Array([...head, ...m, ...u(size + 8), ...str('mdat')]), ...list.map(c => c.d)], { type: 'video/mp4' });
+}
+async function h264(W, H) { // 找出這台裝置可用的編碼設定
+  if (typeof VideoEncoder === 'undefined') return null;
+  const big = Math.ceil(W / 16) * Math.ceil(H / 16) > 8192;
+  for (const p of ['6400', '4d00', '42e0']) for (const hw of ['no-preference', 'prefer-software']) {
+    const c = { codec: 'avc1.' + p + (big ? '32' : '28'), width: W, height: H, framerate: FPS, bitrate: Math.round(W * H * FPS * .13), hardwareAcceleration: hw, avc: { format: 'avc' } };
+    try { if ((await VideoEncoder.isConfigSupported(c)).supported) return c; } catch { /* 換下一個設定 */ }
+  }
+  return null;
+}
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); }); // 讓出畫面；分頁在背景時也不會變慢
+async function makeVideo(o, tell, job) { // o：秒數、長邊、比例
+  const P = replayer(false), d = P.d, n = P.ops.length, N = o.sec * FPS, D = N - 2 * FPS, ev = v => Math.max(2, Math.round(v / 2) * 2); // 最後兩秒停在完成圖
+  const ar = o.ar || d.w / d.h, W = ev(ar >= 1 ? o.px : o.px * ar), H = ev(ar >= 1 ? o.px / ar : o.px), c = h('canvas', { width: W, height: H }), x = c.getContext('2d', { alpha: false }), k = Math.min(W / d.w, H / d.h), w = d.w * k, hh = d.h * k, part = mk(d.w, d.h);
+  let shown = false;
+  x.imageSmoothingQuality = 'high';
+  const draw = f => { // 畫出第 f 格；筆劃比格數少時，一筆會慢慢畫出來
+    const at = Math.min(n, n * f / D), i = Math.floor(at + 1e-9), q = P.ops[i], t = at - i;
+    while (P.n < i) P.next();
+    if (d.over) { d.over = null; d.touch(); }
+    if (q && q.k === 'b' && t > .01 && n < D / 2) {
+      const a = dec(q.p, 3), m = Math.max(1, Math.round(a.length / 3 * t)), l = d.layer(q.l);
+      part.ctx.clearRect(0, 0, d.w, d.h); part.ctx.drawImage(l.cv, 0, 0);
+      d.apply({ cv: part }, { ...q, p: enc(Array.from(a).slice(0, m * 3), 3) });
+      d.over = { l: l.id, draw: (g, r) => blit(g, part, r) }; d.touch();
+    }
+    if (!d.render() && shown) return; // 畫面沒變就不用重畫
+    shown = true;
+    x.fillStyle = d.bg || '#ffffff'; x.fillRect(0, 0, W, H); x.drawImage(d.comp, (W - w) / 2, (H - hh) / 2, w, hh);
+  };
+  const conf = await h264(W, H);
+  if (conf) {
+    const list = [];
+    let meta = null, bad = null;
+    const e = new VideoEncoder({ output: (p, m) => { if (m && m.decoderConfig) meta = m.decoderConfig; const b = new Uint8Array(p.byteLength); p.copyTo(b); list.push({ d: b, key: p.type === 'key' }); }, error: q => { bad = q; } });
+    try {
+      e.configure(conf);
+      for (let f = 0, t0 = performance.now(); f < N && !job.stop; f++) {
+        draw(f);
+        const v = new VideoFrame(c, { timestamp: Math.round(f * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+        try { e.encode(v, { keyFrame: f % (FPS * 2) === 0 }); } finally { v.close(); }
+        while (e.encodeQueueSize > 4 && !bad && !job.stop) await breathe();
+        if (bad) throw bad;
+        if (performance.now() - t0 > 24) { tell((f + 1) / N); await breathe(); t0 = performance.now(); }
+      }
+      if (job.stop) return null;
+      await e.flush();
+      if (bad) throw bad;
+      return mp4(W, H, meta, list);
+    } finally { if (e.state !== 'closed') e.close(); }
+  }
+  const type = typeof MediaRecorder === 'undefined' ? '' : ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+  if (!type || !c.captureStream) throw new Error('這個裝置不支援匯出影片');
+  draw(0);
+  const r = new MediaRecorder(c.captureStream(FPS), { mimeType: type, videoBitsPerSecond: Math.round(W * H * FPS * .13) }), got = [], done = new Promise((y, z) => { r.onstop = y; r.onerror = q => z(q.error || new Error('錄影失敗')); }); // 沒有編碼器時改成邊播邊錄
+  r.ondataavailable = q => { if (q.data.size) got.push(q.data); };
+  r.start(1000);
+  for (let t0 = performance.now(), f = 0; f < N && !job.stop;) { f = Math.min(N, (performance.now() - t0) / 1000 * FPS); shown = false; draw(f); tell(f / N); await new Promise(y => setTimeout(y, 1000 / FPS)); }
+  r.stop(); await done;
+  return job.stop ? null : new Blob(got, { type: type.split(';')[0] });
+}
+function videoDlg() {
+  const V = S.opt.vid, AR = [0, 1, 9 / 16, 16 / 9], job = { stop: false }, bar = h('progress', { max: 1, value: 0, hidden: true, 'aria-label': '匯出進度' }), msg = note('從第一筆到完成，最後兩秒停在完成圖。草稿圖層不會出現在影片裡。');
+  if (!replayer(false).ops.length) { toast('還沒有可以匯出的筆劃。'); return; }
+  const SEC = [15, 30, 60], PX = [1280, 1920], opts = h('div.vop', null, h('p', null, '影片長度'), seg(['15 秒', '30 秒', '60 秒'], V.s, v => { V.s = v; saveCfg(); }), h('p', null, '畫質'), seg(['標準（1280）', '高（1920）'], V.p, v => { V.p = v; saveCfg(); }), h('p', null, '畫面比例'), seg(['原比例', '1:1', '9:16', '16:9'], V.r, v => { V.r = v; saveCfg(); }));
+  let busy = false;
+  const close = dlg('匯出縮時影片', [opts, msg, bar], [['取消', () => {}], ['匯出影片', () => {
+    if (busy) return false;
+    busy = true; bar.hidden = false; opts.inert = true; opts.style.opacity = .5; msg.textContent = '正在製作影片，請不要關閉這個視窗…';
+    makeVideo({ sec: SEC[V.s], px: PX[V.p], ar: AR[V.r] }, p => { bar.value = p; }, job).then(async b => { if (!b) return; bar.value = 1; await saveBlob(fname() + '_縮時.' + (b.type === 'video/mp4' ? 'mp4' : 'webm'), b); close(); }).catch(e => { console.warn('影片匯出失敗', e); if (job.stop) return; busy = false; bar.hidden = true; opts.inert = false; opts.style.opacity = ''; msg.textContent = '匯出失敗，請改用較低的畫質再試一次。'; });
+    return false;
+  }, 1]], { close: () => { job.stop = true; } });
 }
 
 /* ---------- 選單與命令列 ---------- */
@@ -249,7 +351,7 @@ const full = () => document.fullscreenElement ? document.exitFullscreen() : docu
 const noRuler = () => { S.ruler = null; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); };
 const snapRuler = () => { const R = S.ruler; if (!R) { toast('還沒有放尺規。'); return; } R.off = R.off ? 0 : 1; ovDirty = true; syncCmd(); saveRuler(); if (S.tool === 'ruler') propsUI(); toast(R.off ? '尺規已暫停，可以自由畫。' : '尺規已啟用。', 1400); };
 const MENUS = {
-  '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg]],
+  '檔案': [['新增／開啟茶繪…', roomsDlg, 'Ctrl+O'], ['畫布內容…', nameDlg], 0, ['匯入圖片…', () => $('#file').click()], 0, ['匯出 PNG', () => exportAs('png'), 'Ctrl+S'], ['匯出 PNG（透明背景）', () => exportAs('tpng')], ['匯出 JPG', () => exportAs('jpg')], ['匯出 PSD（保留圖層）', () => exportAs('psd')], 0, ['縮時重播…', replayDlg], ['匯出縮時影片…', videoDlg]],
   '編輯': [['復原', undo, 'Ctrl+Z'], ['重做', redo, 'Ctrl+Y'], 0, ['剪下', () => copy(true), 'Ctrl+X'], ['複製', () => copy(), 'Ctrl+C'], ['貼上', () => paste(), 'Ctrl+V'], 0, ['清除', clearLayer, 'Delete'], ['填滿', fillAll, 'Alt+Delete'], 0, ['放大・縮小・旋轉', () => startTransform(true), 'Ctrl+T'], ['自由變形（透視）', () => startTransform('free')], 0, ...['hsl', 'bc', 'lv', 'curve', 'cb', 'gm', 'post', 'inv', 'thr', 'gray', 'l2a'].map(k => [FILTERS[k].n + (FILTERS[k].p.length || k === 'curve' || k === 'gm' ? '…' : ''), () => filterDlg(k), { curve: 'Ctrl+M', hsl: 'Ctrl+U', inv: 'Ctrl+I' }[k]])],
   '圖層': [['新增圖層', () => addLayer(), 'Ctrl+Shift+N'], ['新增圖層資料夾', () => addFolder()], ['建立資料夾並放入圖層', () => addFolder(true)], ['新增色調補償圖層…', adjPick], 0, ['複製圖層', dupLayer], ['變更名稱…', () => renameDlg(S.lay)], ['刪除圖層', delLayer], 0, ['與下方圖層合併／合併資料夾／合併選到的圖層', mergeDown, 'Ctrl+E'], 0, ['用下一圖層剪裁', () => togg('cl')], ['建立圖層蒙版（隱藏選擇範圍外）', () => addMask()], ['建立圖層蒙版（隱藏選擇範圍）', () => addMask(true)], ['啟用／停用蒙版', toggleMask], ['套用蒙版到圖層', () => dropMask(true)], ['刪除蒙版', () => dropMask()], 0, ['圖層顏色（開／關）', toggleTint], ['網點（開／關）', toggleTone], ['邊界效果（開／關）', toggleEdge], ['鎖定透明像素', () => togg('al')], ['設為參照圖層', () => togg('rf')], ['設為底稿（不匯出）', () => togg('dr')], ['鎖定圖層', () => togg('lk')]],
   '選擇範圍': [['全選', allSel, 'Ctrl+A'], ['取消選擇', deselect, 'Ctrl+D'], ['反轉選擇範圍', invertSel, 'Ctrl+Shift+I'], 0, ['擴大 3 px', () => growSel(3)], ['縮小 3 px', () => growSel(-3)], ['從圖層建立選擇範圍', layerSel], 0, ['選擇範圍加框…', borderDlg]],

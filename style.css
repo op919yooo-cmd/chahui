@@ -140,3 +140,4 @@ body.zen .dock,body.zen #tools,body.zen #cmd{display:none}
 #lpan>div>.lbt:not(.lprop),#lpan .lprop+.lbt{flex-wrap:nowrap}#lpan .lprop+.lbt button{flex:1 1 0;min-width:0;padding:3px 0;display:grid;place-items:center}
 .efc{display:grid;grid-template-columns:66px 1fr;align-items:center}.efc span{color:#c6cad2}.efc input{width:100%;height:22px;padding:0;border:1px solid var(--ln)}
 .lbt{flex-wrap:nowrap}.lbt button{flex:1 1 0;min-width:0;padding-left:0;padding-right:0}
+.vop p{margin:8px 0 4px;color:#c6cad2}.vop p:first-child{margin-top:0}.dlg progress{width:100%;height:8px;accent-color:var(--ac)}
