@@ -1630,6 +1630,7 @@ async function paste(src) {
   pushUndo(st);
 }
 async function importImage(file) {
+  if (file && /\.psd$/i.test(file.name || '')) { openPSD(file); return; }
   if (!file || !/^image\//.test(file.type)) { toast('請選擇圖片檔（PNG、JPG、WebP）。'); return; }
   let b;
   try { b = await createImageBitmap(file); } catch { toast('無法讀取這張圖片。'); return; }
@@ -1640,6 +1641,68 @@ async function importImage(file) {
   setTool('move'); startTransform(true);
 }
 
+async function saveRoom(id, metas, ops, rm) { // 把準備好的圖層與內容寫成一張新的畫布
+  for (const [q, m] of metas) await Store.putMeta(id, 'layer/' + q, { m, r: [tick(), SESS] });
+  if (ops.length) await Store.putOps(id, ops);
+  await Store.putMeta(id, 'room', { ...rm, r: [tick(), SESS] });
+  await Store.putRoom({ id, n: rm.n, t: Date.now(), th: '' });
+}
+/* ---------- 開啟 PSD：做成一張新的畫布 ---------- */
+async function openPSD(file) {
+  if (!Store.db) { toast('這個瀏覽器無法使用本機儲存，不能開啟 PSD。'); return null; }
+  if (PL) plOff();
+  if (T) await endTransform(true);
+  const my = opened, wait = () => new Promise(r => setTimeout(r));
+  loading('正在讀取 PSD…', 0);
+  try {
+    await wait();
+    const f = parsePSD(await file.arrayBuffer()), k = Math.min(1, Math.sqrt(MAXPX / (f.w * f.h))), W = Math.max(64, Math.floor(f.w * k)), H = Math.max(64, Math.floor(f.h * k)), id = newCode(W, H), ops = [], metas = [], lost = new Set();
+    if (!okCode(id)) throw new Error('畫布尺寸不支援');
+    const put = (l, q) => { // 一張圖變成一筆「貼上圖片」
+      if (!q || !new Uint32Array(q.im.data.buffer).some(v => v >>> 24)) return;
+      let c = mk(q.im.width, q.im.height), r = [q.x, q.y, c.width, c.height];
+      c.ctx.putImageData(q.im, 0, 0);
+      if (k < 1) { const x = Math.floor(q.x * k), y = Math.floor(q.y * k), s = mk(Math.max(1, Math.min(W, Math.ceil((q.x + c.width) * k)) - x), Math.max(1, Math.min(H, Math.ceil((q.y + c.height) * k)) - y)); s.ctx.imageSmoothingQuality = 'high'; s.ctx.drawImage(c, q.x * k - x, q.y * k - y, c.width * k, c.height * k); c = s; r = [x, y, c.width, c.height]; }
+      ops.push({ i: opId(), t: tick(), l, k: 'im', r, d: c.toDataURL('image/png') });
+    };
+    let bg = '#ffffff', src = f.layers;
+    if (src.reduce((n, l) => n + (l.sec === 3 ? 0 : 1) + (l.mask ? 1 : 0), 0) > 190) { lost.add('圖層太多，已改用合併後的影像'); src = []; }
+    if (!src.length) { metas.push(['l1', cleanMeta({ n: '圖層 1', o: 1 })]); put('l1', await f.flat()); }
+    const stack = [{ id: '', n: 0 }], top = () => stack[stack.length - 1];
+    let used = !src.length;
+    for (let i = 0; i < src.length; i++) {
+      const L = src[i];
+      loading('正在讀取 PSD…', i / src.length);
+      await wait();
+      if (my !== opened) return null;
+      if (L.sec === 3) { stack.push({ id: 'L' + rid(9), n: 0 }); continue; }
+      const fo = L.sec === 1 || L.sec === 2;
+      if (fo && stack.length < 2) continue;
+      const me = fo ? stack.pop().id : 'L' + rid(9), key = fo && L.gkey || L.key, hit = BLENDS.find(b => b[2] === key), pa = top().id;
+      const m = { n: L.name || (fo ? '資料夾' : '圖層'), o: ++top().n, a: L.a * L.fill, b: fo && key === 'pass' ? 'pass' : hit ? hit[0] : PSD_NEAR[key] || 'source-over', v: L.v, cl: L.cl ? 1 : 0, al: L.al ? 1 : 0, pa, ...(fo ? { fo: 1 } : {}) };
+      if (!hit && key !== 'pass') lost.add('部分合成模式改用相近的效果');
+      if (L.fx) lost.add('圖層樣式（陰影、光暈等）');
+      if (!fo) {
+        const q = await L.pixels();
+        if (!q && L.adj) { lost.add('調整圖層與填色圖層'); top().n--; continue; }
+        if (!metas.length && !pa && q && L.v && m.a === 1 && m.b === 'source-over' && !L.cl && !L.mask && q.im.width === f.w && q.im.height === f.h) { // 最下面整張同色：當成紙張
+          const d = new Uint32Array(q.im.data.buffer), c = d[0];
+          if (c >>> 24 === 255 && d.every(v => v === c)) { bg = rgb2hex(c & 255, c >> 8 & 255, c >> 16 & 255); continue; }
+        }
+        put(me, q); used = true;
+      }
+      metas.push([me, cleanMeta(m)]);
+      const mk0 = L.mask && await L.maskPixels();
+      if (mk0) { const q = 'L' + rid(9); metas.push([q, cleanMeta({ n: '蒙版', mo: me, v: L.mask.off ? 0 : 1 })]); put(q, mk0); }
+    }
+    if (!metas.some(([q]) => q === 'l1')) metas.push(['l1', cleanMeta(used ? { n: '圖層 1', o: 1, del: 1 } : { n: '圖層 1', o: 1e6 })]); // 只有紙張時留一個空圖層
+    await saveRoom(id, metas, ops, { n: (file.name || 'PSD').replace(/\.psd$/i, '').slice(0, 60), bg });
+    if (my !== opened) return null;
+    await openRoom(id);
+    toast('已開啟 PSD（' + W + ' × ' + H + '）' + (k < 1 ? '，原本的 ' + f.w + ' × ' + f.h + ' 太大，已等比例縮小' : '') + '。' + (lost.size ? '沒有完整保留：' + [...lost].join('、') + '。' : ''), lost.size || k < 1 ? 9000 : 4000);
+    return id;
+  } catch (e) { console.warn(e); toast('無法開啟這個 PSD：' + (e instanceof RangeError ? '檔案不完整或已損壞' : e.message || '檔案損壞') + '。', 7000); return null; } finally { if (my === opened) loading(); }
+}
 /* ---------- 變更畫布尺寸：做成一張新的畫布，圖層都保留，原本的畫布不動 ---------- */
 async function resizeCopy(W, H, ox, oy, [kx, ky] = [1, 1]) { // 原本的內容放大 kx、ky 倍後，左上角放在 (ox, oy)
   const id = newCode(W, H), src = doc, my = opened, old = room, lay = S.lay, same = kx === 1 && ky === 1, k = (kx + ky) / 2, wait = () => new Promise(r => setTimeout(r));
@@ -1685,10 +1748,7 @@ async function resizeCopy(W, H, ox, oy, [kx, ky] = [1, 1]) { // 原本的內容�
       await wait();
       if (my !== opened) return null;
     }
-    for (const [q, m] of metas) await Store.putMeta(id, 'layer/' + q, { m, r: [tick(), SESS] });
-    if (ops.length) await Store.putOps(id, ops);
-    await Store.putMeta(id, 'room', { ...old, r: [tick(), SESS] });
-    await Store.putRoom({ id, n: old.n, t: Date.now(), th: '' });
+    await saveRoom(id, metas, ops, old);
     if (my !== opened) return null;
     await openRoom(id);
     if (code === id && layerOf(lay)) { S.lay = lay; layersUI(); }

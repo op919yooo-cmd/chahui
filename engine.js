@@ -1443,6 +1443,133 @@ function cleanMeta(m) { // fr：漫畫分格的外框（資料夾）；fb：分�
   return { n: String(m.n || '圖層').slice(0, 60), o: num(m.o, -1e9, 1e9, 0), v: m.v === 0 ? 0 : 1, a: num(m.a, 0, 1, 1), b: BLEND_SET.has(m.b) || (m.fo && m.b === 'pass') ? m.b : 'source-over', ...(m.fo ? { fo: 1, ...(okPoly(m.fr) ? { fr: m.fr } : {}) } : { ...(cleanAdj(m.aj) ? { aj: cleanAdj(m.aj) } : {}), ...(m.fb ? { fb: 1 } : {}), ...(Array.isArray(m.bl) && m.bl.length && m.bl.length <= 24 && m.bl.every(s => okPoly(s, 3000)) ? { bl: m.bl.slice() } : {}), ...(m.lc && isColor(m.lc) ? { lc: m.lc } : {}), ...(cleanTone(m.tn) ? { tn: cleanTone(m.tn) } : {}) }), ...(typeof m.mo === 'string' && /^[\w-]{1,40}$/.test(m.mo) ? { mo: m.mo } : {}), ...(typeof m.pa === 'string' && /^[\w-]{1,40}$/.test(m.pa) ? { pa: m.pa } : {}), ...(cleanEdge(m.ef) && !m.aj ? { ef: cleanEdge(m.ef) } : {}), cl: m.cl ? 1 : 0, al: m.al ? 1 : 0, lk: m.lk ? 1 : 0, rf: m.rf ? 1 : 0, dr: m.dr ? 1 : 0, del: m.del ? 1 : 0 };
 }
 
+/* ---------- PSD 讀取 ---------- */
+const PSD_NEAR = { lbrn: 'multiply', dkCl: 'darken', lgCl: 'lighten', vLit: 'hard-light', lLit: 'hard-light', pLit: 'hard-light', hMix: 'hard-light', fsub: 'difference', fdiv: 'color-dodge', diss: 'source-over' }; // 沒有的合成模式用最接近的代替
+const PSD_ADJ = new Set(['levl', 'curv', 'hue ', 'hue2', 'brit', 'CgEd', 'blnc', 'selc', 'thrs', 'post', 'nvrt', 'grdm', 'expA', 'vibA', 'blwh', 'phfl', 'mixr', 'clrL', 'SoCo', 'GdFl', 'PtFl']);
+async function inflate(u, max) {
+  const r = new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(), o = new Uint8Array(max);
+  for (let n = 0; ;) { const { done, value } = await r.read(); if (done) return o; if (n + value.length > max) { o.set(value.subarray(0, max - n), n); r.cancel(); return o; } o.set(value, n); n += value.length; }
+}
+/* 傳回 { w, h, layers（由下到上）, flat() }；每個圖層的 pixels()、maskPixels() 要用時才解開 */
+function parsePSD(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf);
+  let p = 0;
+  const u8 = () => v.getUint8(p++), u16 = () => (p += 2, v.getUint16(p - 2)), i16 = () => (p += 2, v.getInt16(p - 2)), u32 = () => (p += 4, v.getUint32(p - 4)), i32 = () => (p += 4, v.getInt32(p - 4)), str = n => { if (p + n > u.length) throw new Error('檔案不完整'); let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(u[p++]); return s; };
+  if (str(4) !== '8BPS') throw new Error('這不是 PSD 檔');
+  if (u16() !== 1) throw new Error('不支援 PSB（大型文件格式），請另存成 PSD');
+  p += 6;
+  const nc = u16(), h = u32(), w = u32(), depth = u16(), mode = u16(), B = depth / 8;
+  if (mode !== 3 && mode !== 1) throw new Error('只支援 RGB 或灰階的 PSD，請先轉換色彩模式');
+  if (depth !== 8 && depth !== 16) throw new Error('只支援 8 或 16 位元的 PSD');
+  if (!w || !h || w > 30000 || h > 30000 || w * h > 2e8) throw new Error('畫布尺寸過大');
+  const skip = () => { const n = u32(); p += n; };
+  skip(); skip(); // 色表、影像資源
+  const end = u32() + p, layers = [], nCol = mode === 3 ? 3 : 1;
+  const plane = async (at, len, cw, ch, comp, lens) => { // 一個色版，一律變成 8 位元
+    const n = cw * ch, o = new Uint8Array(n), row = cw * B;
+    let d = null;
+    if (comp === 0) d = u.subarray(at, at + len);
+    else if (comp === 1) {
+      d = new Uint8Array(row * ch);
+      for (let y = 0, q = at; y < ch; y++) {
+        const stop = q + lens(y);
+        let x = y * row;
+        const lim = x + row;
+        while (q < stop && x < lim) { const c = u[q++]; if (c < 128) { const k = Math.min(c + 1, lim - x); d.set(u.subarray(q, q + k), x); q += c + 1; x += k; } else if (c > 128) { const k = Math.min(257 - c, lim - x); d.fill(u[q++], x, x + k); x += k; } }
+        q = stop;
+      }
+    } else if (comp === 2 || comp === 3) {
+      d = await inflate(u.subarray(at, at + len), row * ch);
+      if (comp === 3) for (let y = 0; y < ch; y++) {
+        const s = y * row;
+        if (B === 1) for (let x = 1; x < cw; x++) d[s + x] = d[s + x] + d[s + x - 1];
+        else for (let x = 1; x < cw; x++) { const i = s + x * 2, t = ((d[i] << 8 | d[i + 1]) + (d[i - 2] << 8 | d[i - 1])) & 65535; d[i] = t >> 8; d[i + 1] = t & 255; }
+      }
+    } else throw new Error('不認得的壓縮方式');
+    if (B === 1) o.set(d.subarray(0, n)); else for (let i = 0; i < n; i++) o[i] = Math.round(((d[i * 2] << 8) | d[i * 2 + 1]) / 257);
+    return o;
+  };
+  const chan = (c, cw, ch) => { // 圖層裡的色版：壓縮方式＋資料
+    if (c.len < 2 || cw <= 0 || ch <= 0) return null;
+    const comp = v.getUint16(c.at), at = c.at + 2;
+    if (comp !== 1) return plane(at, c.len - 2, cw, ch, comp);
+    return plane(at + ch * 2, 0, cw, ch, 1, y => v.getUint16(at + y * 2));
+  };
+  const crop = (r, get) => { // 只留畫布內的部分
+    const x0 = Math.max(0, r.l), y0 = Math.max(0, r.t), x1 = Math.min(w, r.r), y1 = Math.min(h, r.b);
+    if (x1 <= x0 || y1 <= y0) return null;
+    const im = new ImageData(x1 - x0, y1 - y0), cw = r.r - r.l;
+    for (let y = y0, i = 0; y < y1; y++) for (let x = x0, k = (y - r.t) * cw + x0 - r.l; x < x1; x++, k++, i += 4) get(im.data, i, k);
+    return { x: x0, y: y0, im };
+  };
+  const color = (C, A) => { const [R, G, Z] = nCol === 3 ? C : [C[0], C[0], C[0]]; return (d, i, k) => { d[i] = R ? R[k] : 0; d[i + 1] = G ? G[k] : 0; d[i + 2] = Z ? Z[k] : 0; d[i + 3] = A ? A[k] : 255; }; };
+  const big = r => (r.r - r.l) * (r.b - r.t) > 2e8 || r.r < r.l || r.b < r.t;
+  const readLayers = () => {
+    const n = Math.abs(i16()), rs = [];
+    for (let i = 0; i < n; i++) {
+      const t = i32(), l = i32(), b = i32(), r = i32(), k = u16(), ch = [];
+      for (let j = 0; j < k; j++) ch.push({ id: i16(), len: u32() });
+      const L = { r: { t, l, b, r }, ch, name: '', sec: 0, mask: null, fill: 1, adj: false, fx: false };
+      if (str(4) !== '8BIM') throw new Error('圖層資料損壞');
+      L.key = str(4); L.a = u8() / 255; L.cl = u8(); const f = u8(); u8(); L.v = f & 2 ? 0 : 1; L.al = f & 1;
+      const stop = u32() + p, ml = u32() + p;
+      if (ml - p >= 18) { L.mask = { r: { t: i32(), l: i32(), b: i32(), r: i32() }, def: u8() }; L.mask.off = u8() & 2 ? 1 : 0; }
+      p = ml; skip();
+      const pl = u8(), ps = p; L.name = str(pl); p = ps - 1 + Math.ceil((pl + 1) / 4) * 4;
+      while (p + 12 <= stop) {
+        const sg = str(4), key = str(4), len = u32(), at = p;
+        if (sg !== '8BIM' && sg !== '8B64') break;
+        if (key === 'luni') { const m = Math.min(u32(), 255); let s = ''; for (let j = 0; j < m; j++) { const c = u16(); if (c) s += String.fromCharCode(c); } L.name = s; }
+        else if (key === 'lsct' || key === 'lsdk') { L.sec = u32(); if (len >= 12 && str(4) === '8BIM') L.gkey = str(4); }
+        else if (key === 'iOpa') L.fill = u8() / 255;
+        else if (PSD_ADJ.has(key)) L.adj = true;
+        else if (key === 'lfx2' || key === 'lrFX') L.fx = true;
+        p = at + len + (len & 1);
+      }
+      p = stop; rs.push(L);
+    }
+    for (const L of rs) {
+      for (const c of L.ch) { c.at = p; p += c.len; }
+      if (p > u.length) throw new Error('檔案不完整，請重新存檔或下載');
+      const get = id => L.ch.find(c => c.id === id), R = L.r, cw = R.r - R.l, chh = R.b - R.t;
+      L.pixels = async () => {
+        if (big(R) || !get(0)) return null;
+        const C = [];
+        for (let j = 0; j < nCol; j++) C.push(get(j) ? await chan(get(j), cw, chh) : null);
+        return C[0] ? crop(R, color(C, get(-1) ? await chan(get(-1), cw, chh) : null)) : null;
+      };
+      L.maskPixels = async () => { // 這裡的蒙版：濃的地方＝隱藏
+        const M = L.mask, c = get(-2);
+        if (!M || !c || big(M.r)) return null;
+        const q = await chan(c, M.r.r - M.r.l, M.r.b - M.r.t), im = new ImageData(w, h), D = im.data;
+        for (let i = 3; i < D.length; i += 4) D[i] = 255 - M.def;
+        if (q) { const cwm = M.r.r - M.r.l; for (let y = Math.max(0, M.r.t); y < Math.min(h, M.r.b); y++) for (let x = Math.max(0, M.r.l); x < Math.min(w, M.r.r); x++) D[(y * w + x) * 4 + 3] = 255 - q[(y - M.r.t) * cwm + x - M.r.l]; }
+        return { x: 0, y: 0, im };
+      };
+      layers.push(L);
+    }
+  };
+  if (end - p >= 6) {
+    const n = u32(), at = p;
+    if (n) readLayers();
+    p = at + n;
+    if (!layers.length && p + 4 < end) { // 16 位元的圖層放在後面的附加資料裡
+      skip();
+      while (p + 12 <= end) { const sg = str(4), key = str(4), len = u32(), q = p; if (sg !== '8BIM' && sg !== '8B64') break; if (key === 'Lr16' || key === 'Layr') { readLayers(); break; } p = q + Math.ceil(len / 4) * 4; }
+    }
+  }
+  const flat = async () => { // 沒有圖層資料時，用合併好的影像
+    const comp = v.getUint16(end), at = end + 2, C = [], use = Math.min(nc, nCol + 1), row = w * B;
+    if (comp === 1) {
+      let q = at + nc * h * 2;
+      for (let c = 0; c < use; c++) { const s = q, o = at + c * h * 2; for (let y = 0; y < h; y++) q += v.getUint16(o + y * 2); C.push(await plane(s, 0, w, h, 1, y => v.getUint16(o + y * 2))); }
+    } else if (comp === 0) for (let c = 0; c < use; c++) C.push(await plane(at + c * row * h, row * h, w, h, 0));
+    else throw new Error('不認得的壓縮方式');
+    return crop({ t: 0, l: 0, b: h, r: w }, color(C, C[nCol]));
+  };
+  return { w, h, layers, flat };
+}
+
 /* ---------- PSD 匯出（保留圖層） ---------- */
 function toPSD(doc) {
   const parts = [], W = doc.w, H = doc.h;
