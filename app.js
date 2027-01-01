@@ -63,6 +63,28 @@ const PRESET = JSON.stringify(TOOLS.map(t => t.subs));
 /* 自訂筆刷接在內建之後；o 是重設時要回到的內容 */
 const cleanSub = q => { const f = x => ({ b: normBrush(x && x.b), a: num(x && x.a, .01, 1, 1), st: num(x && x.st, 0, 100, 15) }); return { n: String(q.n || '自訂筆刷').slice(0, 30), ...f(q), cus: 1, o: f(q.o || q) }; };
 const original = (t, i) => { const s = t.subs[i]; return s.cus ? s.o : JSON.parse(PRESET)[TOOLS.indexOf(t)][i]; };
+/* 筆刷代碼：CHB1. + base64url（[工具, 名稱, 與預設不同的設定, 不透明度, 手震修正]…） */
+const CHB = /CHB1\.([\w-]{8,})/;
+function packSubs(list) { // list：[[工具 id, 筆刷]…]
+  const r = b => { const o = slimBrush(b); for (const k in o) if (typeof o[k] === 'number') o[k] = +o[k].toFixed(3); return o; };
+  const u = new TextEncoder().encode(JSON.stringify(list.map(([id, s]) => [id, s.n, r(s.b), +s.a.toFixed(3), +s.st.toFixed(1)])));
+  let t = '';
+  for (const c of u) t += String.fromCharCode(c);
+  return 'CHB1.' + btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function unpackSubs(text) { // 別人給的內容：只取認得的欄位，數值一律限制範圍；看不懂就回傳空的
+  text = String(text || '');
+  const a = readSubs(text);
+  return a.length ? a : readSubs(text.replace(/\s+/g, '')); // 代碼被換行切斷時，接起來再試一次
+}
+function readSubs(text) {
+  const m = CHB.exec(text);
+  if (!m || m[1].length > 2e5) return [];
+  try {
+    const a = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
+    return !Array.isArray(a) ? [] : a.slice(0, 400).filter(q => Array.isArray(q) && typeof q[0] === 'string' && TOOLS.some(t => t.id === q[0]) && isBrush(q[0]) && q[2] && typeof q[2] === 'object').map(q => [q[0], cleanSub({ n: q[1], b: q[2], a: q[3], st: q[4] })]);
+  } catch { return []; }
+}
 const isBrush = id => !!TOOL[id].subs[0].b;
 
 /* ---------- 狀態 ---------- */
@@ -284,7 +306,7 @@ function takeChat(m, live) {
   const q = { i: m.i, t: m.t, n: String(m.n || '訪客').slice(0, 24), c: isColor(m.c) ? m.c : '#cccccc', m: String(m.m || '').slice(0, 500) };
   chat.set(q.i, q);
   save(() => Store.putMeta(code, 'chat/' + q.i, q));
-  if (live) { chatUI(); if ($('#cpan').classList.contains('shut') || !$('#cpan').offsetParent) toast(q.n + '：' + q.m); }
+  if (live) { chatUI(); if ($('#cpan').classList.contains('shut') || !$('#cpan').offsetParent) toast(q.n + '：' + chatText(q.m)); }
 }
 
 /* ---------- 連線 ---------- */

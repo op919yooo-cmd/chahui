@@ -407,7 +407,7 @@ const MENUS = {
   '濾鏡': ['lw', 'blur', 'sharp', 'noise'].map(k => [FILTERS[k].n + '…', () => filterDlg(k)]),
   '顯示': [['放大', () => zoomAt(1.25), 'Ctrl++'], ['縮小', () => zoomAt(.8), 'Ctrl+-'], ['全頁顯示', fit, 'Ctrl+0'], ['實際像素 100%', () => setView({ z: 1 }), 'Ctrl+1'], 0, ['左右反轉顯示', flipView], ['參考圖視窗', () => refToggle(), 'Shift+R'], ['重設旋轉', () => setView({ r: 0 })], 0, ['隱藏／顯示面板', () => document.body.classList.toggle('zen'), 'Tab'], ['全螢幕', full], 0, ['暫停／啟用尺規', snapRuler, 'Shift+L'], ['移除尺規', noRuler], 0, [() => (S.opt.grid.on ? '隱藏' : '顯示') + '格線', gridShow, 'Shift+H'], [() => (S.opt.grid.sn ? '關閉' : '開啟') + '吸附格線', gridSnap, 'Shift+G'], ['格線設定…', gridDlg]],
   '茶繪': [['邀請朋友…', inviteDlg], ['暱稱與游標顏色…', meDlg]],
-  '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
+  '說明': [['快速鍵與手勢', keysDlg], ['筆壓設定…', curveDlg], ['輔助工具詳細…', detailDlg], ['分享與匯入筆刷…', () => subShare()], ['重設所有筆刷', () => { JSON.parse(PRESET).forEach((s, i) => { TOOLS[i].subs = [...s, ...TOOLS[i].subs.filter(x => x.cus)]; }); setTool(S.tool); toast('內建筆刷已重設，自訂筆刷保持不變。'); }]]
 };
 let pop = null;
 function closePop() { if (pop) { pop.el.remove(); pop.b.classList.remove('on'); pop = null; } }
@@ -512,6 +512,47 @@ function subCopy() {
   const n = h('input', { type: 'text', value: s.n + ' 2', maxLength: 30 });
   dlg('複製輔助工具', [n, note('會以目前的設定建立自己的筆刷，之後怎麼調都不影響原本的筆刷。')], [['取消'], ['建立', () => { t.subs.push(cleanSub({ n: n.value.trim() || s.n, b: s.b, a: s.a, st: s.st })); setTool(t.id, t.subs.length - 1); showSub(); }, 1]]);
   n.select();
+}
+/* 分享與匯入筆刷 */
+function addSubs(list) { // 已經有一模一樣的就不重複加；回傳實際加入的數量
+  let n = 0, same = 0, full = 0, at = null;
+  for (const [id, s] of list) {
+    const t = TOOL[id], i = t.subs.findIndex(x => x.cus && packSubs([[id, x]]) === packSubs([[id, s]]));
+    if (i >= 0) { same++; at = at || [id, i]; continue; }
+    if (t.subs.filter(x => x.cus).length >= 40) { full++; continue; }
+    t.subs.push(s); n++; at = [id, t.subs.length - 1];
+  }
+  if (at) { setTool(...at); showSub(); }
+  toast([n ? '已加入 ' + n + ' 個筆刷' : '', same ? same + ' 個已經有了' : '', full ? full + ' 個放不下（每種工具最多 40 個）' : ''].filter(Boolean).join('，') + '。');
+  return n;
+}
+const subCard = ([id, s]) => h('div.bc', null, h('span', null, TOOL[id].n + '・' + s.n), brushPrev(s));
+const chatText = m => { const a = /^CHB1\.[\w-]+$/.test(m) ? unpackSubs(m) : []; return a.length ? '分享了筆刷「' + a[0][1].n + '」' : m; };
+function subShare(tab) {
+  const now = S.tool, s = cur(), one = s.b ? [[now, s]] : [], all = TOOLS.filter(t => isBrush(t.id)).flatMap(t => t.subs.filter(x => x.cus).map(x => [t.id, x]));
+  const box = h('div.bd.in'), ft = (...b) => h('div.ft.in', null, b);
+  let close = null;
+  const out = k => {
+    const list = k ? all : one, code = list.length ? packSubs(list) : '', ta = h('textarea', { rows: 3, readOnly: true, value: code, 'aria-label': '筆刷代碼', onclick: e => e.target.select() });
+    const manual = () => { ta.select(); toast('請長按或按 Ctrl+C 複製選取的代碼。'); };
+    box.replaceChildren(seg(['目前的筆刷', '全部自訂筆刷（' + all.length + '）'], k, out));
+    if (!list.length) { box.append(note(k ? '還沒有自訂筆刷。按「複製輔助工具」就能用目前的設定建立一個。' : '請先選擇筆刷類工具。')); return; }
+    box.append(h('div.bcs', null, list.map(subCard)), ta, ft(
+      k ? null : h('button', { type: 'button', onclick: () => { if (code.length > 500) { toast('這個筆刷的代碼太長，請改用複製代碼。'); return; } close(); sayText(code); toast('已傳到茶繪聊天，朋友點一下就能加入。'); } }, '傳到聊天'),
+      h('button', { type: 'button', onclick: () => saveBlob((k ? '茶繪筆刷' : s.n.replace(/[\\/:*?"<>|]/g, '_')) + '.chb.txt', new Blob([code], { type: 'text/plain' })) }, '存成檔案'),
+      h('button.pri', { type: 'button', onclick: () => { if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => toast('已複製筆刷代碼，貼給朋友或另一台裝置就能匯入。'), manual); else manual(); } }, '複製代碼')));
+  };
+  const inn = text => {
+    const list = h('div.bcs'), add = h('button.pri', { type: 'button', disabled: true, onclick: () => { close(); addSubs(got); } }, '加入'), ta = h('textarea', { rows: 3, placeholder: '貼上筆刷代碼（CHB1. 開頭）', 'aria-label': '貼上筆刷代碼', oninput: () => read() }), f = h('input', { type: 'file', accept: '.txt,.chb,text/plain', hidden: true, onchange: async () => { if (f.files[0]) { ta.value = f.files[0].size < 3e5 ? await f.files[0].text() : ''; read(); } } });
+    let got = [];
+    const read = () => { got = unpackSubs(ta.value); list.replaceChildren(...(got.length ? got.slice(0, 60).map(subCard) : ta.value.trim() ? [note('看不懂這段代碼，請確認有完整複製。')] : [])); add.disabled = !got.length; add.textContent = got.length ? '加入 ' + got.length + ' 個筆刷' : '加入'; };
+    ta.value = text || '';
+    box.replaceChildren(ta, f, list, ft(window.ChahuiApp ? null : h('button', { type: 'button', onclick: () => f.click() }, '選擇檔案…'), add));
+    read();
+  };
+  const go = i => i ? inn(typeof tab === 'string' ? tab : '') : out(one.length ? 0 : 1);
+  close = dlg('分享與匯入筆刷', [seg(['分享', '匯入'], tab ? 1 : 0, go), box], [['關閉']], { nofocus: true });
+  go(tab ? 1 : 0);
 }
 const showSub = () => { const b = $('#span .subs .on'); if (b) b.scrollIntoView({ block: 'nearest' }); };
 function subRename() {
@@ -815,15 +856,18 @@ function navUI() {
 function sys(t) { const c = $('#chat'); c.append(h('p.sys', null, t)); c.scrollTop = 1e9; }
 function chatUI() {
   const c = $('#chat');
-  c.replaceChildren(...[...chat.values()].sort((a, b) => a.t - b.t).slice(-300).map(m => h('p', null, h('b', { style: { color: m.c } }, m.n), '：', m.m, h('time', null, new Date(m.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })))));
+  c.replaceChildren(...[...chat.values()].sort((a, b) => a.t - b.t).slice(-300).map(m => h('p', null, h('b', { style: { color: m.c } }, m.n), '：', chatBody(m.m), h('time', null, new Date(m.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })))));
   if (!chat.size) c.append(h('p.sys', null, '邀請朋友進來，一邊畫一邊聊天。'));
   c.scrollTop = 1e9;
 }
-function say(i) {
-  const m = i.value.trim();
-  if (!m) return;
+const chatBody = m => { // 聊天裡的筆刷代碼顯示成可以點的筆刷
+  const a = /^CHB1\.[\w-]+$/.test(m) ? unpackSubs(m) : [];
+  return a.length ? h('button.bcb', { type: 'button', title: '加入這個筆刷', onclick: () => addSubs(a) }, ...a.slice(0, 1).map(subCard), h('small', null, '點一下加入我的筆刷')) : m;
+};
+function say(i) { const m = i.value.trim(); if (m) { sayText(m); i.value = ''; } }
+function sayText(m) {
   const q = { i: SESS + '.c' + (++S.seq), t: tick(), n: S.me.n || '訪客', c: S.me.c, m: m.slice(0, 500) };
-  takeChat(q); chatUI(); i.value = '';
+  takeChat(q); chatUI();
   if (net) net.send({ t: 'c', m: q });
 }
 let faceKey = '';
@@ -856,7 +900,7 @@ function build() {
   const wheel = h('canvas', { id: 'wheel', width: RING * 2, height: RING * 2 }), hex = h('input', { type: 'text', maxLength: 7, 'aria-label': '色碼', onchange: e => { let v = e.target.value.trim().toLowerCase(); if (v[0] !== '#') v = '#' + v; if (isColor(v)) setColor(v, true); else colorUI(); } });
   $('#left').append(
     panel('span', '輔助工具', h('div.subs'), h('div.lbt.sbt', null, [
-      ['複製輔助工具', 'M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6', subCopy], ['變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', subRename, 1], ['輔助工具詳細', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', detailDlg], ['重設這個筆刷', 'M5 5v5h5M5.500 10a7.500 7.500 0 1 1-.5 5', subReset], ['刪除輔助工具', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', subDelete, 1]
+      ['複製輔助工具', 'M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6', subCopy], ['變更名稱', 'M4 20h16M6 16l1-4 8-8 3 3-8 8z', subRename, 1], ['分享與匯入筆刷', 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', () => subShare()], ['輔助工具詳細', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', detailDlg], ['重設這個筆刷', 'M5 5v5h5M5.500 10a7.500 7.500 0 1 1-.5 5', subReset], ['刪除輔助工具', 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13', subDelete, 1]
     ].map(b => { const e = h('button', { title: b[0], 'aria-label': b[0], svg: b[1], onclick: b[2] }); if (b[3]) e.dataset.c = 1; return e; }))), panel('ppan', '工具屬性', h('div.props')), panel('zpan', '筆刷尺寸', h('div.sizes')),
     panel('kpan', ['色環', '中間色', '近似色'].map((n, i) => h('button.ktab', { type: 'button', onclick: e => { const p = $('#kpan'); if (!p.classList.contains('shut')) e.stopPropagation(); mixTab(i); } }, n)), wheel, mixc, mixCtl(), h('div.hex', null, h('i'), hex)), panel('qpan', '色票與歷史紀錄', h('div.pal.h', { style: { paddingTop: '6px' } }), h('div.pal.a')));
   let wm = 0;
@@ -1096,7 +1140,7 @@ addEventListener('paste', e => {
   if (f) importImage(f); else if (clip) paste();
 });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#ref')) { if (e.dataTransfer.files.length) refAdd([...e.dataTransfer.files]); return; } if (e.dataTransfer.files[0]) importImage(e.dataTransfer.files[0]); });
+addEventListener('drop', e => { e.preventDefault(); if (e.target.closest && e.target.closest('#ref')) { if (e.dataTransfer.files.length) refAdd([...e.dataTransfer.files]); return; } const f = e.dataTransfer.files[0]; if (f && /\.(chb|txt)$/i.test(f.name) && f.size < 3e5) f.text().then(subShare); else if (f) importImage(f); });
 addEventListener('hashchange', () => { const c = location.hash.slice(1); if (okCode(c) && c !== code) openRoom(c); });
 
 /* ---------- App 外殼更新 ---------- */
