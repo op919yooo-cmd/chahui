@@ -319,6 +319,7 @@ function panel(id, title, ...kids) {
 }
 function setTool(id, sub) {
   if (T && T.box && id !== S.tool) endTransform(true);
+  if (PL && ![ 'hand', 'zoom', 'eye' ].includes(id) && (id !== PL.t || (sub !== undefined && sub !== PL.sub))) plEnd(false); // 換成別的工具就完成目前的線
   S.tool = id;
   if (sub !== undefined) S.sub[id] = sub;
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.t === id));
@@ -444,8 +445,8 @@ function propsUI() {
   else if ((t === 'fill' && s.rf !== 'lasso') || t === 'wand') out.push(slider('容許誤差', 0, 100, O.tol, sv(v => { O.tol = v; })), slider('縫隙閉合', 0, 20, O.gap, sv(v => { O.gap = v; })), slider('區域縮放', 0, 20, O.grow, sv(v => { O.grow = v; })), check('只處理相鄰像素', O.cont, sv(v => { O.cont = v; })));
   if (t === 'fill' && ['all', 'cur', 'ref'].includes(s.rf) && O.cont) out.push(note('按住拖曳，可以連續填滿經過的區域。'));
   if (t === 'sel' && s.pen) out.push(slider('筆刷尺寸', 1, 800, O.spz, sv(v => { O.spz = v; ovDirty = true; }), { log: 1 }), check('筆壓影響尺寸', !!O.spp, sv(v => { O.spp = v ? 1 : 0; })), note(s.pen === 1 ? '畫過的地方會加入選擇範圍。' : '畫過的地方會移出選擇範圍。'));
-  else if (t === 'sel' || t === 'wand') out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; })));
-  if (t === 'fig' && S.sub.fig > 6) {
+  else if (t === 'sel' || t === 'wand') { out.push(seg(['新選擇', '追加', '刪除', '交集'], O.smode, sv(v => { O.smode = v; }))); if (s.pl) out.push(note('點一下加一個節點，點綠色的第一點（或按 Enter）就完成選取。')); }
+  if (t === 'fig' && !s.pl && S.sub.fig > 6) {
     const B = O.bl;
     if (S.sub.fig === 7) out.push(seg(['橢圓', '圓角', '爆炸', '雲朵'], B.s, sv(v => { B.s = v; })));
     else {
@@ -454,16 +455,16 @@ function propsUI() {
     }
     out.push(slider('框線粗細', 0, 30, B.b, sv(v => { B.b = v; })));
     out.push(note(S.sub.fig === 7 ? '拖曳出對話框，會放在新的圖層。接著用「文字」工具輸入，文字也會自動放在新的圖層。' : '從對話框裡面拖曳到說話的人，就會接上尾巴。'));
-  } else if (t === 'fig' && S.sub.fig > 4) {
+  } else if (t === 'fig' && !s.pl && S.sub.fig > 4) {
     const P = O.pn;
     out.push(slider('框線粗細', 0, 40, P.b, sv(v => { P.b = v; })));
     if (S.sub.fig === 6) out.push(slider('格子間隔', 0, 120, P.g, sv(v => { P.g = v; })));
     out.push(note(S.sub.fig === 5 ? '拖曳出一格。畫在格子的圖層裡，超出框線的部分會自動隱藏。' : '在格子上拖曳一條線，就會切成兩格。按住 Shift 可以切得水平或垂直，原本的內容留在較大的那格。'));
-  } else if (t === 'fig' && S.sub.fig > 2) {
+  } else if (t === 'fig' && !s.pl && S.sub.fig > 2) {
     const L = O.ln;
     out.push(slider('線條數量', 10, 300, L.n, sv(v => { L.n = v; })), slider('線條粗細', 1, 100, L.w, sv(v => { L.w = v; }), { log: 1 }), slider('亂數', 0, 100, L.j, sv(v => { L.j = v; })), slider('不透明度', 1, 100, O.fig.a * 100, sv(v => { O.fig.a = v / 100; })));
     out.push(note(S.sub.fig === 3 ? '從中心往外拖曳，決定中間留白的大小。先選取範圍，就只畫在範圍內。' : '沿著線條的方向拖曳，拖曳距離就是線的長度。先選取範圍，就只畫在範圍內。'));
-  } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; }))); }
+  } else if (t === 'fig') { const f = O.fig; out.push(slider('線條寬度', 1, 200, f.sz, sv(v => { f.sz = v; }), { log: 1 }), slider('不透明度', 1, 100, f.a * 100, sv(v => { f.a = v / 100; }))); if (S.sub.fig) out.push(seg(['線條', '填滿', '線與填滿'], O.fm, sv(v => { O.fm = v; if (PL) PL.dirty = true; }))); if (!S.sub.fig || s.pl) out.push(slider('起筆', 0, 400, f.ti || 0, sv(v => { f.ti = v; if (PL) PL.dirty = true; })), slider('收筆', 0, 400, f.to || 0, sv(v => { f.to = v; if (PL) PL.dirty = true; }))); if (s.pl) out.push(note('點一下加一個節點，拖曳節點可以移動。點綠色的第一點會閉合，再點一次最後一點（或按 Enter）就完成。' + (s.pl === 2 ? '點中間的節點可以切換成尖角。' : ''))); }
   if (t === 'text') out.push(slider('文字大小', 8, 400, O.fz, sv(v => { O.fz = v; }), { log: 1 }), note('在畫布上點一下輸入文字，會放在新的圖層。點放好的文字可以重新編輯，拖曳可以移動。'));
   if (t === 'ruler') {
     const R = S.ruler, V = R && R.t === 'per' ? R.v : [], re = f => v => { f(v); ovDirty = true; saveRuler(); };
@@ -860,6 +861,8 @@ addEventListener('keydown', e => {
   const k = keyOf(e);
   let hit = true;
   if (T && T.box && (k === 'enter' || k === 'escape')) endTransform(k === 'enter');
+  else if (PL && !act && (k === 'enter' || k === 'escape')) { if (k === 'enter') plEnd(false); else plOff(); }
+  else if (PL && (k === 'delete' || k === 'backspace')) plBack();
   else if (e.ctrlKey || e.metaKey) { const f = KEYS[e.shiftKey && k.length === 1 && k >= 'a' ? k.toUpperCase() : k]; if (f) f(); else hit = false; }
   else if (e.shiftKey && !e.altKey && k === 'r') { if (!e.repeat) refToggle(); }
   else if (e.shiftKey && !e.altKey && k === 'l') { if (!e.repeat) snapRuler(); }

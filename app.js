@@ -30,7 +30,7 @@ const TOOLS = [
   { id: 'zoom', n: '放大鏡', k: 'z', ic: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21M8 10.5h5M10.5 8v5', subs: [{ n: '放大' }, { n: '縮小' }] },
   { id: 'hand', n: '移動畫布', k: 'h', ic: 'M8 12V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8c0 4-2.5 6.5-6 6.5S6.5 18 4 13.5c-.6-1.2 1-2.3 2-1.2L8 14.5', subs: [{ n: '手掌' }, { n: '旋轉畫布' }] },
   { id: 'move', n: '圖層移動', k: 'k', ic: 'M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5', subs: [{ n: '移動圖層' }] },
-  { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }, { n: '選取筆', pen: 1 }, { n: '消去選取筆', pen: 2 }] },
+  { id: 'sel', n: '選取範圍', k: 'm', ic: 'M4 7V4h3M10.5 4h3M17 4h3v3M20 10.5v3M20 17v3h-3M13.5 20h-3M7 20H4v-3M4 13.5v-3', subs: [{ n: '長方形選取' }, { n: '橢圓選取' }, { n: '套索選取' }, { n: '選取筆', pen: 1 }, { n: '消去選取筆', pen: 2 }, { n: '折線選取', pl: 1 }] },
   { id: 'wand', n: '自動選取', k: 'w', ic: 'M4 20 14 10M16.5 3v4M14.5 5h4M19.5 9.5v3M18 11h3M9.5 4v2.5M8.3 5.2h2.5', subs: [{ n: '參照全部圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }] },
   { id: 'eye', n: '吸管', k: 'i', ic: 'M4 20l1-4 8-8 3 3-8 8zM12 7l5 5M14.5 6.5l2-2a2 2 0 0 1 3 3l-2 2', subs: [{ n: '取得顯示顏色', rf: 'all' }, { n: '從圖層取得顏色', rf: 'cur' }] },
   { id: 'pen', n: '沾水筆', k: 'p', ic: 'M12 21l-5-9 5-9 5 9zM12 21v-8M12 11.5a1.3 1.3 0 1 0 0 .1', subs: [
@@ -54,7 +54,7 @@ const TOOLS = [
     br('模糊', { k: 'blur', sz: 60, hd: .2, fl: .6, sp: .12, ps: .3, po: .5 }, 1, 0), br('指尖', { k: 'smudge', sz: 50, hd: .4, fl: .85, sp: .05, ps: .3, po: .3 }, 1, 0), br('質感色彩混合', { k: 'smudge', tip: 'bristle', sz: 56, fl: .9, sp: .05, ps: .3, po: .3 }, 1, 0), br('液化：推擠', { k: 'liq', sz: 160, fl: .8, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：膨脹', { k: 'liq', lq: 1, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0), br('液化：收縮', { k: 'liq', lq: 2, sz: 160, fl: .6, sp: .05, ps: 0, po: .6 }, 1, 0)] },
   { id: 'fill', n: '填充', k: 'g', ic: 'M10 4 3.5 10.5a1.5 1.5 0 0 0 0 2l5 5a1.5 1.5 0 0 0 2 0L17 11zM10 4 8 2M4 12h12M20 14c1.300 2 1.700 2.800 1.700 3.700a1.700 1.700 0 0 1-3.400 0c0-.9.4-1.700 1.700-3.700', subs: [{ n: '參照其他圖層', rf: 'all' }, { n: '只參照編輯圖層', rf: 'cur' }, { n: '參照圖層', rf: 'ref' }, { n: '套索塗滿', rf: 'lasso' }, { n: '圍起來填色', rf: 'enc' }, { n: '漏塗補色', rf: 'gap' }] },
   { id: 'grad', n: '漸層', k: 'u', ic: 'M4 5h16v14H4zM8 5v14M11 5v14M13.5 5v14M15.5 5v14M17 5v14M18.5 5v14', subs: [{ n: '描繪色到透明色', tr: 1 }, { n: '描繪色到背景色' }, { n: '圓形・到透明色', rad: 1, tr: 1 }, { n: '圓形・到背景色', rad: 1 }] },
-  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }] },
+  { id: 'fig', n: '圖形', k: 'f', ic: 'M4 4h10v10H4zM15.5 9.5a5.5 5.5 0 1 1-6 6', subs: [{ n: '直線' }, { n: '長方形' }, { n: '橢圓' }, { n: '集中線' }, { n: '流線' }, { n: '漫畫分格' }, { n: '分割分格' }, { n: '對話框' }, { n: '對話框尾巴' }, { n: '折線', pl: 1 }, { n: '連續曲線', pl: 2 }] },
   { id: 'text', n: '文字', k: 't', ic: 'M5 7V4.5h14V7M12 4.5v15M9 19.5h6', subs: [{ n: '橫書', ve: 0 }, { n: '直書', ve: 1 }] },
   { id: 'ruler', n: '尺規', k: 'l', ic: 'M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l3 3M13 7l2 2', subs: [{ n: '左右對稱', r: 'sym', c: 1 }, { n: '四向對稱', r: 'sym', c: 2 }, { n: '六瓣對稱', r: 'sym', c: 6 }, { n: '十二瓣曼陀羅', r: 'sym', c: 12 }, { n: '旋轉對稱 8', r: 'rot', c: 8 }, { n: '平行線尺', r: 'par' }, { n: '放射線尺', r: 'van' }, { n: '同心圓尺', r: 'cir' }, { n: '透視尺：一點', r: 'per', c: 1 }, { n: '透視尺：二點', r: 'per', c: 2 }, { n: '透視尺：三點', r: 'per', c: 3 }] }
 ];
@@ -183,7 +183,7 @@ function hist(from, to, u) {
   }
   to.push(e); syncCmd(); changed();
 }
-const undo = () => hist(S.undo, S.redo, 1), redo = () => hist(S.redo, S.undo, 0);
+const undo = () => PL ? plBack() : hist(S.undo, S.redo, 1), redo = () => hist(S.redo, S.undo, 0);
 function setSel(polys) { const sb = polys && polys.length ? polys : null, sa = S.sel; S.sel = sb; pushUndo([{ sa, sb }]); ovDirty = true; }
 
 const changed = debounce(() => { // 房間清單縮圖
@@ -206,7 +206,7 @@ async function openRoom(id, init) {
   clearTimeout(netTimer); netTimer = netTry = 0;
   if (net) { const n = net; net = null; await n.leave(); }
   if (my !== opened) return;
-  T = null; act = null; $('#tbar').hidden = true;
+  T = null; act = null; plOff(); $('#tbar').hidden = true;
   code = id;
   ls.set('last', id);
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
@@ -465,6 +465,7 @@ function drawOver(now) {
   if (selInk) { inDoc(); c.globalAlpha = .45; c.drawImage(selInk, 0, 0); c.globalAlpha = 1; }
   if (tail) { inDoc(); tail(); }
   inView();
+  if (PL) plDots(c);
   if (T && T.box) {
     const q = handles();
     c.strokeStyle = '#5b8fe0'; c.lineWidth = 1.5; c.beginPath();
@@ -491,6 +492,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!doc) return;
   if (hold && hold.up && !act) holdBack();
+  if (PL && PL.dirty) plDraw();
   doc.focus = S.lay;
   if (doc.render()) navDirty = true;
   if (ovDirty || S.sel) { ovDirty = false; drawOver(now); }
@@ -540,6 +542,7 @@ view.addEventListener('pointerdown', e => {
   else if (e.ctrlKey && e.shiftKey) act = pickLayer(d);
   else if (e.ctrlKey && isBrush(S.tool)) act = moveLayer(d);
   else act = (HAND[S.tool] || paint)(d, e, p);
+  if (PL) PL.dirty = true;
   if (hold) hold.used = true; // 按住快速鍵畫過，放開就換回原本的工具
   if (act) { act.id = e.pointerId; act.pen = e.pointerType === 'pen'; }
 });
@@ -548,6 +551,7 @@ view.addEventListener('pointermove', e => {
   const p = ptr(e);
   hover = e.pointerType === 'touch' ? null : p;
   pos = toDoc(...p); ovDirty = true; sendPres();
+  if (PL) { PL.dirty = true; PL.sh = e.shiftKey; }
   $('#status').firstChild.textContent = `X ${Math.round(pos[0])}　Y ${Math.round(pos[1])}`;
   if (touches.has(e.pointerId)) { touches.set(e.pointerId, p); if (gest) { moveGest(); return; } }
   if (!act || act.id !== e.pointerId || !act.move) return;
@@ -733,7 +737,7 @@ function paint(d, e) {
 
 /* 預覽用：在暫存層套用操作後疊在圖層上 */
 let pvc = null;
-function preview(ops) {
+function preview(ops, box) { // box：只重畫這個範圍
   const l = layerOf(ops[0].l);
   if (!pvc || pvc.width !== doc.w || pvc.height !== doc.h) pvc = mk(doc.w, doc.h);
   pvc.ctx.clearRect(0, 0, doc.w, doc.h);
@@ -741,7 +745,7 @@ function preview(ops) {
   if (whole) pvc.ctx.drawImage(l.cv, 0, 0);
   for (const op of ops) { const o = { ...op }; delete o.al; doc.apply({ cv: pvc }, o); }
   doc.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
-  doc.touch();
+  doc.touch(box);
 }
 const noPreview = () => { doc.over = null; doc.touch(); };
 
@@ -912,6 +916,92 @@ function panelTool(d, split) {
   };
 }
 
+/* 折線、連續曲線、折線選取：一點一點放節點。點第一點閉合，再點一次最後一點完成，拖曳節點可以調整 */
+let PL = null;
+function lineOp(poly, shut) { // 圖形線條：有起筆、收筆時，兩端依距離變細
+  const f = S.opt.fig, n = shut ? [0, 0] : [f.ti || 0, f.to || 0];
+  let q = poly.map(p => [p[0], p[1], 1]);
+  if (n[0] || n[1]) {
+    const at = [0];
+    for (let i = 1; i < poly.length; i++) at.push(at[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]));
+    const L = at[at.length - 1], k = Math.min(1, L / (n[0] + n[1] || 1)), a = n[0] * k, b = n[1] * k, w = d => Math.max(.02, Math.min(a ? d / a : 1, b ? (L - d) / b : 1, 1));
+    q = [[...poly[0], w(0)]];
+    for (let i = 1; i < poly.length; i++) { const d = at[i] - at[i - 1], m = Math.max(1, Math.ceil(d / 4)); for (let j = 1; j <= m; j++) q.push([poly[i - 1][0] + (poly[i][0] - poly[i - 1][0]) * j / m, poly[i - 1][1] + (poly[i][1] - poly[i - 1][1]) * j / m, w(at[i - 1] + d * j / m)]); }
+  }
+  return mkOp('b', { b: slimBrush({ k: 'pen', sz: f.sz, ps: n[0] || n[1] ? 1 : 0 }), c: color(), a: f.a, sh: 1, p: enc(q.flatMap(q4), 3), ...sym() });
+}
+function curvePts(P, shut) { // 通過每個節點的平滑曲線（向心 Catmull-Rom）；c 為轉角，曲線在那裡折斷
+  const n = P.length, out = [[P[0][0], P[0][1]]], at = i => shut ? P[(i + n) % n] : P[i];
+  if (n < 3) return P.map(p => [p[0], p[1]]);
+  for (let i = 0; i < (shut ? n : n - 1); i++) {
+    const b = at(i), c = at(i + 1), a = (!b.c && at(i - 1)) || [b[0] * 2 - c[0], b[1] * 2 - c[1]], d = (!c.c && at(i + 2)) || [c[0] * 2 - b[0], c[1] * 2 - b[1]];
+    const g = (p, q) => Math.max(1e-3, Math.sqrt(Math.hypot(q[0] - p[0], q[1] - p[1]))), t1 = g(a, b), t2 = t1 + g(b, c), t3 = t2 + g(c, d), m = clamp(Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / 4), 2, 200);
+    for (let j = 1; j <= m; j++) {
+      const t = t1 + (t2 - t1) * j / m, mix = (p, q, s, e) => [(p[0] * (e - t) + q[0] * (t - s)) / (e - s), (p[1] * (e - t) + q[1] * (t - s)) / (e - s)];
+      const A = mix(a, b, 0, t1), B = mix(b, c, t1, t2), C = mix(c, d, t2, t3);
+      out.push(mix(mix(A, B, 0, t2), mix(B, C, t1, t3), t1, t2));
+    }
+  }
+  return out;
+}
+const plPath = (P, shut) => PL.k === 2 ? curvePts(P, shut) : shut ? closed(P) : P;
+function plOps(P, shut) {
+  const g = plPath(P, shut), fm = S.opt.fm, o = [];
+  if (fm && P.length > 2) o.push(mkOp('f', { c: fm === 2 ? other() : color(), a: S.opt.fig.a, f: [encPoly(closed(g))] }));
+  if (fm !== 1 || !o.length) o.push(lineOp(g, shut));
+  return o;
+}
+function plAt(s, r) { // 螢幕上碰到的節點，後面的優先；第一點和最後一點比中間的優先
+  let hit = -1, best = r;
+  PL.p.forEach((p, i) => { const q = toScreen(...p), d = Math.hypot(q[0] - s[0], q[1] - s[1]) - (i === 0 || i === PL.p.length - 1 ? 2 : 0); if (d <= best) { best = d; hit = i; } });
+  return hit;
+}
+const plFix = (p, prev, sh) => { if (!prev) return p; if (sh) return ortho(prev, p); const s = !PL.sel && PL.k === 1 && snapper(...prev); return s ? s(...p) : p; };
+function plDraw() {
+  const P = PL.p.slice();
+  PL.dirty = false; ovDirty = true;
+  if (!act && hover && pos && !space && (S.tool === 'sel' || S.tool === 'fig') && P.length) { const i = plAt(hover, 9); if (i < 0) P.push(plFix(pos, P[P.length - 1], PL.sh)); PL.near = i; } else PL.near = -1;
+  const shut = PL.near === 0 && P.length > 2;
+  if (PL.sel) { lasso = shut || P.length < 2 ? closed(P) : P; return; }
+  if (P.length < 2) { if (PL.box) { noPreview(); PL.box = null; } return; }
+  const b = new Rect(), r = S.opt.fig.sz / 2 + 3;
+  plLay(() => { const o = plOps(P, shut); for (const p of plPath(P, shut)) b.add(p[0], p[1], r); const box = sym().y ? Rect.full(doc.w, doc.h) : b; preview(o, new Rect().join(box).join(PL.box)); PL.box = box; });
+}
+function plLay(f) { const l = S.lay, m = S.mk; S.lay = PL.lay; S.mk = PL.mk; try { return f(); } finally { S.lay = l; S.mk = m; } }
+function plDots(c) {
+  PL.p.forEach((p, i) => { const q = toScreen(...p), on = i === PL.near; c.beginPath(); if (PL.k === 2 && !p.c) c.arc(q[0], q[1], on ? 7 : 4.5, 0, 7); else { const r = on ? 6.500 : 4; c.rect(q[0] - r, q[1] - r, r * 2, r * 2); } c.fillStyle = i === 0 && PL.p.length > 2 ? '#9dbb6a' : on ? '#cfe0ff' : '#fff'; c.fill(); c.strokeStyle = '#5b8fe0'; c.lineWidth = 1.5; c.stroke(); });
+}
+function plOff() { if (!PL) return; const had = PL.box; PL = null; lasso = null; $('#tbar').hidden = true; if (had) noPreview(); ovDirty = true; }
+function plBack() { if (!PL || act) return; PL.p.pop(); if (!PL.p.length) plOff(); else PL.dirty = true; }
+function plEnd(shut) {
+  if (!PL) return;
+  const Q = PL, P = PL.p, ok = P.length > (PL.sel ? 2 : 1);
+  act = null;
+  if (!ok) { plOff(); return; }
+  if (Q.sel) { plOff(); combine([encPoly(closed(P))], Q.mode); return; }
+  plLay(() => { const l = can(); if (!l) { plOff(); return; } const o = plOps(P, shut && P.length > 2), st = []; plOff(); o.forEach(q => commit(q, st)); pushUndo(st); histColor(color()); });
+}
+function plTool(d, e, mode) {
+  const sel = S.tool === 'sel', s = ptr(e), r = e.pointerType === 'touch' ? 18 : 9;
+  if (!PL) {
+    if (!sel && !can()) return null;
+    PL = { k: cur().pl, t: S.tool, sub: S.sub[S.tool] || 0, sel, mode, p: [], lay: S.lay, mk: S.mk, near: -1, box: null };
+    $('#tbar').hidden = false;
+    $('#tbar').replaceChildren(h('button.pri', { onclick: () => plEnd(false) }, '完成'), sel ? '' : h('button', { onclick: () => plEnd(true) }, '閉合'), h('button', { onclick: plBack }, '刪除上一點'), h('button', { onclick: plOff }, '取消'));
+  }
+  const P = PL.p, i = P.length ? plAt(s, r) : -1, n = P.length, me = PL;
+  if (i >= 0) { // 碰到已有的節點：拖曳＝移動；點一下＝閉合、完成或切換轉角
+    const old = P[i], off = [old[0] - d[0], old[1] - d[1]];
+    let mv = false;
+    return {
+      move: (p, _, q) => { if (!mv && Math.hypot(q[0] - s[0], q[1] - s[1]) < 5) return; mv = true; const v = [p[0] + off[0], p[1] + off[1]]; if (old.c) v.c = 1; P[i] = v; me.dirty = true; },
+      end: () => { me.dirty = true; if (mv || PL !== me) return; if (!i && n > 2) plEnd(true); else if (i === n - 1) { if (n > (sel ? 2 : 1)) plEnd(false); } else if (me.k === 2) { const v = [old[0], old[1]]; if (!old.c) v.c = 1; P[i] = v; } },
+      cancel: () => { if (PL === me) { P[i] = old; me.dirty = true; } }
+    };
+  }
+  P.push(plFix(d, P[n - 1], n && e.shiftKey));
+  return { move: (p, v) => { P[n] = plFix(p, P[n - 1], n && v.shiftKey); me.dirty = true; }, end: () => { me.dirty = true; }, cancel: () => { if (PL !== me) return; P.length = n; if (n) me.dirty = true; else plOff(); } };
+}
 const HAND = {
   zoom: (d, e, p) => { const inv = !!S.sub.zoom !== e.altKey; let q = p, mv = 0; return { move: (_, __, s) => { mv += Math.abs(s[0] - q[0]); zoomAt(Math.exp((s[0] - q[0]) * .008), ...p); q = s; }, end: () => { if (mv < 4) zoomAt(inv ? 1 / 1.4 : 1.4, ...p); } }; },
   hand: (d, e, p) => S.sub.hand ? spin(p) : pan(p),
@@ -919,6 +1009,7 @@ const HAND = {
   move: (d, e, p) => S.opt.auto ? grabLayer(d, p) : moveLayer(d),
   sel: (d, e) => {
     const i = S.sub.sel || 0, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
+    if (cur().pl) return plTool(d, e, mode);
     if (cur().pen) return selPen(d, e, (cur().pen === 2) !== e.altKey);
     if (i === 2) return lassoTool(d, p => combine([encPoly(p)], mode));
     let q = d;
@@ -968,7 +1059,8 @@ const HAND = {
     const off = () => { lasso = null; noPreview(); };
     return { move: (p, e) => { q = e.shiftKey ? ortho(d, p) : p; lasso = [d, q]; preview([make(q)]); }, end: () => { off(); if (Math.hypot(q[0] - d[0], q[1] - d[1]) > 1) commit(make(q)); }, cancel: off };
   },
-  fig: d => {
+  fig: (d, ev) => {
+    if (cur().pl) return plTool(d, ev);
     if (S.sub.fig > 6) return (S.sub.fig === 7 ? balloonTool : tailTool)(d);
     if (S.sub.fig > 4) return panelTool(d, S.sub.fig === 6);
     if (!can()) return null;
@@ -977,6 +1069,7 @@ const HAND = {
       const poly = i ? boxPoly(d, q, i === 2) : [d, q], o = [];
       if (i && S.opt.fm) o.push(mkOp('f', { c: S.opt.fm === 2 ? other() : color(), a: pen.a, f: [encPoly(poly)] }));
       if (!i || S.opt.fm !== 1) o.push(mkOp('b', { b: slimBrush({ k: 'pen', sz: pen.sz, ps: 0 }), c: color(), a: pen.a, sh: 1, p: enc(poly.flatMap(p => q4([p[0], p[1], 1])), 3), ...sym() }));
+      if (!i && (pen.ti || pen.to)) return [lineOp(poly, false)];
       return o;
     };
     let q = d;
@@ -1238,6 +1331,7 @@ function xfTargets() { // 要一起變形的圖層與蒙版
   return doc.loading || lockedIn(ls) ? null : ls.flatMap(l => [l.m.fo ? null : l, l.mask]).filter(Boolean);
 }
 function startTransform(box) {
+  if (PL) plEnd(false);
   if (T) return false;
   const ls = xfTargets();
   if (!ls) return false;
