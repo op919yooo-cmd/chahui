@@ -474,7 +474,7 @@ new ResizeObserver(() => {
 }).observe(view);
 
 /* ---------- 疊加層：游標、選取範圍、尺規、變形框 ---------- */
-let fxMove = null, fxPin = null, hover = null, lasso = null, tail = null, selInk = null;
+let fxMove = null, fxPin = null, hover = null, lasso = null, selInk = null;
 const penKey = () => S.tool === 'sel' && cur().pen ? 'spz' : S.tool === 'fill' && cur().rf === 'gap' ? 'gsz' : ''; // 不是筆刷、但有筆尖大小的工具
 const tipSize = () => act && act.er ? TOOL.erase.subs[S.sub.erase || 0].b.sz : isBrush(S.tool) ? cur().b.sz : penKey() ? S.opt[penKey()] : 0; // 游標圓圈的大小
 function drawGrid(c) { // 太密時先省略細線，再把粗線隔幾條畫一條
@@ -514,7 +514,6 @@ function drawOver(now) {
   if (S.sel) { inDoc(); const p = selPath(S.sel); ants(() => c.stroke(p), -(now / 60 % 10) / S.v.z); }
   if (lasso && lasso.length > 1) { inDoc(); c.beginPath(); lasso.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); ants(() => c.stroke(), 0); }
   if (selInk) { inDoc(); c.globalAlpha = .45; c.drawImage(selInk, 0, 0); c.globalAlpha = 1; }
-  if (tail) { inDoc(); tail(); }
   inView();
   if (hover && pos && !T && gridTool()) { const q = toScreen(...gridPt(pos)); c.beginPath(); c.rect(q[0] - 3.5, q[1] - 3.5, 7, 7); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke(); c.strokeStyle = '#3d7ff0'; c.lineWidth = 1.5; c.stroke(); } // 會吸到的格點
   if (PL) plDots(c);
@@ -794,15 +793,8 @@ function paint(d, e) {
     if (arc) { const q = snap(c[0], c[1]); c[0] = q[0]; c[1] = q[1]; } // 同心圓：平滑後再貼回圓弧
   };
   add(c); flush(true);
-  if (s.b.k === 'pen' && op.c && !s.b.er && s.a > .95 && !op.y && !op.sf && l.id === S.lay && !l.m.tn) tail = () => { // 尚未定稿的尾段，直接接到筆尖
-    const w = p => Math.max(.35, s.b.sz * (1 - s.b.ps + s.b.ps * p)) * (s.b.ti ? clamp(st.len / s.b.ti, 0, 1) : 1), x = ov;
-    x.save();
-    if (op.s) x.clip(selPath(op.s), 'evenodd');
-    x.strokeStyle = l.m.lc ? tintHex(op.c, l.m.lc) : op.c; x.lineCap = x.lineJoin = 'round'; x.lineWidth = w((st.l[2] + raw[2]) / 2);
-    x.beginPath(); x.moveTo(st.m[0], st.m[1]); x.quadraticCurveTo(st.l[0], st.l[1], raw[0], raw[1]); x.stroke();
-    x.restore();
-  };
-  const close = keep => { done = true; tail = null; ovDirty = true; const rest = st.flush(); doc.active.delete(a); if (keep) { if (!rest.empty) doc.touch(rest); } else { if (!st.all.empty) doc.touch(st.all); st.free(); } };
+  st.tip = raw; // 尾段直接接到筆尖
+  const close = keep => { done = true; ovDirty = true; const rest = st.flush().join(st.settle()); doc.active.delete(a); if (keep) { if (!rest.empty) doc.touch(rest); } else { if (!st.all.empty) doc.touch(st.all); if (!rest.empty) doc.touch(rest); st.free(); } };
   const finish = () => {
     if (done) return;
     if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
@@ -831,7 +823,7 @@ function paint(d, e) {
       last = ev.timeStamp;
       const to = raw;
       for (let i = 1; i <= m; i++) { raw = to.map((v, j) => from[j] + (v - from[j]) * i / m); smooth(tau ? 1 - Math.exp(-dt / m / tau) : 1); } // 回報率低時補中間點
-      raw = raw0 = to;
+      st.tip = raw = raw0 = to;
       const n = pts.length;
       if (Math.hypot(c[0] - pts[n - 3] / 4, c[1] - pts[n - 2] / 4) > Math.max(.5, .8 / S.v.z)) add(c);
       flush();

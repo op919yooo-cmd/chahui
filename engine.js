@@ -13,9 +13,10 @@ function mk(w, h) {
   c.ctx = c.getContext('2d', { willReadFrequently: true });
   return c;
 }
-function rng(a) {
+function rng(s) { return rngOf({ a: s }); }
+function rngOf(R) { // R.a 是目前的狀態，可以先記下來再還原
   return () => {
-    a = a + 0x6D2B79F5 | 0;
+    const a = R.a = R.a + 0x6D2B79F5 | 0;
     let t = Math.imul(a ^ a >>> 15, 1 | a);
     t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
@@ -308,7 +309,8 @@ function softKeep(ctx, m, r, out) { // 只留下範圍內（out：範圍外）�
   ctx.restore();
 }
 function softMix(ctx, src, m, r, T) { // 範圍內換成 src，邊緣漸漸過渡；T：暫存畫布
-  T.ctx.clearRect(r.x, r.y, r.w, r.h); blit(T.ctx, src, r); softKeep(T.ctx, m, r);
+  if (src.put) src.put(T.ctx, r); else { T.ctx.clearRect(r.x, r.y, r.w, r.h); blit(T.ctx, src, r); }
+  softKeep(T.ctx, m, r);
   softKeep(ctx, m, r, true);
   ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter'; blit(ctx, T, r); ctx.restore();
 }
@@ -483,15 +485,18 @@ class Stroke {
     this.c = isColor(op.c) ? op.c : '#000000';
     this.rgb = hex2rgb(this.c);
     this.hsv = rgb2hsv(...this.rgb);
-    this.rnd = rng(hash(typeof op.sd === 'string' ? op.sd : op.i)); // sd：修改過的線條沿用原本的亂數
+    this.rnd = rngOf(this.R = { a: hash(typeof op.sd === 'string' ? op.sd : op.i) }); // sd：修改過的線條沿用原本的亂數
     this.mats = b.k === 'blur' || b.k === 'smudge' || b.k === 'liq' ? null : symMats(op.y);
     this.vr = op.vr ? [op.vr[0] / 4, op.vr[1] / 4] : null; // 只畫出這段長度（向量橡皮擦擦過的線）
     this.n = 0; this.len = 0; this.gap = 0; this.total = 0; this.ang = 0;
     this.dirty = new Rect(); this.all = new Rect();
     this.car = null;
-    const x = this.W.ctx;
+    if (this.direct) this.W.ctx.drawImage(src, 0, 0);
+    this.prep(this.W.ctx);
+  }
+  prep(x) { // 畫筆劃用的畫布設定
+    const b = this.b, op = this.op;
     if (this.direct) {
-      x.drawImage(src, 0, 0);
       x.save();
       if (b.k === 'liq') return;
       if (op.s && !op.sf) x.clip(selPath(op.s), 'evenodd');
@@ -501,6 +506,29 @@ class Stroke {
       x.lineCap = x.lineJoin = 'round';
       x.strokeStyle = x.fillStyle = this.c;
     }
+  }
+  /* 尚未定稿的尾段：直接接到筆尖。只把筆尖附近（K）複製到 doc.V 再畫上去，W 與各種狀態都不受影響 */
+  peek(d) { // d：W 剛畫好的範圍。傳回尾段讓畫面多出的更新範圍
+    const p = this.tip, out = new Rect(), b = this.b;
+    if (d.empty && p === this.tip0) return out;
+    this.tip0 = p;
+    out.join(this.near);
+    if (this.n > 1 && Math.hypot(p[0] - this.q[0], p[1] - this.q[1]) < b.sz * .08) { this.near = this.K = null; return out; } // 粗筆刷落後一點點看不出來，不必多畫
+    const { W, f, m, l, q, n, len, gap, ang, begun, car, pv, total, dirty } = this, a = this.R.a, K = this.near = new Rect(), e = b.k === 'stamp' || b.k === 'mix' ? b.sz * (.8 + b.sc) + 4 : b.sz / 2 + 4;
+    for (const c of [m, l, p, q]) for (const t of this.mats || [[1, 0, 0, 1, 0, 0]]) K.add(t[0] * c[0] + t[2] * c[1] + t[4], t[1] * c[0] + t[3] * c[1] + t[5], e);
+    const V = this.doc.V || (this.doc.V = mk(W.width, W.height)), x = V.ctx, r = this.K = K.int(W.width, W.height);
+    x.clearRect(r.x, r.y, r.w, r.h); blit(x, W, r); this.prep(x);
+    this.W = V; this.dirty = new Rect();
+    if (n > 1 || Math.hypot(p[0] - l[0], p[1] - l[1]) > .25) { this.add(...p); this.end(); } else if (!b.ti) this.end();
+    Object.assign(this, { W, f, m, l, q, n, len, gap, ang, begun, car, pv, total, dirty }); this.R.a = a;
+    x.restore();
+    return out.join(K);
+  }
+  settle() { const r = this.near || new Rect(); this.tip = this.near = this.K = null; return r; } // 收筆：丟掉尾段，傳回它蓋到的範圍
+  put(ctx, r) { // 目前畫好的樣子，含尾段
+    const k = this.K && meet(r, this.K);
+    ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r);
+    if (k) { ctx.clearRect(k.x, k.y, k.w, k.h); blit(ctx, this.doc.V, k); }
   }
   mark(x, y, r) {
     const ms = this.mats;
@@ -701,12 +729,11 @@ class Stroke {
   drawTo(ctx, r) {
     if (r.w <= 0 || r.h <= 0) return;
     const b = this.b, op = this.op, m = op.s && op.sf ? softMask(op.s, op.sf, this.W.width, this.W.height) : null;
-    if (this.direct) { if (m) softMix(ctx, this.W, m, r, this.doc.T); else { ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r); } return; }
+    if (this.direct) { if (m) softMix(ctx, this, m, r, this.doc.T); else this.put(ctx, r); return; }
     let src = this.W;
-    if (b.tx || b.we || m) {
+    if (b.tx || b.we || m || (this.K && meet(r, this.K))) {
       const T = this.doc.T, t = T.ctx;
-      t.clearRect(r.x, r.y, r.w, r.h);
-      blit(t, src, r);
+      this.put(t, r);
       if (b.we) {
         const im = t.getImageData(r.x, r.y, r.w, r.h), d = im.data, lut = this.lut || (this.lut = Uint8Array.from({ length: 256 }, (_, i) => {
           const a = i / 255, w = a < .3 ? a / .3 : 1 - b.we * .62 * Math.min(1, (a - .3) / .35);
@@ -1700,7 +1727,7 @@ class Doc {
     return n;
   }
   render() {
-    for (const a of this.active) this.dirty.join(a.s.flush());
+    for (const a of this.active) { const d = a.s.flush(); this.dirty.join(d); if (a.s.tip && a.s.b.k !== 'liq') this.dirty.join(a.s.peek(d)); }
     if (this.dirty.empty) return false;
     const T = this.tree(), rim = id => (T.get(id) || []).reduce((n, l) => l.m.v === 0 ? n : Math.max(n, (l.m.ef ? l.m.ef[0] + 1 : 0) + (l.m.fo ? rim(l.id) : 0)), 0), c = this.comp.ctx;
     let r = this.dirty.int(this.w, this.h);
