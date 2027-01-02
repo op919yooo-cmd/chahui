@@ -1191,7 +1191,7 @@ function unhold(now) { // 換回原本的做法。now：馬上要讀 comp
 function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
   unhold();
   if (gpu && gpu.d !== doc) gpu = null;
-  const ok = ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc);
+  const ok = !ops.every(plainFill) && ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc);
   if (gpu) { if (ok) return gpu; noPreview(); return null; }
   if (!ok) return null;
   let n = 0;
@@ -1199,6 +1199,28 @@ function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
   return n < doc.w * doc.h * .3 ? null : gpu = new Gpu(doc);
 }
 /* 圖形、漸層、對話框等拖曳時的預覽。只清除上一次畫到的地方、只更新有變的格子 */
+/* 填滿的圖形拖曳時，中間和外面都沒有變。記下邊緣經過的細格，和其餘每格在裡面還是外面，前後比對就知道哪些要更新 */
+const plainFill = o => o.k === 'f' && !o.sf && okSel(o.f) && o.f.length <= 4;
+function fillMap(op) {
+  const C = new Cells(doc.w, doc.h, FZ), { n, m } = C, Z = 1 << FZ, inn = new Uint8Array(n * m), X = Array.from({ length: m }, () => []), { f, i, t, _p, ...k } = op;
+  for (const s of f) {
+    const a = dec(s, 2);
+    for (let j = 0; j + 1 < a.length; j += 2) { // 填色時每個輪廓都會自動接回起點
+      const q = j + 3 < a.length ? j + 2 : 0, x0 = a[j] / 2, y0 = a[j + 1] / 2, x1 = a[q] / 2, y1 = a[q + 1] / 2, c = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / Z));
+      for (let u = 0; u < c; u++) { const ax = x0 + (x1 - x0) * u / c, ay = y0 + (y1 - y0) * u / c, bx = x0 + (x1 - x0) * (u + 1) / c, by = y0 + (y1 - y0) * (u + 1) / c; C.box(Math.min(ax, bx) - 1, Math.min(ay, by) - 1, Math.max(ax, bx) + 1, Math.max(ay, by) + 1); }
+      for (let r = Math.max(0, Math.floor(Math.min(y0, y1) / Z)); r < m && r * Z < Math.max(y0, y1); r++) { const y = r * Z + Z / 2; if (y0 <= y !== y1 <= y) X[r].push(x0 + (x1 - x0) * (y - y0) / (y1 - y0)); }
+    }
+  }
+  X.forEach((v, r) => { v.sort((a, b) => a - b); for (let c = 0, j = 0; c < n; c++) { while (j < v.length && v[j] <= c * Z + Z / 2) j++; inn[r * n + c] = j & 1; } });
+  return { C, inn, key: JSON.stringify(k) };
+}
+function fillDiff(a, b) { // 兩次之間有變的細格；其他設定不同時傳回 null
+  if (!a || !b || a.key !== b.key) return null;
+  const D = new Cells(doc.w, doc.h, FZ);
+  for (let i = 0; i < D.f.length; i++) if (a.C.f[i] || b.C.f[i] || a.inn[i] !== b.inn[i]) D.f[i] = 1;
+  D.on = true;
+  return D;
+}
 const touchAt = a => a.fine ? doc.touchFine(a.fine, a) : doc.touch(a);
 function preview(ops) {
   const g = gpuFor(ops);
@@ -1213,12 +1235,16 @@ function preview(ops) {
     const o = { ...op, ...(op.k === 'b' ? { _fine: 1 } : {}) }; delete o.al;
     const a = doc.apply({ cv: pvc }, o) || Rect.full(doc.w, doc.h);
     if (a.empty) continue;
+    if (plainFill(op)) a.map = fillMap(op);
     st.at.push(a); st.rs.push(...(a.cells ? a.cells.runs(a.int(doc.w, doc.h)) : [a.int(doc.w, doc.h)]));
   }
   pvc.st = st;
   doc.over = st.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
-  if (on && same && was.l === l) was.at.forEach(touchAt); else if (old) doc.touch();
-  st.at.forEach(touchAt);
+  if (on && same && was.l === l) {
+    const ds = was.at.length === st.at.length ? st.at.map((a, i) => fillDiff(was.at[i].map, a.map)) : [];
+    was.at.forEach((a, i) => { if (!ds[i]) touchAt(a); });
+    st.at.forEach((a, i) => { if (ds[i]) doc.touchFine(ds[i], new Rect().join(a).join(was.at[i])); else touchAt(a); });
+  } else { if (old) doc.touch(); st.at.forEach(touchAt); }
 }
 const noPreview = () => {
   unhold();
