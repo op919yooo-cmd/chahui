@@ -1164,7 +1164,7 @@ class Gpu {
     const { a } = P.l.m, b = gco(P.l.m.b), c = P.mix ? G('mix').ctx : x;
     if (P.mix) c.clearRect(0, 0, d.w, d.h);
     if (this.hold === 'a') { if (G('cut')) put(G('cut'), a, b); }
-    else if (this.hold === 'xf') { if (G('base')) c.drawImage(G('base'), 0, 0); c.drawImage(G('cut'), T.tx, T.ty); }
+    else if (this.hold === 'xf') { if (G('base')) c.drawImage(G('base'), 0, 0); c.setTransform(...tmat()); c.drawImage(G('cut'), 0, 0); c.setTransform(1, 0, 0, 1, 0, 0); }
     else { if (G('cut')) c.drawImage(G('cut'), 0, 0); if (this.cpu) c.drawImage(this.ink, 0, 0); else for (const op of this.ops) d.apply({ cv: { ctx: c } }, op); }
     if (P.mix) put(G('mix'), a, b);
     P.up.forEach((g, i) => g.l ? put(G('up' + i), g.l.m.a, gco(g.l.m.b)) : put(G('up' + i)));
@@ -1220,8 +1220,8 @@ class Gpu {
     return this.on(() => {
       if (this.lean) { if (!this.drawLean()) return false; this.at = d.vers; return true; }
       if (!this.sync()) return false;
-      const m = this.m, { tx, ty } = T || {};
-      const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, tx, ty); c.restore(); } });
+      const m = this.m, at = T && tmat();
+      const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...at); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, 0, 0); c.restore(); } });
       this.ready = true; this.at = d.vers; m.focus = S.lay;
       m.over = this.hold === 'xf' ? { ...move(d.over), also: d.over.also.map(move) } : null;
       this.put();
@@ -1240,8 +1240,9 @@ let gpu = null, fadeAt = -1e9; // fadeAt：上次調不透明度的時間
 function holding(now) { // 這一幀要不要由顯示卡顯示
   if (gpu && gpu.d !== doc) gpu = null;
   if (gpu && !gpu.hold) return false;
+  if (gpu && gpu.last && !T && doc.busy && !doc.active.size && gpu.ready && gpu.at === doc.vers) return true; // 按了確定、還在算：什麼都沒變就留著這張，不必先由 CPU 重畫一次預覽
   const big = (w, H) => w * H >= doc.w * doc.h * .3, l = layerOf(S.lay); // 範圍小的，原本的做法就夠快
-  const kind = T ? doc.over && doc.over.also && !T.q && !T.g && T.sx === 1 && T.sy === 1 && !T.r && Number.isInteger(T.tx) && Number.isInteger(T.ty) && big(T.b.w, T.b.h) ? 'xf' : '' // 只有平移。縮放和旋轉要重新取樣，照舊由 CPU 畫
+  const kind = T ? doc.over && doc.over.also && !T.q && !T.g && big(T.b.w, T.b.h) ? 'xf' : '' // 移動、縮放、旋轉。自由變形和網格變形照舊由 CPU 畫
     : now - fadeAt < 250 && l && (l.m.fo || (!l.box.empty && big(l.box.c - l.box.a, l.box.d - l.box.b))) ? 'a' : '';
   const id = kind === 'xf' ? doc.over.l : S.lay;
   if (!kind || (gpu && (gpu.hold !== kind || (gpu.lean && gpu.id !== id) || gpu.lean !== Gpu.size(doc, kind === 'xf') > Gpu.max)) || !Gpu.can(doc, kind === 'xf', id)) { unhold(); return false; }
@@ -2474,6 +2475,7 @@ function endTransform(ok) {
   const op = mkOp('xf', { m }), st = [], hold = [old, ...old.also].map(o => { const cut = o.cut || layerOf(o.l).cv; return { l: o.l, draw: (c, r) => { if (o.base) blit(c, o.base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...m); c.drawImage(cut, 0, 0); c.restore(); } }; }); // 算好之前先留著預覽
   ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, _show: hold.find(h => h.l === l) }, st));
   if (!ids.every(l => { const w = layerOf(l).wait; return w && w.show; })) doc.touch(); // 都留著預覽：畫面沒有變，不必重畫
+  else if (gpu && gpu.hold === 'xf') gpu.last = true;
   movePanels(ids, p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]], st);
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
