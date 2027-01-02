@@ -1085,6 +1085,27 @@ async function bands(r, f, ok) {
 }
 const wake = c => { c.ctx.clearRect(0, 0, 1, 1); settled(c); };
 const fresh = async (w, h) => { await breathe(); const c = mk(w, h); wake(c); await breathe(); return c; }; // 新的大畫布第一次使用要配置記憶體，單獨佔一段
+/* 整張畫布變形後，四條斜邊經過的小格子（RIM 見方）。斜邊的平滑從最上面一路算下來，分段畫會差一點，所以這些格子要一次畫完 */
+const RIM = 32;
+function rimCells(m, W, H) {
+  const nx = Math.ceil(W / RIM), ny = Math.ceil(H / RIM), on = new Uint8Array(nx * ny), P = [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+  on[0] = on[nx * ny - 1] = 1; // 剪裁範圍的外框要和整張畫布一樣大，斜邊才會從同一個地方算起
+  for (let i = 0; i < 4; i++) {
+    const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % 4], lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+    for (let j = Math.max(0, Math.floor((lo - 6) / RIM)); j < ny && j * RIM <= hi + 6; j++) { // 每一排格子：斜邊在這幾列裡的左右範圍
+      const a = clamp(j * RIM - 6, lo, hi), b = clamp((j + 1) * RIM + 6, lo, hi), at = y => hi - lo < 1e-9 ? null : x0 + (y - y0) * (x1 - x0) / (y1 - y0), u = at(a) ?? x0, v = at(b) ?? x1;
+      for (let k = Math.max(0, Math.floor((Math.min(u, v) - 6) / RIM)); k < nx && k * RIM <= Math.max(u, v) + 6; k++) on[j * nx + k] = 1;
+    }
+  }
+  return { clip(c, b, inside) { // 剪裁到 b 裡面、屬於（inside）或不屬於這些格子的地方
+    c.beginPath();
+    for (let j = Math.floor(b.y / RIM); j < ny && j * RIM < b.y + b.h; j++) {
+      const y = Math.max(b.y, j * RIM), h = Math.min(b.y + b.h, (j + 1) * RIM) - y;
+      for (let k = 0; k < nx;) { const v = on[j * nx + k]; let e = k + 1; while (e < nx && on[j * nx + e] === v) e++; if (!!v === inside) c.rect(k * RIM, y, Math.min(W, e * RIM) - k * RIM, h); k = e; }
+    }
+    c.clip();
+  } };
+}
 /* 直向切成 512 列一塊的畫布。一次配置一大片記憶體會卡住，切開就能分段做 */
 class Tiles {
   constructor(w, h) { this.width = w; this.height = h; this.t = []; for (let y = 0; y < h; y += 512) this.t.push(null); }
@@ -1564,11 +1585,13 @@ class Doc {
     if (op.k !== 'xf' || (op.s && op.sf) || l.box.empty || this.w * this.h < Doc.xfMin || !Array.isArray(op.m)) return false;
     const [a, b, c, d, x, y] = op.m;
     if (a === 1 && !b && !c && d === 1 && Number.isInteger(x) && Number.isInteger(y)) return false;
-    // 內容碰到畫布邊緣時，變形後的邊緣線被分段切到會差一點：只有四邊空白才分段
-    const W = this.w, H = this.h, s = Math.min(Math.hypot(a, b), Math.hypot(c, d), Math.abs(a * d - b * c) / Math.max(Math.hypot(a, b), Math.hypot(c, d))), n = Math.ceil(4 + 4 / s);
-    if (!(s > 0) || n * 2 >= Math.min(W, H)) return false;
-    if (op.s) { const r = selRect(op.s, 0, W, H); if (r && r.x >= n && r.y >= n && r.x + r.w <= W - n && r.y + r.h <= H - n) return true; }
-    const blank = (x, y, w, h) => { const d = new Uint32Array(l.cv.ctx.getImageData(x, y, w, h).data.buffer); for (let i = 0; i < d.length; i++) if (d[i] >>> 24) return false; return true; };
+    return Math.abs(a * d - b * c) > 1e-6;
+  }
+  blankRim(cv, s, n) { // 變形的內容四邊都空白嗎。s：選取範圍
+    const W = this.w, H = this.h;
+    if (!(n * 2 < Math.min(W, H))) return false;
+    if (s) { const r = selRect(s, 0, W, H); if (r && r.x >= n && r.y >= n && r.x + r.w <= W - n && r.y + r.h <= H - n) return true; }
+    const blank = (x, y, w, h) => { const d = new Uint32Array(cv.ctx.getImageData(x, y, w, h).data.buffer); for (let i = 0; i < d.length; i++) if (d[i] >>> 24) return false; return true; };
     return blank(0, 0, W, n) && blank(0, H - n, W, n) && blank(0, 0, n, H) && blank(W - n, 0, n, H);
   }
   place(op, live, now) { // now：濾鏡不排到背景，馬上算
@@ -1741,8 +1764,14 @@ class Doc {
         c.save(); c.globalCompositeOperation = 'destination-out'; c.fill(s, 'evenodd'); c.restore(); settled(N);
         await breathe(); if (!ok()) return null;
       }
-      const r = q.int(W, H), draw = b => { c.save(); c.beginPath(); c.rect(b.x, b.y, b.w, b.h); c.clip(); c.imageSmoothingQuality = 'high'; c.setTransform(...m); c.drawImage(t || l.cv, 0, 0); c.restore(); settled(N); };
-      if (r.w > 0 && r.h > 0 && !await bands({ x: 0, y: r.y, w: W, h: r.h }, draw, ok)) return null;
+      // 沒有轉斜就可以直接分段；轉斜的話，內容碰到邊緣時四條斜邊要另外一次畫完
+      const len = [Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])], sm = Math.min(...len, Math.abs(m[0] * m[3] - m[1] * m[2]) / Math.max(...len));
+      const rim = (!m[1] && !m[2]) || (!m[0] && !m[3]) || this.blankRim(l.cv, op.s, Math.ceil(4 + 4 / sm)) ? null : rimCells(m, W, H);
+      const r = q.int(W, H), draw = (b, edge) => { c.save(); if (rim) rim.clip(c, b, !!edge); else { c.beginPath(); c.rect(b.x, b.y, b.w, b.h); c.clip(); } c.imageSmoothingQuality = 'high'; c.setTransform(...m); c.drawImage(t || l.cv, 0, 0); c.restore(); settled(N); };
+      if (r.w > 0 && r.h > 0) {
+        if (!await bands({ x: 0, y: r.y, w: W, h: r.h }, b => draw(b), ok)) return null;
+        if (rim) { await breathe(); if (!ok()) return null; draw({ x: 0, y: 0, w: W, h: H }, true); }
+      }
     } finally { if (t) this.release(t); }
     const k = new Rect().join(l.box).join(q).int(W, H), K = new Tiles(k.w, k.h); // 復原用的快照
     if (!await bands(k, b => K.each({ y: b.y - k.y, h: b.h }, (t, a, n, o) => { t.ctx.drawImage(N, k.x, k.y + a, k.w, n, 0, a - o, k.w, n); settled(t); }), ok)) return null;
