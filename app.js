@@ -467,7 +467,7 @@ async function onMsg(d, p) {
     if (!o) return;
     seen(o.t);
     if (o.k === 'im') await loadImg(o);
-    dropLive(o.i);
+    keepLive(o);
     if (doc.insert(o)) { save(() => Store.putOps(code, [o])); changed(); }
   } else if (d.t === 'u') {
     doc.setUndo(String(d.i), d.u ? 1 : 0, num(d.v, 0, 1e6, 0));
@@ -482,14 +482,25 @@ async function onMsg(d, p) {
       if (!L || lives.size > 40 || doc.known.has(d.i)) return;
       if (o.s && !okSel(o.s)) delete o.s;
       const s = new Stroke(doc, o, L.cv);
-      lives.set(d.i, l = { p, a: { l: o.l, s } });
+      lives.set(d.i, l = { p, a: { l: o.l, s }, rev: L.rev, pts: [] });
       doc.active.add(l.a);
     }
-    if (l && l.p === p) for (let i = 0; i + 2 < d.p.length; i += 3) l.a.s.add(num(d.p[i], -1e6, 1e6, 0) / 4, num(d.p[i + 1], -1e6, 1e6, 0) / 4, num(d.p[i + 2], 0, 255, 0) / 255);
+    if (l && l.p === p) for (let i = 0; i + 2 < d.p.length; i += 3) { const q = [num(d.p[i], -1e6, 1e6, 0), num(d.p[i + 1], -1e6, 1e6, 0), num(d.p[i + 2], 0, 255, 0)]; l.pts.push(...q); l.a.s.add(q[0] / 4, q[1] / 4, q[2] / 255); }
   } else if (d.t === 'x') dropLive(d.i);
   else if (d.t === 'l') takeLayer(String(d.id), d.m, d.r);
   else if (d.t === 'r') takeRoom(d.m);
   else if (d.t === 'c') takeChat(d.m, true);
+}
+/* 朋友收筆：畫面上那一筆和正式紀錄完全一致時直接沿用，補上最後幾點就好，不必整筆重畫 */
+function keepLive(o) {
+  const l = lives.get(o.i), s = l && l.a.s, L = l && doc.layers.get(o.l), look = q => JSON.stringify([normBrush(q.b), q.c, q.a, q.s || 0, q.sf || 0, q.al || 0, q.y || 0, q.sd || 0]);
+  if (!l) return;
+  const p = o.k === 'b' ? opPoints(o) : [], n = l.pts.length;
+  if (!n || p.length < n || o.u || o.sh || o.vr || s.b.to || doc.loading || doc.known.has(o.i) || !L || L.pend || L.wait || l.a.l !== o.l || (s.direct && L.rev !== l.rev) || l.pts.some((v, i) => v !== p[i]) || look(o) !== look(s.op)) { dropLive(o.i); return; }
+  for (let i = n; i + 2 < p.length; i += 3) s.add(p[i] / 4, p[i + 1] / 4, p[i + 2] / 255);
+  s.end();
+  lives.delete(o.i); doc.drop(s); doc.active.delete(l.a);
+  s.rev = L.rev; o._st = s;
 }
 function dropLive(i) {
   const l = lives.get(i);
@@ -1060,8 +1071,8 @@ function paint(d, e) {
   const finish = () => {
     if (done) return;
     if (s.st && pts.length > 3) { for (let i = 0; i < 6; i++) { smooth(.4, .4 - i * .08); add(c); } add(raw); } // 手震修正的尾端補上
-    const live = !s.b.to && l.rev === rev; // 圖層沒被別人改過，就直接沿用畫好的結果
-    if (live) { st.end(); st.rev = rev; op._st = st; }
+    const live = !s.b.to && (l.rev === rev || !st.direct); // 直接沿用畫好的結果。會讀取底下顏色的筆刷，圖層被別人改過就要重畫
+    if (live) { st.end(); st.rev = l.rev; op._st = st; }
     close(live);
     op.p = enc(pts, 3); op._p = pts; op.t = tick(); delete op._b;
     lastEnd = { l: l.id, p: pts.slice(-3) };

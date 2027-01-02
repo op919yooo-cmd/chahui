@@ -1467,7 +1467,7 @@ class Doc {
     const k = l.keys.filter(k => k.n <= i).pop(), rest = l.ops.slice(k ? k.n : 0).filter(o => !o.u && o !== skip), r = R.int(this.w, this.h);
     if (!rest.every(o => this.reach(o))) return false;
     const t = this.tmp(); // 不裁切地重畫，再搬回這一塊：裁切會讓柔邊的捨入不同
-    if (k) drawKey(t.ctx, k);
+    if (k && k.c) { const q = meet(r, { x: k.x, y: k.y, w: k.c.width, h: k.c.height }); if (q) { if (k.c instanceof Tiles) k.c.draw(t.ctx, q.x - k.x, q.y - k.y, q.w, q.h, q.x, q.y); else t.ctx.drawImage(k.c, q.x - k.x, q.y - k.y, q.w, q.h, q.x, q.y, q.w, q.h); } } // 只需要這一塊的底
     for (const o of rest) { const a = this.reach(o); if (a.a < r.x + r.w && a.c > r.x && a.b < r.y + r.h && a.d > r.y) this.apply({ cv: t }, o); }
     c.clearRect(r.x, r.y, r.w, r.h);
     blit(c, t, r);
@@ -1533,10 +1533,10 @@ class Doc {
     const h = this.hold = new Map();
     try { f(); } finally { this.hold = null; for (const [l, q] of h) this.rebuild(l, q.i, q.R); }
   }
-  rebuild(l, i, R, sync) { // R：只有這個範圍受影響；sync：之後馬上要讀內容，濾鏡不能排到背景
+  rebuild(l, i, R, sync, late) { // R：只有這個範圍受影響；sync：之後馬上要讀內容，濾鏡不能排到背景
     if (this.hold) { const q = this.hold.get(l); this.hold.set(l, q ? { i: Math.min(i, q.i), R: q.R && R ? new Rect().join(q.R).join(R) : null } : { i, R }); return; }
     if (R && l.ops.length - i > 1 && this.region(l, l.cv.ctx, R, i)) {
-      l.keys = l.keys.filter(k => k.n <= i); l.pre = []; l.box.join(R); l.cost = 1e3; this.key(l); // 畫好的結果存成快照，接著復原才會快
+      l.keys = l.keys.filter(k => k.n <= i); l.pre = []; l.box.join(R); l.cost = 1e3; if (late) this.keySoon(l); else this.key(l); // late：朋友的筆劃晚到，正在畫，快照等有空再做。其他情況： 畫好的結果存成快照，接著復原才會快
       l.rev++; this.touch(R); return;
     }
     l.keys = l.keys.filter(k => k.n <= i); l.pre = [];
@@ -1606,10 +1606,50 @@ class Doc {
     let n = a.length;
     while (n && opLess(op, a[n - 1])) n--;
     const use = live && n === a.length && live.rev === l.rev && !op.u;
-    if (live && !use) live.free();
-    if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use) this.touch(q); } this.keySoon(l); l.rev++; }
-    else { a.splice(n, 0, op); this.rebuild(l, n, this.reach(op)); }
+    // 沿用時畫面本來就對，不必更新；但同圖層還有人在畫，重疊處的上下順序會變，就要更新
+    if (live && !use && (n === a.length || live.rev !== l.rev || op.u)) { live.free(); live = null; }
+    if (n === a.length) { a.push(op); if (!op.u) { const q = this.run(l, op, use ? live : null, true); if (!use || [...this.active].some(v => v.l === l.id)) this.touch(q); } this.keySoon(l); l.rev++; }
+    else if (!this.slip(l, op, n, live)) { if (live) live.free(); a.splice(n, 0, op); this.rebuild(l, n, this.reach(op), false, true); }
     if (this.refs && this.refs.has(l.id)) this.dependents(l);
+    return true;
+  }
+  /* 會讀到、畫到的範圍，切成幾塊（筆劃沿著線切）。混色筆只讀筆尖底下的顏色，所以也適用。無法確定時傳回 null */
+  span(op) {
+    if (op._sp) return op._sp;
+    if (op.k !== 'b') { const r = this.reach(op); return r && [r]; }
+    const b = op._b || (op._b = normBrush(op.b));
+    if (!['pen', 'stamp', 'mix'].includes(b.k)) return null;
+    const p = opPoints(op), out = [], e = b.k === 'pen' ? b.sz + 2 : b.sz * (.8 * Math.max(1, b.pz) + b.sc) + 4, n = Math.max(6, Math.ceil(p.length / 3 / 40)) * 3;
+    for (const m of symMats(op.y) || [[1, 0, 0, 1, 0, 0]]) for (let i = 0; i < p.length; i += n) { // 曲線不會超出前後幾點圍起來的範圍，所以相鄰兩段多共用兩點
+      const q = new Rect();
+      for (let k = Math.max(0, i - 6); k < Math.min(p.length, i + n + 6) - 2; k += 3) { const x = p[k] / 4, y = p[k + 1] / 4; q.add(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], e); }
+      out.push(q);
+    }
+    return op._sp = out;
+  }
+  /* 晚到的操作要排在 n，但和後面每一筆都沒有重疊：先後不影響結果，直接畫上去，不必倒退重畫。不適用時傳回 false */
+  slip(l, op, n, live) {
+    const a = l.ops, R = op.u || this.hold || l.pend ? null : this.span(op);
+    if (!R || a.length - n > 60) return false;
+    for (let i = n; i < a.length; i++) { if (a[i].u) continue; const q = this.span(a[i]); if (!q || q.some(q => R.some(r => q.a < r.c + 2 && q.c > r.a - 2 && q.b < r.d + 2 && q.d > r.b - 2))) return false; }
+    const rs = R.map(r => r.int(this.w, this.h)).filter(r => r.w > 0 && r.h > 0), rev = l.rev;
+    a.splice(n, 0, op);
+    const q = this.run(l, op, live && live.rev === rev ? live : null);
+    l.rev++; this.touch(q);
+    // 排在後面的快照與復原紀錄裡沒有這一筆：把這一塊補進去
+    const put = (c, x, y, w, h, sx, sy) => { c.ctx.clearRect(x, y, w, h); c.ctx.drawImage(l.cv, sx, sy, w, h, x, y, w, h); };
+    l.keys = l.keys.filter(K => {
+      if (K.n <= n) return true;
+      K.n++;
+      if (!rs.length) return true;
+      if (!K.c || rs.some(r => r.x < K.x || r.y < K.y || r.x + r.w > K.x + K.c.width || r.y + r.h > K.y + K.c.height)) return false;
+      for (const r of rs) if (K.c instanceof Tiles) K.c.each({ y: r.y - K.y, h: r.h }, (t, y, h, o) => put(t, r.x - K.x, y - o, r.w, h, r.x, y + K.y)); else put(K.c, r.x - K.x, r.y - K.y, r.w, r.h, r.x, r.y);
+      if (K.c instanceof Tiles) K.c.t.forEach(t => t && settled(t)); else settled(K.c);
+      return true;
+    });
+    if (l.pre.some(p => p.swap || !a.includes(p.op))) l.pre = [];
+    for (const p of l.pre) if (p.c && a.indexOf(p.op) > n) { let y = 0; for (const s of p.rs) { for (const r of rs) { const m = meet(s, r); if (m) put(p.c, m.x - s.x, y + m.y - s.y, m.w, m.h, m.x, m.y); } y += s.h; } settled(p.c); }
+    this.keySoon(l);
     return true;
   }
   /* 複製圖層：ops 是 src 的操作換了編號、歸到 id（亂數沿用 sd）。結果必定和 src 相同，直接複製畫好的內容。不適用時傳回 false，什麼都沒做 */
@@ -1934,7 +1974,12 @@ class Doc {
     if (ov) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); ov.draw(hit.ctx, r); }
     for (const a of this.active) if (a.l === l.id) {
       if (!hit) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); blit(hit.ctx, l.cv, r); }
-      a.s.drawTo(hit.ctx, r);
+      if (!a.s.direct) { a.s.drawTo(hit.ctx, r); continue; }
+      // 混色、模糊這類筆刷的畫布是下筆時整張圖層的複本：只疊上自己碰過的格子，才不會蓋掉別人之後畫的
+      const q = this.mine && this.mine.n === a.s.span.n && this.mine.m === a.s.span.m ? this.mine : this.mine = new Cells(this.w, this.h);
+      q.clear(); q.or(a.s.span); q.or(a.s.cells); q.or(a.s.tail);
+      const e = meet(r, new Rect().join(a.s.all).join(a.s.near || new Rect()).int(this.w, this.h)); // 不超過收筆時會更新的範圍
+      if (e) for (const k of q.runs(e)) a.s.drawTo(hit.ctx, k);
     }
     return hit || l.cv;
   }
@@ -2064,6 +2109,7 @@ class Doc {
     if (ef) s = this.edge(s, ef, r, R);
     c.globalAlpha = l.m.a; c.globalCompositeOperation = gco(l.m.b);
     blit(c, s, r);
+    if (s === this.L && this.active.size > 1) c.getImageData(0, 0, 1, 1); // 好幾個人同時畫：下一個圖層也要用 L，先真正畫完，否則瀏覽器會把整張 L 複製一份
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
   }
   /* 目前圖層以下的合成結果分塊快取；回傳可沿用的步驟數 */
