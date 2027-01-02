@@ -1103,14 +1103,75 @@ let pvc = null;
 /* 漸層、集中線這類會蓋滿整張的預覽：把圖層複製到顯示卡上，每次移動都在那裡合成原尺寸，直接貼到畫面。
    只用在拖曳中。comp 和圖層都不會動到，放手後照常由 CPU 畫 */
 class Gpu {
-  constructor(d) { this.d = d; this.dirty = true; this.hold = ''; this.parts = new Map(); }
+  constructor(d, hold = '', id) { this.d = d; this.dirty = true; this.hold = hold; this.parts = new Map(); this.id = id; this.lean = Gpu.size(d, hold === 'xf') > Gpu.max; }
   on(f) { onGpu = true; try { return f(); } finally { onGpu = false; } } // f 裡新建的畫布放在顯示卡上
-  static can(d, over) { // 要讀回像素的圖層（網點、色調補償、邊界效果）不適合；圖層太多時太占記憶體
-    if (!d.show || d.loading || d.busy || d.active.size || (d.over && !over)) return false;
+  static size(d, over) { // 每個圖層各放一份要用多少像素
     let n = 4;
-    for (const l of d.layers.values()) { if (!l.m || l.m.del) continue; if (l.pend || l.m.tn || l.m.aj || l.m.ef) return false; if (!l.box.empty) n++; }
+    for (const l of d.layers.values()) if (l.m && !l.m.del && !l.box.empty) n++;
     if (over) for (const o of [d.over, ...d.over.also]) n += (o.base ? 1 : 0) + (o.cut ? 1 : 0);
-    return n * d.w * d.h <= 4.8e7;
+    return n * d.w * d.h;
+  }
+  static can(d, over, id, ops) { // 要讀回像素的圖層（網點、色調補償、邊界效果）不適合；圖層太多時太占記憶體
+    if (!d.show || d.loading || d.busy || d.active.size || (d.over && !over)) return false;
+    for (const l of d.layers.values()) if (l.m && !l.m.del && (l.pend || l.m.tn || l.m.aj || l.m.ef)) return false;
+    return Gpu.size(d, over) <= Gpu.max || !!Gpu.plan(d, over, id, ops);
+  }
+  /* 大畫布放不下每個圖層：正在改的圖層以下先合成一張，以上一般合成的也併成一張，只留這幾張在顯示卡上。排不進上限就傳回 null，由 CPU 畫 */
+  static plan(d, over, id, ops) {
+    const ss = d.steps(d.tree(), ''), i = ss.findIndex(s => s.l.id === id), t = i >= 0 && ss[i], l = t && t.l;
+    if (!t || t.clips.length || l.m.fo || l.mask || (over && d.over.also.length)) return null;
+    const up = [];
+    for (const s of ss.slice(i + 1)) {
+      if (!s.l.m.fo && s.l.box.empty && !s.clips.length) continue;
+      const g = up[up.length - 1];
+      if (gco(s.l.m.b) === 'source-over') { if (g && !g.l) g.steps.push(s); else up.push({ steps: [s] }); }
+      else if (s.clips.length || s.l.m.fo || s.l.mask) return null;
+      else up.push({ l: s.l });
+    }
+    const flat = l.m.a === 1 && gco(l.m.b) === 'source-over' && !(ops && ops.some(o => o.c === '')), mix = (ops || over) && !flat; // mix：要先和圖層原本的內容疊好，再套用圖層的合成方式
+    const n = 1 + up.length + (mix ? 1 : 0) + (over ? (d.over.base ? 1 : 0) + 1 : !l.box.empty || (ops && ops.some(o => o.k === 'f' || o.s)) ? 1 : 0);
+    return n * d.w * d.h <= Gpu.max ? { l, up, mix, low: ss.slice(0, i) } : null;
+  }
+  syncLean(P) { // 每幀做一步。全部好了才傳回 true
+    const { d } = this, T = d.tree(), R = { x: 0, y: 0, w: d.w, h: d.h }, sig = [d.bg, P.up.length], src = new Map();
+    for (const l of d.layers.values()) if (l !== P.l) sig.push(l.id, l.rev, l.m, l.cv);
+    if (!this.sig || sig.length !== this.sig.length || sig.some((v, i) => v !== this.sig[i])) { this.sig = sig; this.ready = false; this.jobs = null; }
+    if (!this.jobs) {
+      const fresh = k => { const c = this.parts.get(k); if (c) { c.ctx.globalAlpha = 1; c.ctx.globalCompositeOperation = 'source-over'; c.ctx.clearRect(0, 0, d.w, d.h); return c; } const n = mk(d.w, d.h); this.parts.set(k, n); return n; };
+      this.jobs = [() => { const c = fresh('low').ctx; if (d.bg) { c.fillStyle = d.bg; c.fillRect(0, 0, d.w, d.h); } }, ...P.low.map(s => () => d.paintStep(this.parts.get('low').ctx, R, null, T, s, 0))];
+      P.up.forEach((g, i) => { if (g.l) this.jobs.push(() => fresh('up' + i).ctx.drawImage(g.l.cv, 0, 0)); else g.steps.forEach((s, j) => this.jobs.push(() => d.paintStep((j ? this.parts.get('up' + i) : fresh('up' + i)).ctx, R, null, T, s, 0))); });
+    }
+    const o = this.hold === 'xf' ? d.over : null;
+    if (o) { if (o.base) src.set('base', o.base); src.set('cut', o.cut || P.l.cv); } else if (!P.l.box.empty && !this.cpu) src.set('cut', P.l.cv);
+    if (this.cpu && this.inkRev !== P.l.rev) this.set(this.ops); // 朋友畫在同一個圖層
+    for (const [k, cv] of src) {
+      let c = this.parts.get(k);
+      if (c && c.of === cv && (cv !== P.l.cv || c.ofRev === P.l.rev)) continue;
+      if (c) c.ctx.clearRect(0, 0, d.w, d.h); else this.parts.set(k, c = mk(d.w, d.h));
+      c.ctx.drawImage(cv, 0, 0); c.of = cv; c.ofRev = P.l.rev;
+      if (!this.ready) return false;
+    }
+    for (const k of ['base', 'cut']) if (!src.has(k)) this.parts.delete(k);
+    if (this.jobs.length) { this.jobs.shift()(); return false; }
+    return true;
+  }
+  showLean(P) { // 直接畫在畫面上，不必另外留一張合成結果
+    const { d } = this, x = d.show.ctx, G = k => this.parts.get(k), put = (c, a = 1, b = 'source-over') => { x.globalAlpha = a; x.globalCompositeOperation = b; x.drawImage(c, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; };
+    if (P.mix && !G('mix')) this.parts.set('mix', mk(d.w, d.h));
+    put(G('low'), 1, 'copy');
+    const { a } = P.l.m, b = gco(P.l.m.b), c = P.mix ? G('mix').ctx : x;
+    if (P.mix) c.clearRect(0, 0, d.w, d.h);
+    if (this.hold === 'a') { if (G('cut')) put(G('cut'), a, b); }
+    else if (this.hold === 'xf') { if (G('base')) c.drawImage(G('base'), 0, 0); c.drawImage(G('cut'), T.tx, T.ty); }
+    else { if (G('cut')) c.drawImage(G('cut'), 0, 0); if (this.cpu) c.drawImage(this.ink, 0, 0); else for (const op of this.ops) d.apply({ cv: { ctx: c } }, op); }
+    if (P.mix) put(G('mix'), a, b);
+    P.up.forEach((g, i) => g.l ? put(G('up' + i), g.l.m.a, gco(g.l.m.b)) : put(G('up' + i)));
+  }
+  drawLean() {
+    const P = Gpu.plan(this.d, this.hold === 'xf', this.id, this.hold ? null : this.ops);
+    if (!P || !this.syncLean(P)) return false;
+    this.ready = this.shown = true; this.showLean(P);
+    return true;
   }
   sync() { // 有變的圖層才重新複製，每幀一個：真正的上傳排在後面才做，量不到時間。全部好了才傳回 true
     const { d } = this;
@@ -1136,11 +1197,13 @@ class Gpu {
     if (!this.cpu) return;
     const { d } = this, k = this.ink || (this.ink = mk(d.w, d.h)); // 線條和選取範圍由 CPU 畫，邊緣才和放手後一樣平滑
     k.ctx.clearRect(0, 0, d.w, d.h);
+    if (this.lean) { const l = d.layers.get(this.id); this.inkRev = l.rev; if (!l.box.empty) k.ctx.drawImage(l.cv, 0, 0); } // 省一張：先和圖層原本的內容疊好
     for (const op of ops) d.apply({ cv: k }, op);
   }
   paint() {
     const { ops } = this, id = ops[0].l;
     this.on(() => {
+      if (this.lean) { this.dirty = !this.drawLean(); return; } // 沒做完：下一幀接著做
       if (!this.sync()) return;
       const m = this.m;
       this.dirty = false; this.ready = true; m.focus = id;
@@ -1153,6 +1216,7 @@ class Gpu {
     const { d } = this;
     if (this.ready && this.at === d.vers) return false;
     return this.on(() => {
+      if (this.lean) { if (!this.drawLean()) return false; this.at = d.vers; return true; }
       if (!this.sync()) return false;
       const m = this.m, { tx, ty } = T || {};
       const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, tx, ty); c.restore(); } });
@@ -1164,11 +1228,12 @@ class Gpu {
   }
   tick(drew) { // 每幀一次。drew：這一幀 doc 更新過畫面（例如朋友畫了一筆）
     if (!this.d.layers.has(this.ops[0].l)) { noPreview(); return; }
-    if (!Gpu.can(this.d)) { const o = this.ops; noPreview(); preview(o); return; } // 朋友開始畫、圖層改了設定：換回原本的做法
+    if (!Gpu.can(this.d, false, this.ops[0].l, this.ops) || this.lean !== Gpu.size(this.d) > Gpu.max) { const o = this.ops; noPreview(); preview(o); return; } // 朋友開始畫、圖層改了設定：換回原本的做法
     if (drew || this.dirty) this.paint();
   }
   close() { this.d.stale = true; } // 用 comp 蓋回去就好
 }
+Gpu.max = 4.8e7; // 顯示卡上最多放這麼多像素
 let gpu = null, fadeAt = -1e9; // fadeAt：上次調不透明度的時間
 function holding(now) { // 這一幀要不要由顯示卡顯示
   if (gpu && gpu.d !== doc) gpu = null;
@@ -1176,27 +1241,28 @@ function holding(now) { // 這一幀要不要由顯示卡顯示
   const big = (w, H) => w * H >= doc.w * doc.h * .3, l = layerOf(S.lay); // 範圍小的，原本的做法就夠快
   const kind = T ? doc.over && doc.over.also && !T.q && !T.g && T.sx === 1 && T.sy === 1 && !T.r && Number.isInteger(T.tx) && Number.isInteger(T.ty) && big(T.b.w, T.b.h) ? 'xf' : '' // 只有平移。縮放和旋轉要重新取樣，照舊由 CPU 畫
     : now - fadeAt < 250 && l && (l.m.fo || (!l.box.empty && big(l.box.c - l.box.a, l.box.d - l.box.b))) ? 'a' : '';
-  if (!kind || (gpu && gpu.hold !== kind) || !Gpu.can(doc, kind === 'xf')) { unhold(); return false; }
-  if (!gpu) { gpu = new Gpu(doc); gpu.hold = kind; }
+  const id = kind === 'xf' ? doc.over.l : S.lay;
+  if (!kind || (gpu && (gpu.hold !== kind || (gpu.lean && gpu.id !== id) || gpu.lean !== Gpu.size(doc, kind === 'xf') > Gpu.max)) || !Gpu.can(doc, kind === 'xf', id)) { unhold(); return false; }
+  if (!gpu) gpu = new Gpu(doc, kind, id);
   return true;
 }
 function unhold(now) { // 換回原本的做法。now：馬上要讀 comp
   const q = gpu;
   if (!q || !q.hold) return;
   gpu = null;
-  if (q.d !== doc || !q.ready) return; // 還沒顯示過：要更新的地方都還記著，照常合成
+  if (q.d !== doc || !(q.ready || q.shown)) return; // 還沒顯示過：要更新的地方都還記著，照常合成
   if (q.hold === 'a' && !now) doc.putOff(); else { doc.touch(); doc.stale = true; }
   if (now) doc.render();
 }
 function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
   unhold();
   if (gpu && gpu.d !== doc) gpu = null;
-  const ok = !ops.every(plainFill) && ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc);
+  const ok = !ops.every(plainFill) && ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc, false, ops[0].l, ops);
   if (gpu) { if (ok) return gpu; noPreview(); return null; }
   if (!ok) return null;
   let n = 0;
   for (const o of ops) { const r = doc.area(o); if (!r.empty) { const q = r.int(doc.w, doc.h); n += q.w * q.h; } }
-  return n < doc.w * doc.h * .3 ? null : gpu = new Gpu(doc);
+  return n < doc.w * doc.h * .3 ? null : gpu = new Gpu(doc, '', ops[0].l);
 }
 /* 圖形、漸層、對話框等拖曳時的預覽。只清除上一次畫到的地方、只更新有變的格子 */
 /* 填滿的圖形拖曳時，中間和外面都沒有變。記下邊緣經過的細格，和其餘每格在裡面還是外面，前後比對就知道哪些要更新 */

@@ -1,10 +1,10 @@
-# 移動圖層、調不透明度途中由顯示卡顯示的畫面，和原本的合成逐像素比對；也檢查結束、取消、朋友同時畫、縮放、取色。python perf/livecheck.py <資料夾> [種子]
+# 移動圖層、調不透明度途中由顯示卡顯示的畫面，和原本的合成逐像素比對；也檢查結束、取消、朋友同時畫、縮放、取色。python perf/livecheck.py <資料夾> [種子] [省記憶體版最多放幾張，例如 4.05]
 import json, os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from run import Page
 p = Page(sys.argv[1], '900x700', 1)
 try:
     r = p.ws.js(r'''let z=SEED;const R=()=>(z=Math.imul(z^z>>>15,0x2c1b3c6d)+0x9e3779b9|0,(z>>>0)/4294967296),fr=()=>new Promise(requestAnimationFrame),wait=t=>new Promise(r=>setTimeout(r,t));await benchFill(5);doc.render();await fr();await fr();
-const W=doc.w,H=doc.h,px=c=>{const k=mk(W,H);k.ctx.drawImage(c,0,0);return k.ctx.getImageData(0,0,W,H).data},cmp=(a,b)=>{let n=0,m=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);if(d){if(d>m)m=d;if(d>2)n++}}return[m,n]};
+const LEAN=LEANFLAG;if(LEAN)Gpu.max=doc.w*doc.h*LEAN;let leans=0;if(LEAN){const f=Gpu.prototype.showLean;Gpu.prototype.showLean=function(...a){leans++;return f.apply(this,a)}}const W=doc.w,H=doc.h,px=c=>{const k=mk(W,H);k.ctx.drawImage(c,0,0);return k.ctx.getImageData(0,0,W,H).data},cmp=(a,b)=>{let n=0,m=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);if(d){if(d>m)m=d;if(d>2)n++}}return[m,n]};
 const L=[...doc.layers.values()].filter(l=>l.m&&!l.m.del&&!l.m.fo&&!l.m.mo),modes=['source-over','multiply','screen','overlay','source-over'],o={移動:0,移動用顯示卡:0,移動最大差:0,淡化:0,淡化用顯示卡:0,淡化最大差:0,朋友:0,朋友最大差:0,結束後不同:0,縮放最大差:0,取色錯:0,例子:[]};
 const ref=()=>{const c=mk(W,H);if(doc.bg){c.ctx.fillStyle=doc.bg;c.ctx.fillRect(0,0,W,H)}for(const y of[0,H>>1])doc.paintStack(c.ctx,{x:0,y,w:W,h:y?H-(H>>1):H>>1});return c.ctx.getImageData(0,0,W,H).data};
 const settle=async()=>{for(let i=0;i<90&&(gpu||doc.lazy.on||doc.stale||!doc.dirty.empty);i++){await wait(8);await fr()}await fr();await fr()};
@@ -21,6 +21,6 @@ else{if(g%3===1)setSel([encPoly([[R()*200,R()*150],[W-R()*200,R()*150],[W-50,H-4
 if(R()<.4){doc.insert({i:'f'+g,t:8e6+g,l:L[0].id,k:'b',b:{k:'pen',sz:20},c:'#118833',a:1,p:enc([200,200,200,2400,1800,200],3)});await fr();await fr();await live();v=cmp(px(doc.show),ref());o.朋友++;o.朋友最大差=Math.max(o.朋友最大差,v[0]);note('朋友移動',v,g)}
 if(R()<.3){T.sx=1.3;T.r=.2;xfTouch();await fr();await fr();await fr();v=cmp(px(doc.show),ref());o.縮放最大差=Math.max(o.縮放最大差,v[0]);note('縮放',v,g)}
 if(R()<.4)m.cancel();else m.end();await done('移動'+(S.sel?'選取':''));setSel(null)}}
-return o'''.replace('SEED', str(int(sys.argv[2]) if len(sys.argv) > 2 else 1)))
+o.省記憶體版=leans;return o'''.replace('LEANFLAG', sys.argv[3] if len(sys.argv) > 3 else '0').replace('SEED', str(int(sys.argv[2]) if len(sys.argv) > 2 else 1)))
     print(json.dumps(r, ensure_ascii=False), p.ws.log)
 finally: p.close()
