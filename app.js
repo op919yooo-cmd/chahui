@@ -1129,20 +1129,20 @@ class Gpu {
       else up.push({ l: s.l });
     }
     const flat = l.m.a === 1 && gco(l.m.b) === 'source-over' && !(ops && ops.some(o => o.c === '')), mix = (ops || over) && !flat; // mix：要先和圖層原本的內容疊好，再套用圖層的合成方式
-    const n = 1 + up.length + (mix ? 1 : 0) + (over ? (d.over.base ? 1 : 0) + 1 : !l.box.empty || (ops && ops.some(o => o.k === 'f' || o.s)) ? 1 : 0);
-    return n * d.w * d.h <= Gpu.max ? { l, up, mix, low: ss.slice(0, i) } : null;
+    const n = 1 + up.length + (mix ? 1 : 0) + (over ? (d.over.base && mix ? 1 : 0) + 1 : !l.box.empty || (ops && ops.some(o => o.k === 'f' || o.s)) ? 1 : 0);
+    return n * d.w * d.h <= Gpu.max ? { l, up, mix, low: ss.slice(0, i), base: over && !mix ? d.over.base : null } : null; // base：選取範圍以外、不動的部分。一般合成時直接併進底下那張
   }
   syncLean(P) { // 每幀做一步。全部好了才傳回 true
-    const { d } = this, T = d.tree(), R = { x: 0, y: 0, w: d.w, h: d.h }, sig = [d.bg, P.up.length], src = new Map();
+    const { d } = this, T = d.tree(), R = { x: 0, y: 0, w: d.w, h: d.h }, sig = [d.bg, P.up.length, P.base], src = new Map();
     for (const l of d.layers.values()) if (l !== P.l) sig.push(l.id, l.rev, l.m, l.cv);
     if (!this.sig || sig.length !== this.sig.length || sig.some((v, i) => v !== this.sig[i])) { this.sig = sig; this.ready = false; this.jobs = null; }
     if (!this.jobs) {
       const fresh = k => { const c = this.parts.get(k); if (c) { c.ctx.globalAlpha = 1; c.ctx.globalCompositeOperation = 'source-over'; c.ctx.clearRect(0, 0, d.w, d.h); return c; } const n = mk(d.w, d.h); this.parts.set(k, n); return n; };
-      this.jobs = [() => { const c = fresh('low').ctx; if (d.bg) { c.fillStyle = d.bg; c.fillRect(0, 0, d.w, d.h); } }, ...P.low.map(s => () => d.paintStep(this.parts.get('low').ctx, R, null, T, s, 0))];
+      this.jobs = [() => { const c = fresh('low').ctx; if (d.bg) { c.fillStyle = d.bg; c.fillRect(0, 0, d.w, d.h); } }, ...P.low.map(s => () => d.paintStep(this.parts.get('low').ctx, R, null, T, s, 0)), ...(P.base ? [() => this.parts.get('low').ctx.drawImage(P.base, 0, 0)] : [])];
       P.up.forEach((g, i) => { if (g.l) this.jobs.push(() => fresh('up' + i).ctx.drawImage(g.l.cv, 0, 0)); else g.steps.forEach((s, j) => this.jobs.push(() => d.paintStep((j ? this.parts.get('up' + i) : fresh('up' + i)).ctx, R, null, T, s, 0))); });
     }
     const o = this.hold === 'xf' ? d.over : null;
-    if (o) { if (o.base) src.set('base', o.base); src.set('cut', o.cut || P.l.cv); } else if (!P.l.box.empty && !this.cpu) src.set('cut', P.l.cv);
+    if (o) { if (o.base && !P.base) src.set('base', o.base); src.set('cut', o.cut || P.l.cv); } else if (!P.l.box.empty && !this.cpu) src.set('cut', P.l.cv);
     if (this.cpu && this.inkRev !== P.l.rev) this.set(this.ops); // 朋友畫在同一個圖層
     for (const [k, cv] of src) {
       let c = this.parts.get(k);
