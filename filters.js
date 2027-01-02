@@ -1,4 +1,4 @@
-/* 濾鏡的計算。主執行緒和背景（Web Worker）共用這一份，結果才會完全相同。這裡不能用到畫布或網頁的東西 */
+/* 濾鏡與填色範圍的計算。主執行緒和背景（Web Worker）共用這一份，結果才會完全相同。這裡不能用到畫布或網頁的東西 */
 'use strict';
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -461,10 +461,227 @@ function fxSoft(d, w, h, R) {
   for (let i = 0; i < n; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 0; d[i * 4 + 3] = a[i] + .5; }
 }
 
+/* ---------- 座標壓縮 ---------- */
+function enc(a, st) {
+  const l = new Array(st).fill(0);
+  let s = '';
+  for (let i = 0; i < a.length; i++) {
+    const k = i % st, d = a[i] - l[k];
+    l[k] = a[i];
+    let v = d < 0 ? -d * 2 - 1 : d * 2;
+    while (v > 127) { s += String.fromCharCode(v & 127 | 128); v = Math.floor(v / 128); }
+    s += String.fromCharCode(v);
+  }
+  return btoa(s);
+}
+
+/* ---------- 遮罩與輪廓 ---------- */
+function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左右、再上下，上下一次處理四個像素
+  if (r <= 0) return m;
+  const W = Math.ceil(w / 4), B = new Uint8Array(W * 4 * (h + r * 2)), A = new Uint32Array(B.buffer), out = new Uint8Array(w * h), E = w * h;
+  let e = -1; // 下一個空格的位置；跨列時沿用，不重複掃描
+  for (let i = m.indexOf(1); i >= 0 && i < E;) {
+    const y = Math.floor(i / w), o = y * w, q = (y + r) * W * 4;
+    if (e < i) { e = m.indexOf(0, i); if (e < 0) e = E; }
+    const b = Math.min(e, o + w); // 一段連續的像素
+    B.fill(1, q + Math.max(0, i - o - r), q + Math.min(w, b - o + r));
+    i = b < E && m[b] ? b : m.indexOf(1, b);
+  }
+  if (r < 3) { // 最常用的 1、2 像素：三列或五列一次併完
+    const o = w & 3 ? A : new Uint32Array(out.buffer), a = W, b = W * 2, c = W * 3, d = W * 4;
+    if (r === 1) for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b];
+    else for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b] | A[k + c] | A[k + d];
+    if (o !== A) return out;
+  } else for (let n = 1, L = r * 2 + 1; n < L;) { // 視窗長度倍增：a[y] |= a[y + t]
+    const t = Math.min(n, L - n), d = t * W;
+    for (let k = 0, e = A.length - d; k < e; k++) A[k] |= A[k + d];
+    n += t;
+  }
+  for (let y = 0; y < h; y++) out.set(B.subarray(y * W * 4, y * W * 4 + w), y * w);
+  return out;
+}
+/* 從 seeds 往上下左右流，碰到 m 裡等於 shut 的像素就停（m 只有 0 和 1）。傳回流到的地方 */
+function spread(m, w, h, seeds, shut) {
+  // 每次填滿兩道牆之間的一整段。先逐格走 32 格，還沒碰到才用內建搜尋：線條很密時，每段都呼叫反而慢
+  const out = new Uint8Array(w * h), st = seeds.slice(), rows = [], row = y => rows[y] || (rows[y] = m.subarray(y * w, y * w + w));
+  const next = (v, k, e, y) => { // 從 k 往右找第一個等於 v 的位置，最遠到 e
+    for (const n = Math.min(e, k + 32); k < n; k++) if (m[k] === v) return k;
+    if (k >= e) return e;
+    const o = y * w, j = row(y).indexOf(v, k - o);
+    return j < 0 ? e : Math.min(e, o + j);
+  };
+  while (st.length) {
+    const i = st.pop();
+    if (out[i] || m[i] === shut) continue;
+    const y = Math.floor(i / w), o = y * w, b = next(shut, i, o + w, y);
+    let a = i;
+    for (const n = Math.max(o, i - 32); a > n && m[a - 1] !== shut;) a--;
+    if (a > o && m[a - 1] !== shut) a = o + row(y).lastIndexOf(shut, a - o - 1) + 1;
+    if (b - a < 32) for (let k = a; k < b; k++) out[k] = 1; else out.fill(1, a, b);
+    for (let n = y - 1; n <= y + 1; n += 2) {
+      if (n < 0 || n >= h) continue;
+      const d = (n - y) * w, e = b + d;
+      for (let k = a + d; k < e;) {
+        if (m[k] === shut) { k = next(1 - shut, k, e, n); continue; }
+        if (!out[k]) st.push(k);
+        k = next(shut, k, e, n);
+      }
+    }
+  }
+  return out;
+}
+/* 填色與自動選取：從 (sx, sy) 流到顏色相近的地方 */
+function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
+  const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
+  const t = tol * 2.55, u = new Uint32Array(d.buffer, d.byteOffset, N), U = u[sy * w + sx];
+  for (let i = 0, last = U, on = 0; i < N; i++) { // 顏色和前一個像素相同就沿用判斷
+    const v = u[i];
+    if (v !== last) { last = v; const j = i * 4; on = Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t ? 1 : 0; }
+    if (on) bar[i] = 1;
+  }
+  let out;
+  if (!contiguous) out = bar.map(v => v ^ 1);
+  else {
+    let wall = gap ? dilate(bar, w, h, gap) : bar;
+    if (wall[sy * w + sx]) { wall = bar; gap = 0; }
+    out = spread(wall, w, h, [sy * w + sx], 1);
+    if (gap) {
+      out = dilate(out, w, h, gap);
+      const n = N >> 2, o = new Uint32Array(out.buffer, 0, n), q = new Uint32Array(bar.buffer, 0, n);
+      for (let k = 0; k < n; k++) o[k] &= ~q[k];
+      for (let i = n * 4; i < N; i++) if (bar[i]) out[i] = 0;
+    }
+  }
+  return dilate(out, w, h, grow);
+}
+function rdp(p, eps) {
+  const n = p.length / 2, keep = new Uint8Array(n), st = [[0, n - 1]];
+  keep[0] = keep[n - 1] = 1;
+  while (st.length) {
+    const [a, b] = st.pop();
+    if (b - a < 2) continue;
+    const x = p[a * 2], y = p[a * 2 + 1], dx = p[b * 2] - x, dy = p[b * 2 + 1] - y, L = Math.hypot(dx, dy);
+    let m = 0, k = -1;
+    for (let i = a + 1; i < b; i++) {
+      const u = p[i * 2] - x, v = p[i * 2 + 1] - y, q = L ? Math.abs(u * dy - v * dx) / L : Math.hypot(u, v);
+      if (q > m) { m = q; k = i; }
+    }
+    if (m > eps) { keep[k] = 1; st.push([a, k], [k, b]); }
+  }
+  const o = [];
+  for (let i = 0; i < n; i++) if (keep[i]) o.push(p[i * 2], p[i * 2 + 1]);
+  return o;
+}
+function trace(m, w, h) { // 遮罩 → 輪廓多邊形
+  const seen = new Uint8Array(w * h), at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x], out = [];
+  const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+  // 方向 d 前方右側 / 左側像素相對於頂點的偏移
+  const RX = [0, -1, -1, 0], RY = [0, 0, -1, -1], LX = [0, 0, -1, -1], LY = [-1, 0, 0, -1];
+  const N = w * h, M = new Uint32Array(m.buffer, m.byteOffset, N >> 2), sh = (4 - w % 4) % 4 * 8, back = Math.ceil(w / 4); // 輪廓只會從「自己有、上面沒有」的像素開始：四個一組，都不是就跳過
+  for (let i = 0; i < N; i++) {
+    if (i >= w && !(i & 3)) {
+      const E = N >> 2;
+      let k = i >> 2;
+      if (sh) while (k < E && !(M[k] & ~(M[k - back] >>> sh | M[k - back + 1] << 32 - sh))) k++;
+      else while (k < E && !(M[k] & ~M[k - back])) k++;
+      i = k << 2;
+      if (i >= N) break;
+    }
+    if (!m[i] || seen[i] || (i >= w && m[i - w])) continue;
+    const y = Math.floor(i / w), x = i - y * w, p = [];
+    let vx = x, vy = y, d = 0;
+    do {
+      if (d === 0) seen[vy * w + vx] = 1;
+      p.push(vx * 2 + DX[d], vy * 2 + DY[d]);
+      vx += DX[d]; vy += DY[d];
+      if (!at(vx + RX[d], vy + RY[d])) d = (d + 1) & 3;
+      else if (at(vx + LX[d], vy + LY[d])) d = (d + 3) & 3;
+    } while (vx !== x || vy !== y || d !== 0);
+    p.push(p[0], p[1]);
+    const s = rdp(p, .75);
+    if (s.length >= 6) out.push(enc(s, 2));
+  }
+  return out;
+}
+/* 圍起來填色、漏塗補色：從範圍的邊緣往內流，流不到的地方就是封閉的區域 */
+function closedIn(M, open, W, H, gap, grow) { // M 範圍、open 可以流動的像素；傳回封閉區域的遮罩。只計算範圍附近
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) { const r = y * W, a = M.indexOf(1, r); if (a < 0) break; if (a >= r + W) { y = Math.floor(a / W) - 1; continue; } const b = M.lastIndexOf(1, r + W - 1) - r; if (y < y0) y0 = y; y1 = y; x0 = Math.min(x0, a - r); x1 = Math.max(x1, b); }
+  if (y1 < 0) return null;
+  const p = gap * 2 + grow + 2;
+  x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(W, x1 + 1 + p); y1 = Math.min(H, y1 + 1 + p);
+  const w = x1 - x0, h = y1 - y0, cut = m => { const o = new Uint8Array(w * h); for (let y = 0; y < h; y++) o.set(m.subarray((y + y0) * W + x0, (y + y0) * W + x1), y * w); return o; }, c = closedBox(cut(M), cut(open), w, h, gap, grow);
+  if (!c) return null;
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < h; y++) out.set(c.subarray(y * w, y * w + w), (y + y0) * W + x0);
+  return out;
+}
+function closedBox(M, open, W, H, gap, grow) {
+  const N = W * H, n = N >> 2, tail = n * 4, seeds = [], words = m => new Uint32Array(m.buffer, m.byteOffset, n); // 遮罩四個像素一組算，最後不足四個的逐個算
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0, in1 = y > 0 && y < H - 1; x < W; x++, i++) {
+    if (!M[i]) continue;
+    if (in1 && x && x < W - 1 ? !(M[i - 1] & M[i + 1] & M[i - W] & M[i + W]) : (x && !M[i - 1]) || (x < W - 1 && !M[i + 1]) || (y && !M[i - W]) || (y < H - 1 && !M[i + W])) seeds.push(i);
+  }
+  if (!seeds.length) for (let i = 0; i < N; i++) if (i < W || i >= N - W || i % W === 0 || i % W === W - 1) seeds.push(i); // 圈住整張畫布：從畫布邊緣流入
+  const not = (a, b) => { // a 有、b 沒有的地方
+    const o = new Uint8Array(N), q = words(o), A = words(a), B = words(b);
+    for (let k = 0; k < n; k++) q[k] = A[k] & ~B[k];
+    for (let i = tail; i < N; i++) o[i] = a[i] & ~b[i];
+    return o;
+  };
+  const a = spread(open, W, H, seeds, 0), out = not(open, a);
+  if (gap) { // 有小縫隙的區域：把線加粗後再流一次，流不到的中心再長回去
+    const deep = not(open, dilate(not(M, open), W, H, gap)), b = spread(deep, W, H, seeds, 0), near = dilate(not(deep, b), W, H, gap), far = dilate(b, W, H, gap), q = words(out), P = words(open), E = words(near), F = words(far);
+    for (let k = 0; k < n; k++) q[k] |= P[k] & E[k] & ~F[k];
+    for (let i = tail; i < N; i++) out[i] |= open[i] & near[i] & ~far[i];
+  }
+  return out.indexOf(1) < 0 ? null : dilate(out, W, H, grow);
+}
+function commonest(u, idx) { // 出現最多次的顏色
+  const n = new Map();
+  let c = 0, best = 0;
+  for (const i of idx) { const k = (n.get(u[i]) || 0) + 1; n.set(u[i], k); if (k > best) { best = k; c = u[i]; } }
+  return [c & 255, c >>> 8 & 255, c >>> 16 & 255, c >>> 24];
+}
+const likeAt = (D, c, t) => i => Math.abs(D[i] - c[0]) <= t && Math.abs(D[i + 1] - c[1]) <= t && Math.abs(D[i + 2] - c[2]) <= t && Math.abs(D[i + 3] - c[3]) <= t;
+
+/* 拖曳填色：只填和起點同色的區域，經過線稿不會把線塗掉 */
+class FillJob {
+  constructor(m) { this.m = m; this.im = { width: m.W, height: m.H, data: m.d }; this.c0 = (Math.floor(m.y) * m.W + Math.floor(m.x)) * 4; this.t = m.O.tol * 2.55; this.done = null; }
+  like(i) { const { m: { d }, c0, t } = this; for (let k = 0; k < 4; k++) if (Math.abs(d[i * 4 + k] - d[c0 + k]) > t) return false; return true; }
+  open(x, y) { const { W, H } = this.m, done = this.done; for (let b = y - 2; b <= y + 2; b++) for (let a = x - 2; a <= x + 2; a++) if (a >= 0 && b >= 0 && a < W && b < H && (done[b * W + a] || !this.like(b * W + a))) return false; return true; } // 略過線條裡的碎點
+  hit(x, y, sel) { // 傳回輪廓；沒有要填的傳回 null
+    const { W, H, O } = this.m, done = this.done;
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= W || y >= H || (done && done[y * W + x]) || !this.like(y * W + x) || (done && ((sel && !sel[y * W + x]) || !this.open(x, y)))) return null;
+    const m = flood(this.im, x, y, O.tol, O.gap, O.grow, O.cont), f = trace(m, W, H);
+    if (done) { for (let i = 0; i < m.length; i++) if (m[i]) done[i] = 1; } else this.done = m.slice();
+    this.done[y * W + x] = 1;
+    return f.length ? f : null;
+  }
+}
+/* 填色、自動選取、圍起來填色、漏塗補色的計算。d、a、A 是整張的 RGBA */
+function areaServer() {
+  let F = null, sel = null;
+  return m => {
+    const { W, H, O } = m, N = W * H;
+    if (m.k === 'fill') { F = new FillJob(m); sel = null; const f = F.hit(m.x, m.y); return f ? [f] : []; }
+    if (m.k === 'more') { if (m.sel) sel = m.sel; const o = []; for (let i = 0; F && i < m.p.length; i += 2) { const f = F.hit(m.p[i], m.p[i + 1], sel); if (f) o.push(f); } return o; }
+    if (m.k === 'end') { F = sel = null; return null; }
+    if (m.k === 'wand') return trace(flood({ width: W, height: H, data: m.d }, m.x, m.y, O.tol, O.gap, O.grow, O.cont), W, H);
+    const D = m.d, u = new Uint32Array(D.buffer, D.byteOffset, N), M = new Uint8Array(N), open = new Uint8Array(N), like = likeAt(D, commonest(u, m.idx), O.tol * 2.55);
+    for (let i = 0; i < N; i++) M[i] = m.a[i * 4 + 3] >>> 7; // 不透明度 128 以上
+    if (m.k === 'enc') for (let i = Math.max(0, M.indexOf(1)), last = -1, on = false; i < N; i++) { if (M[i]) { if (u[i] !== last) { last = u[i]; on = like(i * 4); } if (on) open[i] = 1; } }
+    else for (let i = 0; i < N; i++) if (M[i] && m.A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1;
+    const c = closedIn(M, open, W, H, O.gap, O.grow), s = c ? trace(c, W, H) : [];
+    return s.length ? [s] : [];
+  };
+}
+
 /* ---------- 背景執行 ---------- */
 /* 收到一則訊息就算一次。post：把結果送回去。Worker 不能用時，主執行緒也用這個函式 */
 function fxServer(post) {
-  let b = null, got = 0;
+  let b = null, got = 0, area = null;
   return function on(m) {
     if (m.t === 'base') { b = { d: new Uint8ClampedArray(m.w * m.h * 4), x: m.x, y: m.y, w: m.w, h: m.h }; got = 0; return; }
     if (m.t === 'rows') { b.d.set(m.d, m.o); got += m.d.length; return; }
@@ -472,6 +689,7 @@ function fxServer(post) {
     if (m.t === 'port') { m.port.onmessage = e => { b = e.data.b; m.port.close(); post({ n: m.n, ok: 1 }); }; return; }
     try {
       let q = null;
+      if (m.t === 'area') { q = (area = area || areaServer())(m); post({ n: m.n, q }, []); return; }
       if (m.t === 'soft') { fxSoft(m.d, m.w, m.h, m.R); q = { d: m.d }; }
       else if (m.t === 'small') q = fxPreview(b, m.W, m.H, m.k, m.v, m.seed);
       else q = fxFull(b, m.W, m.H, m.k, m.v, m.seed, m.sel);

@@ -267,6 +267,7 @@ function editMeta(id, patch, steps) {
 }
 function hist(from, to, u) {
   if (act) return;
+  if (u && areaJob && areaJob.newest()) { areaJob.cancel(); return; } // 最後一步是還在算的填色：取消它
   if (T) { if (!u) return; const s = T.hs && T.hs.pop(); if (s) { Object.assign(T, s); xfBar(); doc.touch(); xfTouch(); } else endTransform(false); return; } // 變形途中：一步一步復原
   if (obTrial) obDone(); // 線條的調整還沒寫入：先寫入，再一起復原
   const e = from.pop();
@@ -1508,37 +1509,34 @@ const HAND = {
       cancel: () => { lasso = null; }
     };
   },
-  wand: (d, e) => { const m = region(d, cur().rf), f = m && trace(m, doc.w, doc.h); if (f && f.length) combine(f, e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode); return null; },
+  wand: (d, e) => {
+    const im = refImage(d, cur().rf), my = opened, s0 = S.sel, mode = e.shiftKey ? 1 : e.altKey ? 2 : S.opt.smode;
+    if (im) askArea({ k: 'wand', x: Math.floor(d[0]), y: Math.floor(d[1]), d: im.data }, [im.data.buffer]).then(f => { if (my === opened && S.sel === s0 && f.length) combine(f, mode); }).catch(areaFail);
+    return null;
+  },
   fill: d => {
     if (!can()) return null;
     const put = f => { commit(mkOp('f', { c: color(), f })); histColor(color()); };
     if (cur().rf === 'lasso') return lassoTool(d, p => put([encPoly(p)]));
-    if (cur().rf === 'enc') return lassoTool(d, p => encFill(p, put));
-    if (cur().rf === 'gap') return gapPen(d, put);
+    if (cur().rf === 'enc') return lassoTool(d, encFill);
+    if (cur().rf === 'gap') return gapPen(d);
     const im = refImage(d, cur().rf);
     if (!im) return null;
     // 按住拖曳可以連續填滿：只填和起點同色的區域，經過線稿不會把線塗掉
-    const O = S.opt, W = doc.w, H = doc.h, D = im.data, c0 = (Math.floor(d[1]) * W + Math.floor(d[0])) * 4, t = O.tol * 2.55, st = [], c = color(), my = opened, s0 = S.sel, inSel = s0 && selMask(s0, W, H);
-    const like = i => { for (let k = 0; k < 4; k++) if (Math.abs(D[i * 4 + k] - D[c0 + k]) > t) return false; return true; };
-    const open = (x, y) => { for (let b = y - 2; b <= y + 2; b++) for (let a = x - 2; a <= x + 2; a++) if (a >= 0 && b >= 0 && a < W && b < H && (done[b * W + a] || !like(b * W + a))) return false; return true; }; // 略過線條裡的碎點
-    let done = null, p = d, big = false;
-    const hit = (x, y) => {
-      x = Math.floor(x); y = Math.floor(y);
-      if (x < 0 || y < 0 || x >= W || y >= H || (done && done[y * W + x]) || !like(y * W + x) || (done && ((inSel && !inSel[y * W + x]) || !open(x, y)))) return;
-      const m = flood(im, x, y, O.tol, O.gap, O.grow, O.cont), f = trace(m, W, H);
-      if (done) { for (let i = 0; i < m.length; i++) if (m[i]) done[i] = 1; } else done = m.slice();
-      done[y * W + x] = 1;
-      if (!f.length) return;
-      if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { if (!big) toast('這個區域太複雜，請提高容許誤差後再試。'); big = true; return; }
-      commit(mkOp('f', { c, f }), st);
-    };
-    const finish = () => { if (st.length && my === opened) { pushUndo(st); histColor(c); } };
-    hit(...d);
+    const job = areaStep(), my = opened, s0 = S.sel;
+    let p = d, sent = !s0;
+    job.ask({ k: 'fill', x: d[0], y: d[1], d: im.data }, [im.data.buffer]);
     return {
       fine: true,
-      move: q => { if (my !== opened || S.sel !== s0) return; const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2)); for (let i = 1; i <= n; i++) hit(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n); p = q; },
-      end: finish,
-      cancel: () => { if (my === opened) for (const s of [...st].reverse()) setU(s.op, 1); } // 兩指手勢或取消時不留下填色
+      move: q => {
+        if (my !== opened || S.sel !== s0) return;
+        const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2)), o = [];
+        for (let i = 1; i <= n; i++) o.push(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n);
+        p = q;
+        job.ask({ k: 'more', p: o, ...(sent ? {} : { sel: selMask(s0, doc.w, doc.h) }) }); sent = true;
+      },
+      end: () => { job.ask({ k: 'end' }); job.end(); },
+      cancel: () => { job.ask({ k: 'end' }); job.cancel(); } // 兩指手勢或取消時不留下填色
     };
   },
   grad: d => {
@@ -2035,64 +2033,53 @@ function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
   setSel(softly(trace(a, doc.w, doc.h)));
 }
-/* 圍起來填色、漏塗補色：從範圍的邊緣往內流，流不到的地方就是封閉的區域 */
-function closedIn(M, open, W, H, gap, grow) { // M 範圍、open 可以流動的像素；傳回封閉區域的遮罩。只計算範圍附近
-  let x0 = W, y0 = H, x1 = -1, y1 = -1;
-  for (let y = 0; y < H; y++) { const r = y * W, a = M.indexOf(1, r); if (a < 0) break; if (a >= r + W) { y = Math.floor(a / W) - 1; continue; } const b = M.lastIndexOf(1, r + W - 1) - r; if (y < y0) y0 = y; y1 = y; x0 = Math.min(x0, a - r); x1 = Math.max(x1, b); }
-  if (y1 < 0) return null;
-  const p = gap * 2 + grow + 2;
-  x0 = Math.max(0, x0 - p); y0 = Math.max(0, y0 - p); x1 = Math.min(W, x1 + 1 + p); y1 = Math.min(H, y1 + 1 + p);
-  const w = x1 - x0, h = y1 - y0, cut = m => { const o = new Uint8Array(w * h); for (let y = 0; y < h; y++) o.set(m.subarray((y + y0) * W + x0, (y + y0) * W + x1), y * w); return o; }, c = closedBox(cut(M), cut(open), w, h, gap, grow);
-  if (!c) return null;
-  const out = new Uint8Array(W * H);
-  for (let y = 0; y < h; y++) out.set(c.subarray(y * w, y * w + w), (y + y0) * W + x0);
-  return out;
-}
-function closedBox(M, open, W, H, gap, grow) {
-  const N = W * H, n = N >> 2, tail = n * 4, seeds = [], words = m => new Uint32Array(m.buffer, m.byteOffset, n); // 遮罩四個像素一組算，最後不足四個的逐個算
-  for (let y = 0, i = 0; y < H; y++) for (let x = 0, in1 = y > 0 && y < H - 1; x < W; x++, i++) {
-    if (!M[i]) continue;
-    if (in1 && x && x < W - 1 ? !(M[i - 1] & M[i + 1] & M[i - W] & M[i + W]) : (x && !M[i - 1]) || (x < W - 1 && !M[i + 1]) || (y && !M[i - W]) || (y < H - 1 && !M[i + W])) seeds.push(i);
-  }
-  if (!seeds.length) for (let i = 0; i < N; i++) if (i < W || i >= N - W || i % W === 0 || i % W === W - 1) seeds.push(i); // 圈住整張畫布：從畫布邊緣流入
-  const not = (a, b) => { // a 有、b 沒有的地方
-    const o = new Uint8Array(N), q = words(o), A = words(a), B = words(b);
-    for (let k = 0; k < n; k++) q[k] = A[k] & ~B[k];
-    for (let i = tail; i < N; i++) o[i] = a[i] & ~b[i];
-    return o;
+/* 填色範圍在背景計算，畫面不會停住 */
+let areaFx = null, areaJob = null; // areaJob：還沒算完的填色
+function areaLine() { if (!areaFx || areaFx.dead) areaFx = new FxLine(); return areaFx; }
+const areaFail = e => { console.warn(e); toast('填色範圍計算失敗，請再試一次。'); };
+function askArea(m, tr) { const { tol, gap, grow, cont } = S.opt; return areaLine().ask({ t: 'area', W: doc.w, H: doc.h, O: { tol, gap, grow, cont }, ...m }, tr); }
+/* 一次填色（可能填好幾塊）。圖層、顏色、選取範圍和先後順序都以按下時為準：還在算時接著畫的線，不會被蓋住，復原的順序也不會亂 */
+function areaStep(none) {
+  const c = color(), base = mkOp('f', { c, f: [] }), at = S.undo.length, last = S.undo[at - 1], my = opened, st = [];
+  let left = 0, ended = false, off = false, big = false;
+  const fin = () => {
+    if (!ended || left) return;
+    if (areaJob === job) areaJob = null;
+    if (off || my !== opened) return;
+    if (!st.length) { if (none && !big) toast(none, 2200); return; }
+    st.n = base.c === '' ? '清除' : '填色';
+    const i = S.undo.indexOf(last); // 接在按下時的最後一步後面
+    if (i === S.undo.length - 1 || (at && i < 0)) pushUndo(st); else { S.undo.splice(i + 1, 0, st); if (S.undo.length > 300) S.undo.shift(); S.redo = []; syncCmd(); }
+    histColor(c);
   };
-  const a = spread(open, W, H, seeds, 0), out = not(open, a);
-  if (gap) { // 有小縫隙的區域：把線加粗後再流一次，流不到的中心再長回去
-    const deep = not(open, dilate(not(M, open), W, H, gap)), b = spread(deep, W, H, seeds, 0), near = dilate(not(deep, b), W, H, gap), far = dilate(b, W, H, gap), q = words(out), P = words(open), E = words(near), F = words(far);
-    for (let k = 0; k < n; k++) q[k] |= P[k] & E[k] & ~F[k];
-    for (let i = tail; i < N; i++) out[i] |= open[i] & near[i] & ~far[i];
-  }
-  return out.indexOf(1) < 0 ? null : dilate(out, W, H, grow);
+  const job = {
+    ask(m, tr) {
+      left++;
+      askArea(m, tr).then(r => {
+        if (off || my !== opened || !r) return;
+        for (const f of r) {
+          if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { if (!big) toast('這個區域太複雜，請提高容許誤差後再試。'); big = true; continue; }
+          commit({ ...base, i: opId(), f }, st);
+        }
+      }).catch(areaFail).then(() => { left--; fin(); });
+    },
+    newest: () => S.undo[S.undo.length - 1] === last, // 按下之後沒有再做別的
+    end() { ended = true; fin(); },
+    cancel() { off = ended = true; if (areaJob === job) areaJob = null; if (my === opened) for (const s of [...st].reverse()) setU(s.op, 1); }
+  };
+  return areaJob = job;
 }
-function commonest(u, idx) { // 出現最多次的顏色
-  const n = new Map();
-  let c = 0, best = 0;
-  for (const i of idx) { const k = (n.get(u[i]) || 0) + 1; n.set(u[i], k); if (k > best) { best = k; c = u[i]; } }
-  return [c & 255, c >>> 8 & 255, c >>> 16 & 255, c >>> 24];
-}
-const likeAt = (D, c, t) => i => Math.abs(D[i] - c[0]) <= t && Math.abs(D[i + 1] - c[1]) <= t && Math.abs(D[i + 2] - c[2]) <= t && Math.abs(D[i + 3] - c[3]) <= t;
-function putClosed(m, put, none) {
-  const f = m ? trace(m, doc.w, doc.h) : [];
-  if (!f.length) { toast(none, 2200); return; }
-  if (f.reduce((n, s) => n + s.length, 0) > 1.5e6) { toast('這個區域太複雜，請提高容許誤差後再試。'); return; }
-  put(f);
-}
-function encFill(p, put) {
+function encFill(p) {
   const O = S.opt, W = doc.w, H = doc.h, ref = O.encr;
   if (ref && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return; }
-  const M = selMask([encPoly(p)], W, H), D = pageImage(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k)).data, edge = [], open = new Uint8Array(W * H);
-  closed(p).forEach((q, i, a) => { if (!i) return; const r = a[i - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - r[0], q[1] - r[1]))); for (let j = 0; j < n; j++) { const x = Math.floor(r[0] + (q[0] - r[0]) * j / n), y = Math.floor(r[1] + (q[1] - r[1]) * j / n); if (x >= 0 && y >= 0 && x < W && y < H) edge.push(y * W + x); } });
-  if (!edge.length) for (let x = 0; x < W; x++) edge.push(x);
-  const u = new Uint32Array(D.buffer), like = likeAt(D, commonest(u, edge), O.tol * 2.55); // 圈線經過最多的顏色就是還沒塗的底色
-  for (let i = Math.max(0, M.indexOf(1)), last = -1, on = false; i < open.length; i++) if (M[i]) { if (u[i] !== last) { last = u[i]; on = like(i * 4); } if (on) open[i] = 1; }
-  putClosed(closedIn(M, open, W, H, O.gap, O.grow), put, '圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
+  const D = pageImage(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k), !ref).data, idx = [], k = mk(W, H), job = areaStep('圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
+  closed(p).forEach((q, i, a) => { if (!i) return; const r = a[i - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - r[0], q[1] - r[1]))); for (let j = 0; j < n; j++) { const x = Math.floor(r[0] + (q[0] - r[0]) * j / n), y = Math.floor(r[1] + (q[1] - r[1]) * j / n); if (x >= 0 && y >= 0 && x < W && y < H) idx.push(y * W + x); } });
+  if (!idx.length) for (let x = 0; x < W; x++) idx.push(x);
+  k.ctx.fill(selPath([encPoly(p)]), 'evenodd');
+  const a = k.ctx.getImageData(0, 0, W, H).data;
+  job.ask({ k: 'enc', d: D, a, idx }, [D.buffer, a.buffer]); job.end(); // idx：圈線經過最多的顏色就是還沒塗的底色
 }
-function gapPen(d, put) { // 塗過的地方裡，把完全包在裡面的漏塗處補滿
+function gapPen(d) { // 塗過的地方裡，把完全包在裡面的漏塗處補滿
   const k = mk(doc.w, doc.h), x = k.ctx, z = S.opt.gsz, l = can();
   let p = d;
   x.fillStyle = x.strokeStyle = isColor(color()) ? color() : '#2fae5b'; x.lineCap = 'round'; x.lineWidth = z;
@@ -2104,27 +2091,22 @@ function gapPen(d, put) { // 塗過的地方裡，把完全包在裡面的漏塗
     move: q => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
     end: () => {
       off();
-      const O = S.opt, W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = pageImage(doc.bg, q => q === l).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, M = new Uint8Array(W * H), open = new Uint8Array(W * H), idx = [];
+      const W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = pageImage(doc.bg, q => q === l).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, idx = [], job = areaStep('塗過的地方沒有漏塗處。漏塗處要整塊都塗到才會補上。');
       for (let i = 0; i < W * H; i += 37) idx.push(i);
-      const like = likeAt(D, commonest(new Uint32Array(D.buffer), idx), O.tol * 2.55); // 其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
-      for (let i = 0; i < M.length; i++) if (a[i * 4 + 3] > 127) { M[i] = 1; if (A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1; }
-      putClosed(closedIn(M, open, W, H, 0, O.grow), put, '塗過的地方沒有漏塗處。漏塗處要整塊都塗到才會補上。');
+      job.ask({ k: 'gap', d: D, a, A, idx, O: { tol: S.opt.tol, gap: 0, grow: S.opt.grow } }, [D.buffer, a.buffer, A.buffer]); job.end(); // idx：其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
     }
   };
 }
 const inRef = k => { for (; k; k = k.up) if (k.m.rf) return true; return false; };
-function region(d, rf) {
-  const im = refImage(d, rf), O = S.opt;
-  return im && flood(im, Math.floor(d[0]), Math.floor(d[1]), O.tol, O.gap, O.grow, O.cont);
-}
 function refImage(d, rf) { // 填充與自動選取要參照的畫面
   const x = Math.floor(d[0]), y = Math.floor(d[1]), l = layerOf(S.lay);
   if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return null;
   if (rf === 'ref' && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return null; }
   if (rf === 'cur') return l ? l.cv.ctx.getImageData(0, 0, doc.w, doc.h) : null;
-  return pageImage(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k));
+  return pageImage(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k), rf === 'all');
 }
-function pageImage(bg, skip) { // 合成好的整張畫面。沿用暫存畫布，不必每次配置一整張
+function pageImage(bg, skip, all) { // 合成好的整張畫面。沿用暫存畫布，不必每次配置一整張。all：要的就是畫面上的樣子
+  if (all && doc.show && !doc.lazy.on && doc.dirty.empty && !doc.over && !doc.active.size && !(gpu && gpu.hold)) return doc.comp.ctx.getImageData(0, 0, doc.w, doc.h);
   const c = doc.tmp();
   if (bg) { c.ctx.fillStyle = bg; c.ctx.fillRect(0, 0, doc.w, doc.h); }
   doc.paintStack(c.ctx, { x: 0, y: 0, w: doc.w, h: doc.h }, skip);

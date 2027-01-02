@@ -16,19 +16,7 @@ function mk(w, h) {
 const settled = c => { c.ctx.getImageData(0, 0, 1, 1); return c; };
 function hash(s) { let h = 7; for (let i = 0; i < s.length; i++) h = Math.imul(h, 31) + s.charCodeAt(i) | 0; return h; }
 
-/* ---------- 座標壓縮：差分 + varint + base64 ---------- */
-function enc(a, st) {
-  const l = new Array(st).fill(0);
-  let s = '';
-  for (let i = 0; i < a.length; i++) {
-    const k = i % st, d = a[i] - l[k];
-    l[k] = a[i];
-    let v = d < 0 ? -d * 2 - 1 : d * 2;
-    while (v > 127) { s += String.fromCharCode(v & 127 | 128); v = Math.floor(v / 128); }
-    s += String.fromCharCode(v);
-  }
-  return btoa(s);
-}
+/* ---------- 座標壓縮：差分 + varint + base64（壓縮的 enc 在 filters.js） ---------- */
 function dec(str, st) {
   const s = atob(str), l = new Array(st).fill(0), o = [];
   let v = 0, m = 1;
@@ -1106,134 +1094,7 @@ function cleanAdj(a) {
   return { k: 'curve', v: [0, 1, 2, 3].map(i => { const c = Array.isArray(a.v) && a.v[i]; return Array.isArray(c) && c.length >= 4 && c.length <= 40 && c.length % 2 === 0 && c.every(n => typeof n === 'number' && n >= 0 && n <= 255) ? c.slice() : [0, 0, 255, 255]; }) };
 }
 
-/* ---------- 遮罩與輪廓 ---------- */
-function dilate(m, w, h, r) { // 遮罩往外長 r 像素（方形）。先左右、再上下，上下一次處理四個像素
-  if (r <= 0) return m;
-  const W = Math.ceil(w / 4), B = new Uint8Array(W * 4 * (h + r * 2)), A = new Uint32Array(B.buffer), out = new Uint8Array(w * h), E = w * h;
-  let e = -1; // 下一個空格的位置；跨列時沿用，不重複掃描
-  for (let i = m.indexOf(1); i >= 0 && i < E;) {
-    const y = Math.floor(i / w), o = y * w, q = (y + r) * W * 4;
-    if (e < i) { e = m.indexOf(0, i); if (e < 0) e = E; }
-    const b = Math.min(e, o + w); // 一段連續的像素
-    B.fill(1, q + Math.max(0, i - o - r), q + Math.min(w, b - o + r));
-    i = b < E && m[b] ? b : m.indexOf(1, b);
-  }
-  if (r < 3) { // 最常用的 1、2 像素：三列或五列一次併完
-    const o = w & 3 ? A : new Uint32Array(out.buffer), a = W, b = W * 2, c = W * 3, d = W * 4;
-    if (r === 1) for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b];
-    else for (let k = 0, e = W * h; k < e; k++) o[k] = A[k] | A[k + a] | A[k + b] | A[k + c] | A[k + d];
-    if (o !== A) return out;
-  } else for (let n = 1, L = r * 2 + 1; n < L;) { // 視窗長度倍增：a[y] |= a[y + t]
-    const t = Math.min(n, L - n), d = t * W;
-    for (let k = 0, e = A.length - d; k < e; k++) A[k] |= A[k + d];
-    n += t;
-  }
-  for (let y = 0; y < h; y++) out.set(B.subarray(y * W * 4, y * W * 4 + w), y * w);
-  return out;
-}
-/* 從 seeds 往上下左右流，碰到 m 裡等於 shut 的像素就停（m 只有 0 和 1）。傳回流到的地方 */
-function spread(m, w, h, seeds, shut) {
-  // 每次填滿兩道牆之間的一整段。先逐格走 32 格，還沒碰到才用內建搜尋：線條很密時，每段都呼叫反而慢
-  const out = new Uint8Array(w * h), st = seeds.slice(), rows = [], row = y => rows[y] || (rows[y] = m.subarray(y * w, y * w + w));
-  const next = (v, k, e, y) => { // 從 k 往右找第一個等於 v 的位置，最遠到 e
-    for (const n = Math.min(e, k + 32); k < n; k++) if (m[k] === v) return k;
-    if (k >= e) return e;
-    const o = y * w, j = row(y).indexOf(v, k - o);
-    return j < 0 ? e : Math.min(e, o + j);
-  };
-  while (st.length) {
-    const i = st.pop();
-    if (out[i] || m[i] === shut) continue;
-    const y = Math.floor(i / w), o = y * w, b = next(shut, i, o + w, y);
-    let a = i;
-    for (const n = Math.max(o, i - 32); a > n && m[a - 1] !== shut;) a--;
-    if (a > o && m[a - 1] !== shut) a = o + row(y).lastIndexOf(shut, a - o - 1) + 1;
-    if (b - a < 32) for (let k = a; k < b; k++) out[k] = 1; else out.fill(1, a, b);
-    for (let n = y - 1; n <= y + 1; n += 2) {
-      if (n < 0 || n >= h) continue;
-      const d = (n - y) * w, e = b + d;
-      for (let k = a + d; k < e;) {
-        if (m[k] === shut) { k = next(1 - shut, k, e, n); continue; }
-        if (!out[k]) st.push(k);
-        k = next(shut, k, e, n);
-      }
-    }
-  }
-  return out;
-}
-/* 填色與自動選取：從 (sx, sy) 流到顏色相近的地方 */
-function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
-  const { width: w, height: h, data: d } = im, N = w * h, q = (sy * w + sx) * 4, R = d[q], G = d[q + 1], B = d[q + 2], A = d[q + 3], bar = new Uint8Array(N);
-  const t = tol * 2.55, u = new Uint32Array(d.buffer, d.byteOffset, N), U = u[sy * w + sx];
-  for (let i = 0, last = U, on = 0; i < N; i++) { // 顏色和前一個像素相同就沿用判斷
-    const v = u[i];
-    if (v !== last) { last = v; const j = i * 4; on = Math.abs(d[j] - R) > t || Math.abs(d[j + 1] - G) > t || Math.abs(d[j + 2] - B) > t || Math.abs(d[j + 3] - A) > t ? 1 : 0; }
-    if (on) bar[i] = 1;
-  }
-  let out;
-  if (!contiguous) out = bar.map(v => v ^ 1);
-  else {
-    let wall = gap ? dilate(bar, w, h, gap) : bar;
-    if (wall[sy * w + sx]) { wall = bar; gap = 0; }
-    out = spread(wall, w, h, [sy * w + sx], 1);
-    if (gap) {
-      out = dilate(out, w, h, gap);
-      const n = N >> 2, o = new Uint32Array(out.buffer, 0, n), q = new Uint32Array(bar.buffer, 0, n);
-      for (let k = 0; k < n; k++) o[k] &= ~q[k];
-      for (let i = n * 4; i < N; i++) if (bar[i]) out[i] = 0;
-    }
-  }
-  return dilate(out, w, h, grow);
-}
-function rdp(p, eps) {
-  const n = p.length / 2, keep = new Uint8Array(n), st = [[0, n - 1]];
-  keep[0] = keep[n - 1] = 1;
-  while (st.length) {
-    const [a, b] = st.pop();
-    if (b - a < 2) continue;
-    const x = p[a * 2], y = p[a * 2 + 1], dx = p[b * 2] - x, dy = p[b * 2 + 1] - y, L = Math.hypot(dx, dy);
-    let m = 0, k = -1;
-    for (let i = a + 1; i < b; i++) {
-      const u = p[i * 2] - x, v = p[i * 2 + 1] - y, q = L ? Math.abs(u * dy - v * dx) / L : Math.hypot(u, v);
-      if (q > m) { m = q; k = i; }
-    }
-    if (m > eps) { keep[k] = 1; st.push([a, k], [k, b]); }
-  }
-  const o = [];
-  for (let i = 0; i < n; i++) if (keep[i]) o.push(p[i * 2], p[i * 2 + 1]);
-  return o;
-}
-function trace(m, w, h) { // 遮罩 → 輪廓多邊形
-  const seen = new Uint8Array(w * h), at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x], out = [];
-  const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
-  // 方向 d 前方右側 / 左側像素相對於頂點的偏移
-  const RX = [0, -1, -1, 0], RY = [0, 0, -1, -1], LX = [0, 0, -1, -1], LY = [-1, 0, 0, -1];
-  const N = w * h, M = new Uint32Array(m.buffer, m.byteOffset, N >> 2), sh = (4 - w % 4) % 4 * 8, back = Math.ceil(w / 4); // 輪廓只會從「自己有、上面沒有」的像素開始：四個一組，都不是就跳過
-  for (let i = 0; i < N; i++) {
-    if (i >= w && !(i & 3)) {
-      const E = N >> 2;
-      let k = i >> 2;
-      if (sh) while (k < E && !(M[k] & ~(M[k - back] >>> sh | M[k - back + 1] << 32 - sh))) k++;
-      else while (k < E && !(M[k] & ~M[k - back])) k++;
-      i = k << 2;
-      if (i >= N) break;
-    }
-    if (!m[i] || seen[i] || (i >= w && m[i - w])) continue;
-    const y = Math.floor(i / w), x = i - y * w, p = [];
-    let vx = x, vy = y, d = 0;
-    do {
-      if (d === 0) seen[vy * w + vx] = 1;
-      p.push(vx * 2 + DX[d], vy * 2 + DY[d]);
-      vx += DX[d]; vy += DY[d];
-      if (!at(vx + RX[d], vy + RY[d])) d = (d + 1) & 3;
-      else if (at(vx + LX[d], vy + LY[d])) d = (d + 3) & 3;
-    } while (vx !== x || vy !== y || d !== 0);
-    p.push(p[0], p[1]);
-    const s = rdp(p, .75);
-    if (s.length >= 6) out.push(enc(s, 2));
-  }
-  return out;
-}
+/* ---------- 選取範圍 → 遮罩（漫延與描輪廓在 filters.js） ---------- */
 function selMask(sel, w, h) {
   const c = mk(w, h), m = new Uint8Array(w * h);
   c.ctx.fill(selPath(sel), 'evenodd');
