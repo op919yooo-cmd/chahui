@@ -262,21 +262,37 @@ class Rect {
   }
   static full(w, h) { const r = new Rect(); r.a = r.b = 0; r.c = w; r.d = h; return r; }
 }
+/* 硬邊線段 [x0,y0,r0,x1,y1,r1,…]：同方向、同粗細、等長又相連的合成一段，at 記下每段從第幾小段開始、有幾小段。
+   只用來找出要填的範圍，邊緣的像素仍然用原本的小段計算，結果才會一模一樣。只用在圖形預覽 */
+function unite(s) {
+  const o = [], at = [];
+  let n = -6;
+  for (let k = 0; k < s.length; k += 6) {
+    const r = s[k + 2], bx = s[k + 3] - s[k], by = s[k + 4] - s[k + 1], m = at[at.length - 1];
+    if (n >= 0 && r === s[k + 5] && r === o[n + 2] && r === o[n + 5] && s[k] === o[n + 3] && s[k + 1] === o[n + 4]) {
+      const ax = (o[n + 3] - o[n]) / m, ay = (o[n + 4] - o[n + 1]) / m;
+      if (Math.abs(ax - bx) < 1e-9 && Math.abs(ay - by) < 1e-9) { o[n + 3] = s[k + 3]; o[n + 4] = s[k + 4]; at[at.length - 1]++; continue; }
+    }
+    n += 6; at.push(k, 1);
+    for (let j = 0; j < 6; j++) o.push(s[k + j]);
+  }
+  return { o, at };
+}
 /* 碰到的 128×128 格子。斜畫時只有沿線的格子要重新合成，不必重算整個外接矩形 */
-const CZ = 7;
+const CZ = 7, FZ = 6; // FZ：圖形預覽用的細格，64×64
 class Cells {
-  constructor(w, h) { this.w = w; this.h = h; this.n = (w + 127) >> CZ; this.m = (h + 127) >> CZ; this.f = new Uint8Array(this.n * this.m); this.on = false; }
+  constructor(w, h, z = CZ) { this.z = z; this.w = w; this.h = h; this.n = (w + (1 << z) - 1) >> z; this.m = (h + (1 << z) - 1) >> z; this.f = new Uint8Array(this.n * this.m); this.on = false; }
   box(a, b, c, d) { // 和 Rect.int 一樣往外多 2 像素
     if (!(a < c)) return;
-    const x0 = Math.max(0, Math.floor(a) - 2) >> CZ, y0 = Math.max(0, Math.floor(b) - 2) >> CZ, x1 = Math.min(this.w, Math.ceil(c) + 2) - 1 >> CZ, y1 = Math.min(this.h, Math.ceil(d) + 2) - 1 >> CZ;
+    const z = this.z, x0 = Math.max(0, Math.floor(a) - 2) >> z, y0 = Math.max(0, Math.floor(b) - 2) >> z, x1 = Math.min(this.w, Math.ceil(c) + 2) - 1 >> z, y1 = Math.min(this.h, Math.ceil(d) + 2) - 1 >> z;
     for (let y = y0; y <= y1; y++) for (let x = x0, o = y * this.n; x <= x1; x++) this.f[o + x] = 1;
     this.on = true;
   }
-  rect(r) { for (let y = r.y >> CZ; y << CZ < r.y + r.h; y++) for (let x = r.x >> CZ; x << CZ < r.x + r.w; x++) this.f[y * this.n + x] = 1; this.on = true; } // 剛好這個矩形
+  rect(r) { const z = this.z; for (let y = r.y >> z; y << z < r.y + r.h; y++) for (let x = r.x >> z; x << z < r.x + r.w; x++) this.f[y * this.n + x] = 1; this.on = true; } // 剛好這個矩形
   or(o) { if (o && o.on) { for (let i = 0; i < this.f.length; i++) if (o.f[i]) this.f[i] = 1; this.on = true; } }
   clear() { if (this.on) { this.f.fill(0); this.on = false; } }
   runs(r) { // 同列相鄰的合併，上下兩列左右範圍相同也合併；只留 r 之內
-    const out = [], { n, m, f } = this;
+    const out = [], { n, m, f, z } = this;
     let up = [];
     for (let y = 0; y < m; y++) {
       const row = [];
@@ -290,7 +306,7 @@ class Cells {
       }
       up = row;
     }
-    return out.map(t => meet(r, { x: t[0] << CZ, y: t[2] << CZ, w: t[1] - t[0] << CZ, h: t[3] - t[2] << CZ })).filter(Boolean);
+    return out.map(t => meet(r, { x: t[0] << z, y: t[2] << z, w: t[1] - t[0] << z, h: t[3] - t[2] << z })).filter(Boolean);
   }
 }
 const meet = (a, b) => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y; return w > 0 && h > 0 ? { x, y, w, h } : null; };
@@ -556,6 +572,7 @@ class Stroke {
     this.dirty = new Rect(); this.all = new Rect();
     this.cells = new Cells(this.W.width, this.W.height); this.span = new Cells(this.W.width, this.W.height); // 還沒更新到畫面的格子、這一筆碰過的所有格子
     this.all.cells = this.span;
+    if (op._fine) this.all.fine = this.fine = new Cells(this.W.width, this.W.height, FZ); // 圖形預覽：記下更細的格子
     this.car = null; this.pend = null;
     const chisel = b.k === 'stamp' && b.tip === 'round' && b.hd >= .8 && b.fl > .99 && !b.po && b.sp <= .3 && b.ct === 1 && b.pz === 1 && !b.sc && !b.jt && !b.ra && !b.cj && (!b.fa || b.ro === 1);
     this.hard = b.k === 'pen' || chisel; // 邊緣由距離算出，重疊不會變硬
@@ -610,7 +627,7 @@ class Stroke {
     ctx.clearRect(r.x, r.y, r.w, r.h); blit(ctx, this.W, r);
     if (k) { ctx.clearRect(k.x, k.y, k.w, k.h); blit(ctx, this.doc.V, k); }
   }
-  hit(x, y, r, e) { this.dirty.add(x, y, r); r = e || r; if (!this.hard) this.cells.box(x - r, y - r, x + r, y + r); } // e：格子要記得更大的半徑。硬邊筆的格子由 fillSegs 記
+  hit(x, y, r, e) { this.dirty.add(x, y, r); r = e || r; if (this.fine && !this.hard) this.fine.box(x - r, y - r, x + r, y + r); if (!this.hard) this.cells.box(x - r, y - r, x + r, y + r); } // e：格子要記得更大的半徑。硬邊筆的格子由 fillSegs 記
   mark(x, y, r, e) {
     const ms = this.mats;
     if (!ms) { this.hit(x, y, r, e); return; }
@@ -678,6 +695,7 @@ class Stroke {
     for (let i = 0, n = ms ? ms.length : 1; i < n; i++) {
       const m = ms && ms[i], a = m ? m[0] * x0 + m[2] * y0 + m[4] : x0, b = m ? m[1] * x0 + m[3] * y0 + m[5] : y0, c = m ? m[0] * x1 + m[2] * y1 + m[4] : x1, d = m ? m[1] * x1 + m[3] * y1 + m[5] : y1;
       const l = Math.min(a, c) - e, t = Math.min(b, d) - e, r = Math.max(a, c) + e, u = Math.max(b, d) + e;
+      if (this.fine) this.fine.box(l, t, r, u);
       let g = P[i];
       if (g && (Math.max(g.r, r) - Math.min(g.l, l)) * (Math.max(g.u, u) - Math.min(g.t, t)) > 3e4 + 3 * (r - l) * (u - t)) { this.fillSegs(g); g = null; }
       if (!g) g = P[i] = { s: [], l, t, r, u, E: this.nib && this.nib[i] };
@@ -727,7 +745,7 @@ class Stroke {
   fillSegs(g) {
     const c = this.W.ctx, X = Math.max(0, Math.floor(g.l)), Y = Math.max(0, Math.floor(g.t)), w = Math.min(this.W.width, Math.ceil(g.r)) - X, h = Math.min(this.W.height, Math.ceil(g.u)) - Y;
     if (w <= 0 || h <= 0) return;
-    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), s = g.s, was = o.slice(), col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0, E = g.E, hd = this.b.k === 'stamp' && this.b.hd < .97 ? this.b.hd : 1, ex = E ? .5 / this.b.ro : 0;
+    const im = c.getImageData(X, Y, w, h), o = new Uint32Array(im.data.buffer), U = this.fine && !g.E ? unite(g.s) : null, s = U ? U.o : g.s, was = o.slice(), col = this.rgb[0] | this.rgb[1] << 8 | this.rgb[2] << 16, full = (col | 0xff000000) >>> 0, E = g.E, hd = this.b.k === 'stamp' && this.b.hd < .97 ? this.b.hd : 1, ex = E ? .5 / this.b.ro : 0;
     const A = new Int32Array(h), B = new Int32Array(h); // 每一列已經填滿的範圍，後面的線段可以跳過
     let lo, hi;
     for (let k = 0; k < s.length; k += 6) {
@@ -753,6 +771,20 @@ class Stroke {
           if (n > o[i + x] >>> 24) o[i + x] = (col | (n > 255 ? 255 : n) << 24) >>> 0;
         }
       };
+      const f0 = U ? U.at[k / 3] : 0, fn = U ? U.at[k / 3 + 1] : 1, S = g.s;
+      const putU = fn > 1 && ((a, b, v, i) => { const yy = i / w + .5; // 合併過的線段：最大值一定出現在投影點附近的三小段
+        for (let x = a; x < b; x++) {
+          const j = Math.floor(((x + .5 - x0) * ux + v * uy) / L * fn), e1 = Math.min(fn - 1, j + 1);
+          let best = 0;
+          for (let z = Math.min(fn - 1, Math.max(0, j - 1)); z <= e1 || z === 0; z++) {
+            const c = f0 + z * 6, X0 = S[c] - X, Y0 = S[c + 1] - Y, r0 = S[c + 2], dx = S[c + 3] - S[c], dy = S[c + 4] - S[c + 1], L = Math.hypot(dx, dy), p = x + .5 - X0, V = yy - Y0;
+            let t = L ? (p * (dx / L) + V * (dy / L)) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const e = p - t * dx, f = V - t * dy, q = Math.sqrt(e * e + f * f), n = ((Math.min(q + .5, r0) - Math.max(q - .5, -r0)) * 255 + .5) | 0;
+            if (n > best) best = n;
+          }
+          if (best > o[i + x] >>> 24) o[i + x] = (col | (best > 255 ? 255 : best) << 24) >>> 0;
+        }
+      });
       let ax, ay, bx, by, sx, sy, M, px, py;
       if (E) { [ax, bx, ay, by] = E; sx = ax * dx + bx * dy; sy = ay * dx + by * dy; M = Math.hypot(sx, sy); px = M ? sx / M : 0; py = M ? sy / M : 0; }
       const spanE = (v, q) => { // 同 span，但在拉成正圓的座標裡算
@@ -787,7 +819,7 @@ class Stroke {
           if (n > o[i + x] >>> 24) o[i + x] = (col | (n > 255 ? 255 : n) << 24) >>> 0;
         }
       };
-      const sp = E ? spanE : span, pt = E ? putE : hd < 1 ? putS : put, Ro = E ? Math.max(r0, r0 + dr) + ex : R, Ri = E ? Math.min(r0, r0 + dr) * hd - ex : hd < 1 ? Math.min(r0, r0 + dr) * hd - .5 : I;
+      const sp = E ? spanE : span, pt = E ? putE : hd < 1 ? putS : fn > 1 ? putU : put, Ro = E ? Math.max(r0, r0 + dr) + ex : R, Ri = E ? Math.min(r0, r0 + dr) * hd - ex : hd < 1 ? Math.min(r0, r0 + dr) * hd - .5 : I;
       for (let y = Math.max(0, Math.floor(Math.min(y0, y0 + dy) - R)), E = Math.min(h, Math.ceil(Math.max(y0, y0 + dy) + R) + 1); y < E; y++) {
         const v = y + .5 - y0, i = y * w;
         sp(v, Ro);
@@ -1144,7 +1176,7 @@ class Doc {
     this.T = mk(w, h); this.L = mk(w, h); 
     this.active = new Set(); // 進行中的筆劃 {l, s}
     this.over = null;        // 變形 / 濾鏡預覽 {l, draw(ctx, r)}
-    this.dirty = Rect.full(w, h); this.cells = new Cells(w, h); this.whole = true;
+    this.dirty = Rect.full(w, h); this.cells = new Cells(w, h); this.fine = new Cells(w, h, FZ); this.whole = true;
     this.bg2 = false;        // 濾鏡是否在背景計算（只有正在編輯的畫布）
     this.lazy = new Cells(w, h); this.turn = 0; this.px = 1.3e5; // 可以分幾幀慢慢更新的格子
     this.show = null;        // 畫面上看到的畫布；comp 留在記憶體負責合成與取色
@@ -1190,8 +1222,17 @@ class Doc {
     return c;
   }
   touch(r) { this.vers++; if (!r) this.whole = true; else if (r.cells) this.cells.or(r.cells); else if (!r.empty) this.cells.box(r.a, r.b, r.c, r.d); this.dirty.join(r || Rect.full(this.w, this.h)); }
+  /* 圖形預覽用：只更新線條附近的 64×64 小格。細線用 128 的格子更新，大多是沒有變的像素。
+     只用在途中，放手後照常用 128 的格子重新合成 */
+  touchFine(f, r) { if (r.empty) return; this.vers++; this.fine.or(f); this.dirty.join(r); }
+  coarse() { // 有別的地方也要更新：併回 128 的格子
+    const { n, m, f } = this.fine;
+    if (!this.fine.on) return;
+    for (let y = 0; y < m; y++) for (let x = 0; x < n; x++) if (f[y * n + x]) this.cells.f[(y >> CZ - FZ) * this.cells.n + (x >> CZ - FZ)] = 1;
+    this.cells.on = true; this.fine.clear();
+  }
   /* 整張改成慢慢更新。畫面已經由別的方式顯示正確的樣子時用 */
-  putOff() { this.dirty.reset(); this.cells.clear(); this.whole = false; this.touchSoon(); }
+  putOff() { this.dirty.reset(); this.cells.clear(); this.fine.clear(); this.whole = false; this.touchSoon(); }
   touchSoon(r) { if (r && r.empty) return; this.vers++; if (r) this.lazy.box(r.a, r.b, r.c, r.d); else { this.lazy.f.fill(1); this.lazy.on = true; } } // 整張都要更新，但可以分幾幀做：看得到的先
   some(all) { // 把排隊的格子搬一部分到這一幀。從上次停下的地方繼續，一直有新的更新時下半部才不會輪不到
     const z = this.lazy, { n, m, f } = z;
@@ -1759,6 +1800,7 @@ class Doc {
   raw(l, r) {
     if (l.pend && !l.m.del && !l.ops.length) return l.cv;
     const ov = this.ovOf(l.id);
+    if (ov && this.ahead === ov) return this.L;
     let hit = null;
     if (ov) { hit = this.L; hit.ctx.clearRect(r.x, r.y, r.w, r.h); ov.draw(hit.ctx, r); }
     for (const a of this.active) if (a.l === l.id) {
@@ -1941,7 +1983,7 @@ class Doc {
     if (often) return false;
     if (this.whole) this.lazy.f.fill(1); else this.lazy.or(this.cells);
     this.lazy.on = this.veil = true;
-    this.dirty.reset(); this.cells.clear(); this.whole = false;
+    this.dirty.reset(); this.cells.clear(); this.fine.clear(); this.whole = false;
     return false;
   }
   render(slow) { // slow：可以慢慢更新的部分，這一幀只做一些
@@ -1968,19 +2010,24 @@ class Doc {
     }
     if (this.dirty.empty) return false;
     const T = this.tree(), rim = id => (T.get(id) || []).reduce((n, l) => l.m.v === 0 ? n : Math.max(n, (l.m.ef ? l.m.ef[0] + 1 : 0) + (l.m.fo ? rim(l.id) : 0)), 0), c = this.comp.ctx;
-    const q = this.dirty.int(this.w, this.h), e = rim(''), rs = q.w <= 0 || q.h <= 0 ? [] : this.whole || e ? [this.grow(q, e)] : this.cells.runs(q); // 邊界效果會影響到遠處，仍用整個矩形
+    const q = this.dirty.int(this.w, this.h), e = rim(''), thin = this.fine.on && !this.whole && !e && !this.active.size && !this.cells.on;
+    if (!thin) this.coarse();
+    const rs = q.w <= 0 || q.h <= 0 ? [] : this.whole || e ? [this.grow(q, e)] : (thin ? this.fine : this.cells).runs(q); // 邊界效果會影響到遠處，仍用整個矩形
     const all = rs.length === 1 && rs[0].w * rs[0].h > this.w * this.h * .6;
-    this.dirty.reset(); this.cells.clear(); this.whole = false;
+    this.dirty.reset(); this.cells.clear(); this.fine.clear(); this.whole = false;
     if (!rs.length) return false;
     if (rs.length === 1 && rs[0].w === this.w && rs[0].h === this.h) { const h = this.h >> 1; rs[0] = { x: 0, y: 0, w: this.w, h }; rs.push({ x: 0, y: h, w: this.w, h: this.h - h }); } // 整張也分兩塊合成，捨入才會和分格更新完全一樣
-    const steps = this.steps(T, ''), n = this.below(T, steps);
+    const steps = this.steps(T, ''), n = this.below(T, steps), ov = thin && this.over && !this.over.also && !steps.some(s => s.clips.length || s.l.m.fo || s.l.m.aj || s.l.mask || (s.l.wait && s.l.wait.show)) ? this.over : null;
+    if (ov) { for (const r of rs) { this.L.ctx.clearRect(r.x, r.y, r.w, r.h); ov.draw(this.L.ctx, r); } this.ahead = ov; } // 小塊很多：預覽的圖層先全部畫好，合成完再一起搬到畫面，不必每塊都等畫布
     for (const r of rs) {
       c.clearRect(r.x, r.y, r.w, r.h);
       if (n) this.fill(c, r, T, steps, n);
       else if (this.bg) { c.fillStyle = this.bg; c.fillRect(r.x, r.y, r.w, r.h); }
       for (let i = n; i < steps.length; i++) this.paintStep(c, r, null, T, steps[i], 0);
+      if (ov) continue;
       if (this.show && !all && !this.veil) this.copy(r); else settled(this.comp); // 每格合成完就真正畫完，接著改暫存畫布才不會被整張複製
     }
+    if (ov) { this.ahead = null; if (this.show && !all && !this.veil) for (const r of rs) this.copy(r); }
     if (all && !this.veil) { this.copy(); this.stale = false; }
     return true;
   }

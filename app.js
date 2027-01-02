@@ -1199,6 +1199,7 @@ function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
   return n < doc.w * doc.h * .3 ? null : gpu = new Gpu(doc);
 }
 /* 圖形、漸層、對話框等拖曳時的預覽。只清除上一次畫到的地方、只更新有變的格子 */
+const touchAt = a => a.fine ? doc.touchFine(a.fine, a) : doc.touch(a);
 function preview(ops) {
   const g = gpuFor(ops);
   if (g) { g.set(ops); return; }
@@ -1209,15 +1210,15 @@ function preview(ops) {
   for (const r of same ? was.rs : [all]) { c.clearRect(r.x, r.y, r.w, r.h); if (whole) blit(c, l.cv, r); }
   const st = { doc, l, whole, cv: l.cv, rev: l.rev, rs: [], at: [] };
   for (const op of ops) {
-    const o = { ...op }; delete o.al;
+    const o = { ...op, ...(op.k === 'b' ? { _fine: 1 } : {}) }; delete o.al;
     const a = doc.apply({ cv: pvc }, o) || Rect.full(doc.w, doc.h);
     if (a.empty) continue;
     st.at.push(a); st.rs.push(...(a.cells ? a.cells.runs(a.int(doc.w, doc.h)) : [a.int(doc.w, doc.h)]));
   }
   pvc.st = st;
   doc.over = st.over = { l: l.id, draw: (c, r) => { if (!whole) blit(c, l.cv, r); blit(c, pvc, r); } };
-  if (on && same && was.l === l) was.at.forEach(a => doc.touch(a)); else if (old) doc.touch();
-  st.at.forEach(a => doc.touch(a));
+  if (on && same && was.l === l) was.at.forEach(touchAt); else if (old) doc.touch();
+  st.at.forEach(touchAt);
 }
 const noPreview = () => {
   unhold();
