@@ -2239,15 +2239,33 @@ function pageImage(bg, skip, all, r = { x: 0, y: 0, w: doc.w, h: doc.h }) { // �
 }
 
 /* ---------- 變形 ---------- */
-function bounds(c, sel) {
-  const w = doc.w, H = doc.h, t = mk(w, H);
-  if (sel && !sel.f) t.ctx.clip(selPath(sel), 'evenodd');
-  t.ctx.drawImage(c, 0, 0);
-  if (sel && sel.f) softKeep(t.ctx, softMask(sel, sel.f, w, H), { x: 0, y: 0, w, h: H });
-  const d = new Uint32Array(t.ctx.getImageData(0, 0, w, H).data.buffer);
-  let x0 = w, y0 = H, x1 = -1, y1 = -1;
-  for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (d[y * w + x] >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
-  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, cut: t };
+function contentRect(c, r) { // r 這塊裡有內容的範圍。從四邊往內讀，碰到內容就停，不必讀整張
+  const S = 64, hit = (x, y, w, h, scan) => scan(new Uint32Array(c.ctx.getImageData(x, y, w, h).data.buffer), w);
+  const top = (d, w) => { for (let i = 0; i < d.length; i++) if (d[i] >>> 24) return Math.floor(i / w); return -1; }, low = (d, w) => { for (let i = d.length - 1; i >= 0; i--) if (d[i] >>> 24) return Math.floor(i / w); return -1; };
+  const left = (d, w) => { let m = w; for (let o = 0; o < d.length && m; o += w) for (let x = 0; x < m; x++) if (d[o + x] >>> 24) m = x; return m < w ? m : -1; }, right = (d, w) => { let m = -1; for (let o = 0; o < d.length && m < w - 1; o += w) for (let x = w - 1; x > m; x--) if (d[o + x] >>> 24) m = x; return m; };
+  let x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h, k = -1;
+  if (r.w <= 0 || r.h <= 0) return null;
+  while (y0 < y1) { const n = Math.min(S, y1 - y0); k = hit(x0, y0, r.w, n, top); if (k >= 0) { y0 += k; break; } y0 += n; }
+  if (k < 0) return null;
+  for (;;) { const n = Math.min(S, y1 - y0); k = hit(x0, y1 - n, r.w, n, low); if (k >= 0) { y1 += k + 1 - n; break; } y1 -= n; }
+  for (;;) { const n = Math.min(S, x1 - x0); k = hit(x0, y0, n, y1 - y0, left); if (k >= 0) { x0 += k; break; } x0 += n; }
+  for (;;) { const n = Math.min(S, x1 - x0); k = hit(x1 - n, y0, n, y1 - y0, right); if (k >= 0) { x1 += k + 1 - n; break; } x1 -= n; }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function bounds(c, sel, box) { // 圖層（選取範圍內）有內容的範圍，cut 是那些內容。box：圖層記著的外框
+  const w = doc.w, H = doc.h, full = { x: 0, y: 0, w, h: H };
+  let r = box ? box.empty ? null : box.int(w, H) : full, cut = c;
+  if (r && sel) {
+    const m = sel.f ? softMask(sel, sel.f, w, H) : null, q = m ? meet(full, { x: m.x, y: m.y, w: m.cv.width, h: m.cv.height }) : selEdge(sel).int(w, H);
+    r = q && meet(r, q);
+    if (!r || r.w <= 0 || r.h <= 0) return null;
+    cut = mk(w, H);
+    if (!m) cut.ctx.clip(selPath(sel), 'evenodd');
+    blit(cut.ctx, c, r);
+    if (m) softKeep(cut.ctx, m, r);
+  }
+  const b = r && contentRect(cut, r);
+  return b && { ...b, cut };
 }
 /* 圖層多選：目前圖層以外另外勾選的圖層。只在目前圖層沒換掉時有效 */
 const multi = () => S.ms && S.msOf === S.lay ? [...S.ms].filter(id => id !== S.lay && layerOf(id)) : [];
@@ -2279,7 +2297,7 @@ function startTransform(box) {
   if (T) return false;
   const ls = xfTargets();
   if (!ls) return false;
-  const ps = ls.map(l => ({ l, b: bounds(l.cv, S.sel) })).filter(p => p.b), main = ps.filter(p => !p.l.m.mo || ls.length === 1);
+  const ps = ls.map(l => ({ l, b: bounds(l.cv, S.sel, l.box) })).filter(p => p.b), main = ps.filter(p => !p.l.m.mo || ls.length === 1);
   if (!main.length) { toast(ls.length > 2 ? '選到的圖層沒有內容。' : '這個圖層（或選取範圍）沒有內容。'); return false; }
   const parts = ps.map(({ l, b }) => { // 不動的部分 + 變形中的部分
     let base = null;
@@ -2533,7 +2551,7 @@ async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一�
 }
 let clip = null;
 function layerCut() { // 目前圖層（或選擇範圍內）的圖案，裁掉四周的空白
-  const l = layerOf(S.lay), b = l && bounds((doc.tree(), l.mask) && l.mask.m.v ? doc.src(l, { x: 0, y: 0, w: doc.w, h: doc.h }) : l.cv, S.sel);
+  const l = layerOf(S.lay), masked = l && (doc.tree(), l.mask) && l.mask.m.v, b = l && bounds(masked ? doc.src(l, { x: 0, y: 0, w: doc.w, h: doc.h }) : l.cv, S.sel, masked ? null : l.box);
   if (!b) return null;
   const c = mk(b.w, b.h); c.ctx.drawImage(b.cut, -b.x, -b.y);
   return { c, x: b.x, y: b.y };
