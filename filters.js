@@ -540,7 +540,7 @@ function flood(im, sx, sy, tol, gap, grow, contiguous = true) {
     if (on) bar[i] = 1;
   }
   let out;
-  if (!contiguous) out = bar.map(v => v ^ 1);
+  if (!contiguous) out = flipped(bar);
   else {
     let wall = gap ? dilate(bar, w, h, gap) : bar;
     if (wall[sy * w + sx]) { wall = bar; gap = 0; }
@@ -572,7 +572,13 @@ function rdp(p, eps) {
   for (let i = 0; i < n; i++) if (keep[i]) o.push(p[i * 2], p[i * 2 + 1]);
   return o;
 }
-function trace(m, w, h) { // 遮罩 → 輪廓多邊形
+function flipped(m) { // 遮罩裡外對調，四個一組
+  const o = new Uint8Array(m.length), n = m.length >> 2, a = new Uint32Array(m.buffer, m.byteOffset, n), b = new Uint32Array(o.buffer, 0, n);
+  for (let k = 0; k < n; k++) b[k] = a[k] ^ 0x1010101;
+  for (let i = n * 4; i < m.length; i++) o[i] = m[i] ^ 1;
+  return o;
+}
+function trace(m, w, h, ox = 0, oy = 0) { // 遮罩 → 輪廓多邊形。m 只是畫布上的一塊時，ox、oy 是它的左上角
   const seen = new Uint8Array(w * h), at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x], out = [];
   const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
   // 方向 d 前方右側 / 左側像素相對於頂點的偏移
@@ -599,6 +605,7 @@ function trace(m, w, h) { // 遮罩 → 輪廓多邊形
     } while (vx !== x || vy !== y || d !== 0);
     p.push(p[0], p[1]);
     const s = rdp(p, .75);
+    if (ox || oy) for (let k = 0; k < s.length; k += 2) { s[k] += ox * 2; s[k + 1] += oy * 2; }
     if (s.length >= 6) out.push(enc(s, 2));
   }
   return out;

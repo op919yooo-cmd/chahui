@@ -1127,13 +1127,19 @@ function cleanAdj(a) {
 }
 
 /* ---------- 選取範圍 → 遮罩（漫延與描輪廓在 filters.js） ---------- */
-function selMask(sel, w, h) {
-  const c = mk(w, h), m = new Uint8Array(w * h);
-  c.ctx.fill(selPath(sel), 'evenodd');
-  const d = new Uint32Array(c.ctx.getImageData(0, 0, w, h).data.buffer);
-  for (let i = 0; i < m.length; i++) m[i] = d[i] >>> 31; // 不透明度 128 以上
+const selEdge = (sel, r = new Rect()) => { for (const s of sel) { const a = dec(s, 2); for (let i = 0; i + 1 < a.length; i += 2) r.add(a[i] / 2, a[i + 1] / 2, 0); } return r; }; // 選取範圍的外框
+function selPatch(sel, r, w, h) { // 畫布（w×h）上 r 這塊的遮罩
+  const m = new Uint8Array(r.w * r.h), q = selEdge(sel).int(w, h), a = Math.max(q.x, r.x), b = Math.max(q.y, r.y), W = Math.min(q.x + q.w, r.x + r.w) - a, e = Math.min(q.y + q.h, r.y + r.h);
+  if (W <= 0 || e <= b) return m;
+  const x = mk(w, q.h).ctx; // 整寬、從外框上緣畫起，邊緣才會和畫在整張上完全相同；分段畫會差一點
+  x.translate(0, -q.y); x.fill(selPath(sel), 'evenodd');
+  for (let y = b; y < e; y += 512) { // 分段讀，不必一次拿整張
+    const n = Math.min(512, e - y), d = new Uint32Array(x.getImageData(a, y - q.y, W, n).data.buffer);
+    for (let v = 0, k = 0; v < n; v++) for (let i = (y + v - r.y) * r.w + a - r.x, z = i + W; i < z; i++) m[i] = d[k++] >>> 31; // 不透明度 128 以上
+  }
   return m;
 }
+const selMask = (sel, w, h) => selPatch(sel, { x: 0, y: 0, w, h }, w, h); // 整張的遮罩
 
 /* ---------- 文件與圖層 ---------- */
 const BLENDS = [

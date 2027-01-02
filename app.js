@@ -2090,19 +2090,26 @@ function lassoTool(d, done) {
 function selPen(d, e, del) { // 選取筆：畫過的地方加入（或移出）選擇範圍；綠色＝加入，紅色＝移出
   const k = mk(doc.w, doc.h), x = k.ctx, w = e => Math.max(1, S.opt.spz * (S.opt.spp ? .15 + .85 * pressure(e) : 1));
   let p = d, lw = w(e);
+  const ink = new Rect();
+  ink.add(d[0], d[1], lw / 2 + 1);
   x.fillStyle = x.strokeStyle = del ? '#e0483e' : '#2fae5b'; x.lineCap = 'round';
   x.beginPath(); x.arc(d[0], d[1], lw / 2, 0, 7); x.fill();
   selInk = k; ovDirty = true;
   return {
     fine: true,
-    move: (q, e) => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; lw += (w(e) - lw) * .5; x.lineWidth = lw; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
+    move: (q, e) => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; lw += (w(e) - lw) * .5; x.lineWidth = lw; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); ink.add(p[0], p[1], lw / 2 + 1); ink.add(q[0], q[1], lw / 2 + 1); p = q; ovDirty = true; },
     end: () => {
       selInk = null; ovDirty = true;
       if (del && !S.sel) return;
-      const N = doc.w * doc.h, m = S.sel ? selMask(S.sel, doc.w, doc.h) : new Uint8Array(N), a = x.getImageData(0, 0, doc.w, doc.h).data;
+      const g = ink.int(doc.w, doc.h), r = (del ? selEdge(S.sel) : S.sel ? selEdge(S.sel).join(ink) : ink).int(doc.w, doc.h);
+      if (g.w <= 0 || g.h <= 0 || r.w <= 0 || r.h <= 0) return;
+      const m = S.sel ? selPatch(S.sel, r, doc.w, doc.h) : new Uint8Array(r.w * r.h), a = x.getImageData(g.x, g.y, g.w, g.h).data;
       let ch = false;
-      for (let i = 0; i < N; i++) if (a[i * 4 + 3] > 127 && m[i] === (del ? 1 : 0)) { m[i] = del ? 0 : 1; ch = true; }
-      if (ch) setSel(trace(m, doc.w, doc.h));
+      for (let b = Math.max(g.y, r.y), e = Math.min(g.y + g.h, r.y + r.h); b < e; b++) for (let c = Math.max(g.x, r.x), z = Math.min(g.x + g.w, r.x + r.w); c < z; c++) {
+        const i = (b - r.y) * r.w + c - r.x;
+        if (a[((b - g.y) * g.w + c - g.x) * 4 + 3] > 127 && m[i] === (del ? 1 : 0)) { m[i] = del ? 0 : 1; ch = true; }
+      }
+      if (ch) setSel(trace(m, r.w, r.h, r.x, r.y));
     },
     cancel: () => { selInk = null; ovDirty = true; }
   };
@@ -2122,9 +2129,11 @@ function borderOp(w, pos) {
 function combine(f, mode) { // 0 新選擇 1 追加 2 刪除 3 交集
   if (!mode || (!S.sel && mode === 1)) { setSel(f); return; }
   if (!S.sel) return;
-  const a = selMask(S.sel, doc.w, doc.h), b = selMask(f, doc.w, doc.h);
+  const q = selEdge(S.sel), r = (mode === 1 ? selEdge(f, q) : q).int(doc.w, doc.h); // 結果不會超出這塊
+  if (r.w <= 0 || r.h <= 0) { setSel(null); return; }
+  const a = selPatch(S.sel, r, doc.w, doc.h), b = selPatch(f, r, doc.w, doc.h);
   for (let i = 0; i < a.length; i++) a[i] = mode === 1 ? a[i] | b[i] : mode === 2 ? a[i] & (b[i] ^ 1) : a[i] & b[i];
-  setSel(softly(trace(a, doc.w, doc.h)));
+  setSel(softly(trace(a, r.w, r.h, r.x, r.y)));
 }
 /* 填色範圍在背景計算，畫面不會停住 */
 let areaFx = null, areaJob = null; // areaJob：還沒算完的填色
@@ -2492,12 +2501,16 @@ const clearLayer = () => { if (can()) commit(mkOp('clr', {})); };
 const fillAll = () => { if (can()) commit(mkOp('f', { c: color(), f: [pageRect()] })); };
 const allSel = () => setSel([pageRect()]);
 const deselect = () => { if (S.sel) setSel(null); };
-function invertSel() { if (!S.sel) return; const m = selMask(S.sel, doc.w, doc.h); setSel(softly(trace(m.map(v => v ^ 1), doc.w, doc.h))); }
+function invertSel() { if (!S.sel) return; setSel(softly(trace(flipped(selMask(S.sel, doc.w, doc.h)), doc.w, doc.h))); }
 function growSel(n) {
   if (!S.sel) return;
-  let m = selMask(S.sel, doc.w, doc.h);
-  m = n < 0 ? dilate(m.map(v => v ^ 1), doc.w, doc.h, -n).map(v => v ^ 1) : dilate(m, doc.w, doc.h, n);
-  setSel(softly(trace(m, doc.w, doc.h)));
+  const q = selEdge(S.sel), e = Math.abs(n) + 1;
+  q.add(q.a, q.b, e); q.add(q.c, q.d, e);
+  const r = q.int(doc.w, doc.h);
+  if (r.w <= 0 || r.h <= 0) { setSel(null); return; }
+  let m = selPatch(S.sel, r, doc.w, doc.h);
+  m = n < 0 ? flipped(dilate(flipped(m), r.w, r.h, -n)) : dilate(m, r.w, r.h, n);
+  setSel(softly(trace(m, r.w, r.h, r.x, r.y)));
 }
 function layerSel() {
   if (doc.busy) return afterFx(() => layerSel());
@@ -2508,7 +2521,7 @@ function layerSel() {
 }
 function clearOutside() {
   if (!S.sel || !can()) return;
-  const s = trace(selMask(S.sel, doc.w, doc.h).map(v => v ^ 1), doc.w, doc.h);
+  const s = trace(flipped(selMask(S.sel, doc.w, doc.h)), doc.w, doc.h);
   if (s.length) commit({ ...mkOp('clr', {}), s });
 }
 async function selToLayer(cut) { // 剪下（複製）並貼上，合併成一步復原
