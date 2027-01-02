@@ -3,3 +3,4 @@ signing/
 android/out/
 __pycache__/
 *.apk
+desktop/out/
