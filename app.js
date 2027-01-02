@@ -1102,6 +1102,58 @@ function paint(d, e) {
 
 /* 預覽用：在暫存層套用操作後疊在圖層上 */
 let pvc = null;
+/* 自由變形、網格變形的預覽：用 WebGL 在顯示卡上算。取樣方式和 warpTo、meshTo 相同，只用在拖曳中；成品仍由 CPU 算，每台裝置才會相同 */
+class GlWarp {
+  constructor(w, H) {
+    const c = this.cv = document.createElement('canvas'); c.width = w; c.height = H;
+    const g = this.g = c.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
+    this.of = null;
+    if (!g || g.drawingBufferWidth !== w || g.drawingBufferHeight !== H || g.getParameter(g.MAX_TEXTURE_SIZE) < Math.max(w, H)) { GlWarp.off = true; return; }
+    const sh = (k, s) => { const q = g.createShader(k); g.shaderSource(q, '#version 300 es\nprecision highp float;\n' + s); g.compileShader(q); return q; }, p = this.p = g.createProgram();
+    g.attachShader(p, sh(g.VERTEX_SHADER, 'in vec3 p; in vec2 a; uniform vec2 z; out vec2 v; void main() { v = a; gl_Position = vec4(2. * p.x / z.x - p.z, p.z - 2. * p.y / z.y, 0., p.z); }'));
+    g.attachShader(p, sh(g.FRAGMENT_SHADER, `in vec2 v; uniform sampler2D s; uniform vec2 z; out vec4 o;
+vec4 at(vec2 u) { vec2 k = clamp(u + .5, 0., 1.) * clamp(z - u + .5, 0., 1.); return textureLod(s, clamp(u, vec2(.5), z - .5) / z, 0.) * k.x * k.y; } // 畫布外是透明的
+void main() {
+  vec2 dx = dFdx(v), dy = dFdy(v), e2 = abs(dx) + abs(dy); float e = max(e2.x, e2.y);
+  int n = e <= 1.5 ? 1 : e < 5. ? int(ceil(e)) : 5; // 縮小的地方多取幾點
+  if (n == 1) { o = at(v); return; }
+  vec4 c = vec4(0.);
+  for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) c += at(v + dx * ((float(i) + .5) / float(n) - .5) + dy * ((float(j) + .5) / float(n) - .5));
+  o = c / float(n * n);
+}`));
+    g.linkProgram(p);
+    if (!g.getProgramParameter(p, g.LINK_STATUS)) { GlWarp.off = true; return; }
+    g.useProgram(p); g.viewport(0, 0, w, H); g.uniform2f(g.getUniformLocation(p, 'z'), w, H);
+    g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+    for (const [n, k, o] of [['p', 3, 0], ['a', 2, 12]]) { const l = g.getAttribLocation(p, n); g.enableVertexAttribArray(l); g.vertexAttribPointer(l, k, g.FLOAT, false, 20, o); }
+    g.bindTexture(g.TEXTURE_2D, g.createTexture());
+    for (const [k, v] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
+    g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA); // 網格摺疊的地方，後面的格子疊在上面（和 meshTo 相同）
+    c.addEventListener('webglcontextlost', () => { if (this.g) GlWarp.off = true; }); // 顯示卡出問題：改回由 CPU 畫
+  }
+  load(cv, rev) { if (this.of === cv && this.rev === rev) return false; const g = this.g; g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, cv); this.of = cv; this.rev = rev; return true; }
+  draw(r, q, gn, p) {
+    const { g } = this, V = [], [x, y, w, H] = r, e = 1.5, tri = (...k) => { for (const v of k) V.push(...v); }; // 外側多留一點，邊緣才會平滑
+    if (p) {
+      const [nx, ny] = gn, len = (a, b) => Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1]);
+      let ex = 0, ey = 0;
+      for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const k = (j * (nx + 1) + i) * 2; if (i < nx) ex = Math.max(ex, len(k, k + 2)); if (j < ny) ey = Math.max(ey, len(k, k + (nx + 1) * 2)); }
+      const axis = (n, E, o, l) => { const K = clamp(Math.ceil(E / 10), 4, 24), a = [[o - e, meshW(-e * n / l, n)]]; for (let i = 0; i <= n * K; i++) a.push([o + i / K / n * l, meshW(i / K, n)]); a.push([o + l + e, meshW(n + e * n / l, n)]); return a; }, A = axis(nx, ex, x, w), B = axis(ny, ey, y, H); // 細分和 meshTo 相同
+      const P = B.map(b => A.map(a => { const k = meshAt(p, nx, ny, a[1], b[1]); return [k[0], k[1], 1, a[0], b[0]]; }));
+      for (let j = 0; j + 1 < P.length; j++) for (let i = 0; i + 1 < A.length; i++) tri(P[j][i], P[j][i + 1], P[j + 1][i + 1], P[j][i], P[j + 1][i + 1], P[j + 1][i]);
+    } else {
+      const m = quadMat(r, q), pt = (a, b) => [m[0] * a + m[1] * b + m[2], m[3] * a + m[4] * b + m[5], m[6] * a + m[7] * b + m[8], a, b], C = [pt(x - e, y - e), pt(x + w + e, y - e), pt(x + w + e, y + H + e), pt(x - e, y + H + e)];
+      tri(C[0], C[1], C[2], C[0], C[2], C[3]);
+    }
+    g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array(V), g.STREAM_DRAW); g.drawArrays(g.TRIANGLES, 0, V.length / 5);
+    return this.cv;
+  }
+  free() { const g = this.g; this.g = this.of = null; if (g) { const x = g.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } this.cv.width = this.cv.height = 1; }
+}
+GlWarp.off = false;
+const bent = () => !!T && !!(T.q || T.g); // 正在自由變形或網格變形
 /* 漸層、集中線這類會蓋滿整張的預覽：把圖層複製到顯示卡上，每次移動都在那裡合成原尺寸，直接貼到畫面。
    只用在拖曳中。comp 和圖層都不會動到，放手後照常由 CPU 畫 */
 class Gpu {
@@ -1132,6 +1184,7 @@ class Gpu {
     }
     const flat = l.m.a === 1 && gco(l.m.b) === 'source-over' && !(ops && ops.some(o => o.c === '')), mix = (ops || over) && !flat; // mix：要先和圖層原本的內容疊好，再套用圖層的合成方式
     const n = 1 + up.length + (mix ? 1 : 0) + (over ? (d.over.base && mix ? 1 : 0) + 1 : !l.box.empty || (ops && ops.some(o => o.k === 'f' || o.s)) ? 1 : 0);
+    // 自由變形、網格變形多一張輸出，不算進去：CPU 的做法要另外佔三張（來源、暫存、輸出），用顯示卡就不必
     return n * d.w * d.h <= Gpu.max ? { l, up, mix, low: ss.slice(0, i), base: over && !mix ? d.over.base : null } : null; // base：選取範圍以外、不動的部分。一般合成時直接併進底下那張
   }
   syncLean(P) { // 每幀做一步。全部好了才傳回 true
@@ -1144,7 +1197,7 @@ class Gpu {
       P.up.forEach((g, i) => { if (g.l) this.jobs.push(() => fresh('up' + i).ctx.drawImage(g.l.cv, 0, 0)); else g.steps.forEach((s, j) => this.jobs.push(() => d.paintStep((j ? this.parts.get('up' + i) : fresh('up' + i)).ctx, R, null, T, s, 0))); });
     }
     const o = this.hold === 'xf' ? d.over : null;
-    if (o) { if (o.base && !P.base) src.set('base', o.base); src.set('cut', o.cut || P.l.cv); } else if (!P.l.box.empty && !this.cpu) src.set('cut', P.l.cv);
+    if (o) { if (o.base && !P.base) src.set('base', o.base); if (!bent()) src.set('cut', o.cut || P.l.cv); } else if (!P.l.box.empty && !this.cpu) src.set('cut', P.l.cv);
     if (this.cpu && this.inkRev !== P.l.rev) this.set(this.ops); // 朋友畫在同一個圖層
     for (const [k, cv] of src) {
       let c = this.parts.get(k);
@@ -1155,8 +1208,14 @@ class Gpu {
     }
     for (const k of ['base', 'cut']) if (!src.has(k)) this.parts.delete(k);
     if (this.jobs.length) { this.jobs.shift()(); return false; }
-    return true;
+    return !o || this.bend(o);
   }
+  bend(o) { // 自由變形、網格變形要用的內容放到顯示卡上。好了才傳回 true
+    if (!bent()) return true;
+    if (!this.gl) { this.gl = new GlWarp(this.d.w, this.d.h); return false; }
+    return GlWarp.off || !this.gl.load(o.cut || this.d.layers.get(o.l).cv, this.d.layers.get(o.l).rev);
+  }
+  bentCv() { return this.gl.draw(rectOf(T.b), T.q, T.gn, T.g); }
   showLean(P) { // 直接畫在畫面上，不必另外留一張合成結果
     const { d } = this, x = d.show.ctx, G = k => this.parts.get(k), put = (c, a = 1, b = 'source-over') => { x.globalAlpha = a; x.globalCompositeOperation = b; x.drawImage(c, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; };
     if (P.mix && !G('mix')) this.parts.set('mix', mk(d.w, d.h));
@@ -1164,7 +1223,7 @@ class Gpu {
     const { a } = P.l.m, b = gco(P.l.m.b), c = P.mix ? G('mix').ctx : x;
     if (P.mix) c.clearRect(0, 0, d.w, d.h);
     if (this.hold === 'a') { if (G('cut')) put(G('cut'), a, b); }
-    else if (this.hold === 'xf') { if (G('base')) c.drawImage(G('base'), 0, 0); c.setTransform(...tmat()); c.drawImage(G('cut'), 0, 0); c.setTransform(1, 0, 0, 1, 0, 0); }
+    else if (this.hold === 'xf') { if (G('base')) c.drawImage(G('base'), 0, 0); if (bent()) c.drawImage(this.bentCv(), 0, 0); else { c.setTransform(...tmat()); c.drawImage(G('cut'), 0, 0); c.setTransform(1, 0, 0, 1, 0, 0); } }
     else { if (G('cut')) c.drawImage(G('cut'), 0, 0); if (this.cpu) c.drawImage(this.ink, 0, 0); else for (const op of this.ops) d.apply({ cv: { ctx: c } }, op); }
     if (P.mix) put(G('mix'), a, b);
     P.up.forEach((g, i) => g.l ? put(G('up' + i), g.l.m.a, gco(g.l.m.b)) : put(G('up' + i)));
@@ -1191,7 +1250,7 @@ class Gpu {
       if (!l.box.empty && !this.ready) return false;
     }
     if (this.hold === 'xf') for (const o of [d.over, ...d.over.also]) for (const c of [o.base, o.cut]) if (c && !this.parts.has(c)) { const k = mk(d.w, d.h); k.ctx.drawImage(c, 0, 0); this.parts.set(c, k); return false; }
-    return true;
+    return this.hold !== 'xf' || this.bend(d.over);
   }
   set(ops) {
     this.ops = ops = ops.map(o => { o = { ...o }; delete o.al; return o; }); this.dirty = true; // 和原本的預覽一樣不看透明度鎖定
@@ -1220,8 +1279,8 @@ class Gpu {
     return this.on(() => {
       if (this.lean) { if (!this.drawLean()) return false; this.at = d.vers; return true; }
       if (!this.sync()) return false;
-      const m = this.m, at = T && tmat();
-      const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...at); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, 0, 0); c.restore(); } });
+      const m = this.m, at = T && tmat(), B = bent() && this.bentCv();
+      const move = o => ({ l: o.l, draw: (c, r) => { if (o.base) blit(c, this.parts.get(o.base), r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); if (B) { c.drawImage(B, 0, 0); c.restore(); return; } c.transform(...at); c.drawImage(o.cut ? this.parts.get(o.cut) : m.layers.get(o.l).cv, 0, 0); c.restore(); } });
       this.ready = true; this.at = d.vers; m.focus = S.lay;
       m.over = this.hold === 'xf' ? { ...move(d.over), also: d.over.also.map(move) } : null;
       this.put();
@@ -1238,11 +1297,11 @@ class Gpu {
 Gpu.max = 4.8e7; // 顯示卡上最多放這麼多像素
 let gpu = null, fadeAt = -1e9; // fadeAt：上次調不透明度的時間
 function holding(now) { // 這一幀要不要由顯示卡顯示
-  if (gpu && gpu.d !== doc) gpu = null;
+  if (gpu && gpu.d !== doc) { if (gpu.gl) gpu.gl.free(); gpu = null; }
   if (gpu && !gpu.hold) return false;
   if (gpu && gpu.last && !T && doc.busy && !doc.active.size && gpu.ready && gpu.at === doc.vers) return true; // 按了確定、還在算：什麼都沒變就留著這張，不必先由 CPU 重畫一次預覽
-  const big = (w, H) => w * H >= doc.w * doc.h * .3, l = layerOf(S.lay); // 範圍小的，原本的做法就夠快
-  const kind = T ? doc.over && doc.over.also && !T.q && !T.g && big(T.b.w, T.b.h) ? 'xf' : '' // 移動、縮放、旋轉。自由變形和網格變形照舊由 CPU 畫
+  const big = (w, H, k = .3) => w * H >= doc.w * doc.h * k, l = layerOf(S.lay); // 範圍小的，原本的做法就夠快
+  const kind = T ? doc.over && doc.over.also && (bent() ? !GlWarp.off && !doc.over.also.length && doc.layer(doc.over.l).m && !doc.layer(doc.over.l).m.mo && big(T.b.w, T.b.h, .08) : big(T.b.w, T.b.h)) ? 'xf' : '' // 自由變形和網格變形：一次一個圖層、不是蒙版，才用顯示卡
     : now - fadeAt < 250 && l && (l.m.fo || (!l.box.empty && big(l.box.c - l.box.a, l.box.d - l.box.b))) ? 'a' : '';
   const id = kind === 'xf' ? doc.over.l : S.lay;
   if (!kind || (gpu && (gpu.hold !== kind || (gpu.lean && gpu.id !== id) || gpu.lean !== Gpu.size(doc, kind === 'xf') > Gpu.max)) || !Gpu.can(doc, kind === 'xf', id)) { unhold(); return false; }
@@ -1253,13 +1312,14 @@ function unhold(now) { // 換回原本的做法。now：馬上要讀 comp
   const q = gpu;
   if (!q || !q.hold) return;
   gpu = null;
+  if (q.gl) q.gl.free();
   if (q.d !== doc || !(q.ready || q.shown)) return; // 還沒顯示過：要更新的地方都還記著，照常合成
   if (q.hold === 'a' && !now) doc.putOff(); else { doc.touch(); doc.stale = true; }
   if (now) doc.render();
 }
 function gpuFor(ops) { // 適合在顯示卡上預覽就傳回它
   unhold();
-  if (gpu && gpu.d !== doc) gpu = null;
+  if (gpu && gpu.d !== doc) { if (gpu.gl) gpu.gl.free(); gpu = null; }
   const ok = !ops.every(plainFill) && ops.every(o => o.k === ops[0].k && (o.k === 'g' || o.k === 'f') && (o.c !== '' || (o.k === 'g' && !o.s)) && !o.sf && !o.tn) && Gpu.can(doc, false, ops[0].l, ops);
   if (gpu) { if (ok) return gpu; noPreview(); return null; }
   if (!ok) return null;
