@@ -638,17 +638,19 @@ function eyeRect() { // 畫面上看得到的範圍（畫布座標）
   const w = view.clientWidth, h = view.clientHeight, p = [[0, 0], [w, 0], [0, h], [w, h]].map(q => toDoc(...q)), X = p.map(q => q[0]), Y = p.map(q => q[1]), x = Math.floor(Math.min(...X)), y = Math.floor(Math.min(...Y));
   return { x, y, w: Math.ceil(Math.max(...X)) - x, h: Math.ceil(Math.max(...Y)) - y };
 }
+const fxName = () => [...doc.layers.values()].some(l => l.wait && l.wait.op && l.wait.op.k === 'xf') ? '變形' : '濾鏡';
 let fxEl = null;
 function fxTip() { // 濾鏡在背景計算時的小提示
   const on = doc.busy && [...doc.layers.values()].some(l => l.wait && performance.now() - (l.wait.at || 0) > 150);
   if (!fxEl) { if (!on) return; fxEl = h('div#fxb', { role: 'status' }, '濾鏡處理中…'); view.append(fxEl); }
+  if (on) { const s = fxName() + '處理中…'; if (fxEl.textContent !== s) fxEl.textContent = s; }
   if (fxEl.hidden === on) fxEl.hidden = !on;
 }
 /* 會讀取圖層內容的指令：濾鏡還在算時，等算完再做 */
 function afterFx(f) {
   if (!doc || !doc.busy) return f();
   const d = doc;
-  toast('濾鏡處理中，完成後會接著執行。');
+  toast(fxName() + '處理中，完成後會接著執行。');
   d.idle().then(() => { if (d === doc) f(); });
 }
 function frame(now) {
@@ -723,7 +725,7 @@ view.addEventListener('pointerdown', e => {
   else if (gridTool()) {
     act = HAND[S.tool](gridPt(d), e, p);
     if (act && act.move) { const f = act.move; act.move = (q, v, s) => f(gridPt(q), v, s); }
-  } else if (doc.busy && !(isBrush(S.tool) && !cur().vx) && !['hand', 'zoom', 'eye', 'ruler'].includes(S.tool)) { toast('濾鏡處理中，請稍等一下。筆刷可以先畫。'); return; }
+  } else if (doc.busy && !(isBrush(S.tool) && !cur().vx) && !['hand', 'zoom', 'eye', 'ruler'].includes(S.tool)) { toast(fxName() + '處理中，請稍等一下。筆刷可以先畫。'); return; }
   else act = (HAND[S.tool] || paint)(d, e, p);
   if (PL) PL.dirty = true;
   if (hold) hold.used = true; // 按住快速鍵畫過，放開就換回原本的工具
@@ -2466,16 +2468,19 @@ function endTransform(ok) {
   if (T.g) { endMesh(ok); return; }
   if (T.q) { endQuad(ok); return; }
   const ids = T.ids, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
-  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
-  if (!ok || same) return;
-  const op = mkOp('xf', { m }), st = [];
-  ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
+  const old = doc.over;
+  T = null; doc.over = null; $('#tbar').hidden = true; ovDirty = true;
+  if (!ok || same) { doc.touch(); return; }
+  const op = mkOp('xf', { m }), st = [], hold = [old, ...old.also].map(o => { const cut = o.cut || layerOf(o.l).cv; return { l: o.l, draw: (c, r) => { if (o.base) blit(c, o.base, r); c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...m); c.drawImage(cut, 0, 0); c.restore(); } }; }); // 算好之前先留著預覽
+  ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, _show: hold.find(h => h.l === l) }, st));
+  if (!ids.every(l => { const w = layerOf(l).wait; return w && w.show; })) doc.touch(); // 都留著預覽：畫面沒有變，不必重畫
   movePanels(ids, p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]], st);
   if (S.sel) {
     const sb = S.sel.map(s => { const a = dec(s, 2), o = []; for (let i = 0; i < a.length; i += 2) o.push(Math.round(m[0] * a[i] + m[2] * a[i + 1] + m[4] * 2), Math.round(m[1] * a[i] + m[3] * a[i + 1] + m[5] * 2)); return enc(o, 2); });
     softly(sb); st.push({ sa: S.sel, sb }); S.sel = sb;
   }
   pushUndo(st);
+  return doc.idle();
 }
 function layerAt(d) { // 畫面上這個位置看得到的最上面的圖層；線條很細，所以附近幾點都算
   const r = clamp(Math.ceil(4 / S.v.z), 1, 12), x = Math.max(0, Math.floor(d[0]) - r), y = Math.max(0, Math.floor(d[1]) - r), w = Math.min(doc.w, Math.floor(d[0]) + r + 1) - x, H = Math.min(doc.h, Math.floor(d[1]) + r + 1) - y;
@@ -2509,7 +2514,7 @@ function grabLayer(d, p) { // 圖層移動工具：點到哪個圖層就選取�
   return { move: (q, e, s) => { if (!mv && !dead && Math.hypot(s[0] - p[0], s[1] - p[1]) > 4) { mv = moveLayer(d); dead = !mv; } if (mv) mv.move(q); }, end: () => { if (mv) mv.end(); }, cancel: () => { if (mv) mv.cancel(); } };
 }
 function moveLayer(d) {
-  if (doc.busy) { toast('濾鏡處理中，請稍等一下。'); return null; }
+  if (doc.busy) { toast(fxName() + '處理中，請稍等一下。'); return null; }
   if (!startTransform(false)) return null;
   return { move: p => { if (!T) return; T.tx = Math.round(p[0] - d[0]); T.ty = Math.round(p[1] - d[1]); xfTouch(); }, end: () => endTransform(true), cancel: () => endTransform(false) };
 }

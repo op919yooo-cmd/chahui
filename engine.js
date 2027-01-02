@@ -1544,7 +1544,20 @@ class Doc {
     if (this.loading) { this.later.push(() => this.insert(op)); return true; }
     this.known.set(op.i, fixOp(op)); this.ref(op);
     this.back = null;
-    return this.place(op, live);
+    const r = this.place(op, live);
+    delete op._show; // 沒有用到的預覽不能跟著存檔
+    return r;
+  }
+  slowXf(l, op) { // 放大、縮小、旋轉要重新取樣，大畫布很慢。平移不用
+    if (op.k !== 'xf' || (op.s && op.sf) || l.box.empty || this.w * this.h < Doc.xfMin || !Array.isArray(op.m)) return false;
+    const [a, b, c, d, x, y] = op.m;
+    if (a === 1 && !b && !c && d === 1 && Number.isInteger(x) && Number.isInteger(y)) return false;
+    // 內容碰到畫布邊緣時，變形後的邊緣線被分段切到會差一點：只有四邊空白才分段
+    const W = this.w, H = this.h, s = Math.min(Math.hypot(a, b), Math.hypot(c, d), Math.abs(a * d - b * c) / Math.max(Math.hypot(a, b), Math.hypot(c, d))), n = Math.ceil(4 + 4 / s);
+    if (!(s > 0) || n * 2 >= Math.min(W, H)) return false;
+    if (op.s) { const r = selRect(op.s, 0, W, H); if (r && r.x >= n && r.y >= n && r.x + r.w <= W - n && r.y + r.h <= H - n) return true; }
+    const blank = (x, y, w, h) => { const d = new Uint32Array(l.cv.ctx.getImageData(x, y, w, h).data.buffer); for (let i = 0; i < d.length; i++) if (d[i] >>> 24) return false; return true; };
+    return blank(0, 0, W, n) && blank(0, H - n, W, n) && blank(0, 0, n, H) && blank(W - n, 0, n, H);
   }
   place(op, live, now) { // now：濾鏡不排到背景，馬上算
     const l = this.layer(op.l), a = l.ops;
@@ -1553,7 +1566,7 @@ class Doc {
       const s = id && this.layers.get(id);
       if (s && s !== l && s.wait) { l.wait = { op: null, q: [op], live: new Map(), then: [] }; s.wait.then.push(() => { const q = l.wait ? l.wait.q : []; this.unwait(l, q); }); return true; }
     }
-    if (!now && op.k === 'fl' && !op.u && this.bg2 && !l.pend && FILTERS[op.n] && a.every(o => o.u || opLess(o, op))) { this.later1(l, op); return true; }
+    if (!now && !op.u && this.bg2 && !l.pend && (op.k === 'fl' ? FILTERS[op.n] : this.slowXf(l, op)) && a.every(o => o.u || opLess(o, op))) { this.later1(l, op); return true; }
     if (l.pend) { if (live) live.free(); a.push(op); a.sort((x, y) => opLess(x, y) ? -1 : 1); return true; }
     let n = a.length;
     while (n && opLess(op, a[n - 1])) n--;
@@ -1642,7 +1655,7 @@ class Doc {
     delete op._pre; delete op._show;
     this.runFx(l, w, pre).catch(e => { // 背景算失敗：改在主執行緒算
       if (l.wait !== w || this.gone) return;
-      console.warn('濾鏡改在主執行緒計算', e);
+      console.warn('改成一次算完', e);
       l.wait = null; this.place(op, null, true); this.unwait(l, w.q, w);
     });
   }
@@ -1650,12 +1663,15 @@ class Doc {
     const op = w.op;
     while (l.wait === w && !this.gone) {
       const rev = l.rev, cv = l.cv, ok = () => l.wait === w && l.rev === rev && !this.gone;
-      let o;
+      let o, N;
+      if (op.k === 'xf') N = await this.xfOut(l, op, ok);
+      else {
       if (pre && pre.rev === rev) { try { o = await pre.res; } catch { o = undefined; } } // 視窗裡已經算好，或正在算的結果
       pre = null;
       if (o === undefined) o = await this.fxOut(l, op, ok);
       if (!ok()) continue;
-      const N = o && await this.fxMix(l, op, o, ok);
+      N = o && await this.fxMix(l, op, o, ok);
+      }
       if (!ok()) continue;
       const early = w.q.some(q => opLess(q, op)); // 算的時候來了更早的操作：照順序重來
       if (early) { this.unwait(l, [op, ...w.q]); return; }
@@ -1669,7 +1685,7 @@ class Doc {
       this.touchSoon();
       this.unwait(l, w.q);
       if (this.refs && this.refs.has(l.id)) this.dependents(l);
-      clearTimeout(this.fxT); this.fxT = setTimeout(() => { if (!this.busy && !this.loading && this.fx) { this.fx.kill(); this.fx = this.spare = null; } }, 8000); // 一陣子沒用就釋放
+      clearTimeout(this.fxT); this.fxT = setTimeout(() => { if (this.busy || this.loading) return; if (this.fx) this.fx.kill(); this.fx = this.spare = null; }, 8000); // 一陣子沒用就釋放
       return;
     }
   }
@@ -1697,6 +1713,27 @@ class Doc {
     l.pre.push({ op, rs: [], c: l.cv, swap: true, all: Rect.full(this.w, this.h), n: this.w * this.h });
     l.cv = cv;
     this.slim(l);
+  }
+  /* 放大、縮小、旋轉：一次畫幾列，分幾幀做完。結果和 apply 裡一次畫完的完全相同 */
+  async xfOut(l, op, ok) {
+    const W = this.w, H = this.h, N = await this.blank(), c = N.ctx, m = op.m.map(v => num(v, -1e5, 1e5, 0)), t = op.s ? this.tmp() : null, r0 = l.box.int(W, H), q = new Rect(), pad = 3 + 3 * Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3]));
+    for (const x of [r0.x, r0.x + r0.w]) for (const y of [r0.y, r0.y + r0.h]) q.add(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], pad);
+    try {
+      if (t) { // 有選取範圍：範圍裡的拿去變形，範圍外的留著
+        const s = selPath(op.s), x = t.ctx;
+        x.save(); x.clip(s, 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore(); settled(t);
+        await breathe(); if (!ok()) return null;
+        c.drawImage(l.cv, 0, 0); settled(N);
+        await breathe(); if (!ok()) return null;
+        c.save(); c.globalCompositeOperation = 'destination-out'; c.fill(s, 'evenodd'); c.restore(); settled(N);
+        await breathe(); if (!ok()) return null;
+      }
+      const r = q.int(W, H), draw = b => { c.save(); c.beginPath(); c.rect(b.x, b.y, b.w, b.h); c.clip(); c.imageSmoothingQuality = 'high'; c.setTransform(...m); c.drawImage(t || l.cv, 0, 0); c.restore(); settled(N); };
+      if (r.w > 0 && r.h > 0 && !await bands({ x: 0, y: r.y, w: W, h: r.h }, draw, ok)) return null;
+    } finally { if (t) this.release(t); }
+    const k = new Rect().join(l.box).join(q).int(W, H), K = new Tiles(k.w, k.h); // 復原用的快照
+    if (!await bands(k, b => K.each({ y: b.y - k.y, h: b.h }, (t, a, n, o) => { t.ctx.drawImage(N, k.x, k.y + a, k.w, n, 0, a - o, k.w, n); settled(t); }), ok)) return null;
+    return { cv: N, box: Rect.full(W, H), key: { c: K, x: k.x, y: k.y } };
   }
   /* 在背景算濾鏡，傳回 { cv, x, y, w, h } */
   async fxOut(l, op, ok) {
@@ -2160,6 +2197,7 @@ function fixOp(o) {
   if (o.v !== undefined && typeof o.v !== 'number') o.v = 1;
   return o;
 }
+Doc.xfMin = 1e6; // 超過這麼多像素，變形就分幾幀做
 const bareOp = o => { const q = {}; for (const k in o) if (k[0] !== '_') q[k] = o[k]; return q; };
 const okPoly = (s, n = 600) => { try { return typeof s === 'string' && s.length < n && dec(s, 2).length >= 6; } catch { return false; } };
 const cleanEdge = v => Array.isArray(v) && typeof v[0] === 'number' && v[0] >= 1 && typeof v[1] === 'string' && /^#[0-9a-f]{6}$/i.test(v[1]) ? [Math.min(60, Math.round(v[0])), v[1]] : null; // 邊界效果 [粗細, 顏色]
