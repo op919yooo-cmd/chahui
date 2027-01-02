@@ -422,18 +422,25 @@ function warpSrc(cv) {
   return { d, w, h, x0, y0, x1, y1 };
 }
 /* 畫到 out（整張大小的畫布）；half：拖曳中用一半解析度，傳回畫到的範圍 */
-function warpTo(out, S, r, q, half) {
+function warpTo(out, S, r, q, half) { const P = warpPlan(S, r, q, out.width, out.height, half); if (P) warpPut(out, P); return P && P.b; }
+function warpPut(out, { b, bw, bh, half, rows }) {
+  const im = new ImageData(bw, bh);
+  rows(im.data, 0, bh);
+  if (half) { const t = mk(bw, bh); t.ctx.putImageData(im, 0, 0); out.ctx.drawImage(t, b.x, b.y, bw * 2, bh * 2); } else out.ctx.putImageData(im, b.x, b.y);
+}
+/* 變形要畫的範圍 b 和算法。rows(o, 從, 到)：只算其中幾列，o 從「從」那一列開始放；分段算和一次算完的結果相同 */
+function warpPlan(S, r, q, W, H, half) {
   const m = quadMat(r, q);
   if (!m || S.x1 < 0) return null;
-  const v = matInv(m), sg = v[6] * q[0] + v[7] * q[1] + v[8] > 0 ? 1 : -1, W = out.width, H = out.height, all = new Rect();
+  const v = matInv(m), sg = v[6] * q[0] + v[7] * q[1] + v[8] > 0 ? 1 : -1, all = new Rect();
   if (S.x0 >= r[0] - 1 && S.y0 >= r[1] - 1 && S.x1 < r[0] + r[2] + 1 && S.y1 < r[1] + r[3] + 1) { // 內容都在框內，只算四邊形附近
     for (const [x, y] of [[-1, -1], [r[2] + 1, -1], [-1, r[3] + 1], [r[2] + 1, r[3] + 1]]) { const p = matPt(m, r[0] + x, r[1] + y); if (p[2] > 0) all.add(p[0], p[1], 2); else all.join(Rect.full(W, H)); }
   } else all.join(Rect.full(W, H));
   const b = all.int(W, H), st = half ? 2 : 1, bw = Math.ceil(b.w / st), bh = Math.ceil(b.h / st);
   if (bw < 1 || bh < 1) return null;
-  const im = new ImageData(bw, bh), o = im.data, d = S.d, sw = S.w, a = v.map(k => k * sg), xa = S.x0 - 1, xb = S.x1 + 1, ya = S.y0 - 1, yb = S.y1 + 1;
+  const d = S.d, sw = S.w, a = v.map(k => k * sg), xa = S.x0 - 1, xb = S.x1 + 1, ya = S.y0 - 1, yb = S.y1 + 1;
   const [a0, a1, a2, a3, a4, a5, a6, a7, a8] = a, sh = S.h;
-  for (let y = 0; y < bh; y++) {
+  return { b, bw, bh, half, rows: (o, from, to) => { for (let y = from; y < to; y++) {
     const Y = b.y + (y + .5) * st;
     for (let x = 0; x < bw; x++) {
       const X = b.x + (x + .5) * st, w = a6 * X + a7 * Y + a8;
@@ -461,11 +468,9 @@ function warpTo(out, S, r, q, half) {
         if (k2 > 0) { R += d[q2] * k2; G += d[q2 + 1] * k2; B += d[q2 + 2] * k2; A += k2; }
         if (k3 > 0) { R += d[q2 + 4] * k3; G += d[q2 + 5] * k3; B += d[q2 + 6] * k3; A += k3; }
       }
-      if (A > 0) { const p = (y * bw + x) * 4; o[p] = R / A + .5; o[p + 1] = G / A + .5; o[p + 2] = B / A + .5; o[p + 3] = A / (n * n) + .5; }
+      if (A > 0) { const p = ((y - from) * bw + x) * 4; o[p] = R / A + .5; o[p + 1] = G / A + .5; o[p + 2] = B / A + .5; o[p + 3] = A / (n * n) + .5; }
     }
-  }
-  if (half) { const t = mk(bw, bh); t.ctx.putImageData(im, 0, 0); out.ctx.drawImage(t, b.x, b.y, bw * 2, bh * 2); } else out.ctx.putImageData(im, b.x, b.y);
-  return b;
+  } } };
 }
 
 /* ---------- 網格變形：矩形 r 切成 nx × ny 格，p 為各格點變形後的座標，格點之間用平滑曲面 ---------- */
@@ -487,9 +492,10 @@ function meshAt(p, nx, ny, a, b) {
 }
 const meshPt = (r, [nx, ny], p, x, y) => meshAt(p, nx, ny, meshW((x - r[0]) / r[2] * nx, nx), meshW((y - r[1]) / r[3] * ny, ny));
 /* 畫到 out（整張大小、已清空）；half：一半解析度預覽；kp：矩形外的像素留在原地（蒙版用） */
-function meshTo(out, S, r, [nx, ny], p, half, kp) {
-  if (S.x1 < 0) return;
-  const W = out.width, H = out.height, z = half ? .5 : 1, d = S.d, sw = S.w, sh = S.h, len = (a, b) => Math.sqrt((p[a] - p[b]) ** 2 + (p[a + 1] - p[b + 1]) ** 2);
+function meshTo(out, S, r, n, p, half, kp) { const P = meshPlan(S, r, n, p, out.width, out.height, half, kp); if (P) warpPut(out, P); }
+function meshPlan(S, r, [nx, ny], p, W, H, half, kp) { // 傳回的和 warpPlan 一樣
+  if (S.x1 < 0) return null;
+  const z = half ? .5 : 1, d = S.d, sw = S.w, sh = S.h, len = (a, b) => Math.sqrt((p[a] - p[b]) ** 2 + (p[a + 1] - p[b + 1]) ** 2);
   let ex = 0, ey = 0;
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const k = (j * (nx + 1) + i) * 2; if (i < nx) ex = Math.max(ex, len(k, k + 2)); if (j < ny) ey = Math.max(ey, len(k, k + (nx + 1) * 2)); }
   const axis = (n, e, o, l) => { // 每格再細分成小塊；外側多留一點，邊緣才會平滑
@@ -500,19 +506,18 @@ function meshTo(out, S, r, [nx, ny], p, half, kp) {
   }, A = axis(nx, ex, r[0], r[2]), B = axis(ny, ey, r[1], r[3]), all = new Rect();
   const V = B.map(b => A.map(a => { const q = meshAt(p, nx, ny, a[1], b[1]); all.add(q[0], q[1], 2); return [q[0], q[1], a[0], b[0]]; }));
   const b = kp ? { x: 0, y: 0, w: W, h: H } : all.int(W, H), bw = Math.ceil(b.w * z), bh = Math.ceil(b.h * z);
-  if (!(bw > 0 && bh > 0)) return;
-  const im = new ImageData(bw, bh), o = im.data, xa = S.x0 - 1, xb = S.x1, ya = S.y0 - 1, yb = S.y1;
-  if (kp) for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const u = Math.min(sw - 1, x / z), v = Math.min(sh - 1, y / z); if (u < r[0] || v < r[1] || u >= r[0] + r[2] || v >= r[1] + r[3]) { const f = (v * sw + u) * 4, t = (y * bw + x) * 4; o[t] = d[f]; o[t + 1] = d[f + 1]; o[t + 2] = d[f + 2]; o[t + 3] = d[f + 3]; } }
+  if (!(bw > 0 && bh > 0)) return null;
+  const xa = S.x0 - 1, xb = S.x1, ya = S.y0 - 1, yb = S.y1;
   for (const row of V) for (const q of row) { q[0] = (q[0] - b.x) * z; q[1] = (q[1] - b.y) * z; }
   const cross = (a, c, Y) => a[0] + (Y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]);
-  const tri = (a, c, e) => {
+  const tri = (o, from, to, a, c, e) => {
     if (c[1] < a[1]) [a, c] = [c, a];
     if (e[1] < c[1]) { [c, e] = [e, c]; if (c[1] < a[1]) [a, c] = [c, a]; }
     const x1 = c[0] - a[0], y1 = c[1] - a[1], x2 = e[0] - a[0], y2 = e[1] - a[1], D = x1 * y2 - x2 * y1;
     if (!(Math.abs(D) > 1e-9)) return;
     const u1 = c[2] - a[2], u2 = e[2] - a[2], v1 = c[3] - a[3], v2 = e[3] - a[3], ux = (u1 * y2 - u2 * y1) / D, uy = (x1 * u2 - x2 * u1) / D, vx = (v1 * y2 - v2 * y1) / D, vy = (x1 * v2 - x2 * v1) / D;
     const sc = Math.max(Math.abs(ux) + Math.abs(uy), Math.abs(vx) + Math.abs(vy)), n = half || sc <= 1.5 ? 1 : sc < 5 ? Math.ceil(sc) : 5, nn = n * n;
-    for (let y = Math.max(0, Math.ceil(a[1] - .5)), ye = Math.min(bh, Math.ceil(e[1] - .5)); y < ye; y++) {
+    for (let y = Math.max(from, Math.ceil(a[1] - .5)), ye = Math.min(to, Math.ceil(e[1] - .5)); y < ye; y++) {
       const Y = y + .5, l = cross(a, e, Y), m = Y < c[1] ? cross(a, c, Y) : cross(c, e, Y), xe = Math.min(bw, Math.ceil(Math.max(l, m) - .5));
       for (let x = Math.max(0, Math.ceil(Math.min(l, m) - .5)); x < xe; x++) {
         const p0 = x + .5 - a[0], q0 = Y - a[1];
@@ -527,7 +532,7 @@ function meshTo(out, S, r, [nx, ny], p, half, kp) {
           if (k2 > 0) { R += d[s] * k2; G += d[s + 1] * k2; Z += d[s + 2] * k2; K += k2; }
           if (k3 > 0) { R += d[s + 4] * k3; G += d[s + 5] * k3; Z += d[s + 6] * k3; K += k3; }
         }
-        const t = (y * bw + x) * 4, f = K / nn;
+        const t = ((y - from) * bw + x) * 4, f = K / nn;
         if (kp) { o[t + 3] = f; if (K > 0) { o[t] = R / K; o[t + 1] = G / K; o[t + 2] = Z / K; } continue; }
         if (f < .5) continue;
         R /= K; G /= K; Z /= K;
@@ -536,8 +541,14 @@ function meshTo(out, S, r, [nx, ny], p, half, kp) {
       }
     }
   };
-  for (let j = 0; j + 1 < V.length; j++) for (let i = 0; i + 1 < A.length; i++) { tri(V[j][i], V[j][i + 1], V[j + 1][i + 1]); tri(V[j][i], V[j + 1][i + 1], V[j + 1][i]); }
-  if (half) { const t = mk(bw, bh); t.ctx.putImageData(im, 0, 0); out.ctx.drawImage(t, b.x, b.y, bw * 2, bh * 2); } else out.ctx.putImageData(im, b.x, b.y);
+  const ys = V.map(row => [Math.min(...row.map(q => q[1])), Math.max(...row.map(q => q[1]))]);
+  return { b, bw, bh, half, rows: (o, from, to) => {
+    if (kp) for (let y = from; y < to; y++) for (let x = 0; x < bw; x++) { const u = Math.min(sw - 1, x / z), v = Math.min(sh - 1, y / z); if (u < r[0] || v < r[1] || u >= r[0] + r[2] || v >= r[1] + r[3]) { const f = (v * sw + u) * 4, t = ((y - from) * bw + x) * 4; o[t] = d[f]; o[t + 1] = d[f + 1]; o[t + 2] = d[f + 2]; o[t + 3] = d[f + 3]; } }
+    for (let j = 0; j + 1 < V.length; j++) {
+      if (Math.max(ys[j][1], ys[j + 1][1]) < from || Math.min(ys[j][0], ys[j + 1][0]) > to) continue; // 這一排格子不在這幾列裡
+      for (let i = 0; i + 1 < A.length; i++) { tri(o, from, to, V[j][i], V[j][i + 1], V[j + 1][i + 1]); tri(o, from, to, V[j][i], V[j + 1][i + 1], V[j + 1][i]); }
+    }
+  } };
 }
 
 /* ---------- 對稱 ---------- */
@@ -1549,6 +1560,7 @@ class Doc {
     return r;
   }
   slowXf(l, op) { // 放大、縮小、旋轉要重新取樣，大畫布很慢。平移不用
+    if (op.k === 'pf' || op.k === 'ms') return !(op.s && op.sf) && !l.box.empty && this.w * this.h >= Doc.xfMin && (op.k === 'ms' || !!quadMat(op.r, op.q));
     if (op.k !== 'xf' || (op.s && op.sf) || l.box.empty || this.w * this.h < Doc.xfMin || !Array.isArray(op.m)) return false;
     const [a, b, c, d, x, y] = op.m;
     if (a === 1 && !b && !c && d === 1 && Number.isInteger(x) && Number.isInteger(y)) return false;
@@ -1665,6 +1677,7 @@ class Doc {
       const rev = l.rev, cv = l.cv, ok = () => l.wait === w && l.rev === rev && !this.gone;
       let o, N;
       if (op.k === 'xf') N = await this.xfOut(l, op, ok);
+      else if (op.k === 'pf' || op.k === 'ms') N = await this.warpOut(l, op, ok);
       else {
       if (pre && pre.rev === rev) { try { o = await pre.res; } catch { o = undefined; } } // 視窗裡已經算好，或正在算的結果
       pre = null;
@@ -1730,6 +1743,50 @@ class Doc {
       }
       const r = q.int(W, H), draw = b => { c.save(); c.beginPath(); c.rect(b.x, b.y, b.w, b.h); c.clip(); c.imageSmoothingQuality = 'high'; c.setTransform(...m); c.drawImage(t || l.cv, 0, 0); c.restore(); settled(N); };
       if (r.w > 0 && r.h > 0 && !await bands({ x: 0, y: r.y, w: W, h: r.h }, draw, ok)) return null;
+    } finally { if (t) this.release(t); }
+    const k = new Rect().join(l.box).join(q).int(W, H), K = new Tiles(k.w, k.h); // 復原用的快照
+    if (!await bands(k, b => K.each({ y: b.y - k.y, h: b.h }, (t, a, n, o) => { t.ctx.drawImage(N, k.x, k.y + a, k.w, n, 0, a - o, k.w, n); settled(t); }), ok)) return null;
+    return { cv: N, box: Rect.full(W, H), key: { c: K, x: k.x, y: k.y } };
+  }
+  /* 自由變形、網格變形：一次讀幾列、算幾列，分很多幀做完。結果和 apply 裡一次算完的完全相同 */
+  async warpOut(l, op, ok) {
+    const W = this.w, H = this.h, N = await this.blank(), c = N.ctx, r0 = l.box.int(W, H), t = op.s ? this.tmp() : null, q = new Rect();
+    try {
+      if (t) { // 有選取範圍：範圍裡的拿去變形，範圍外的留著
+        const s = selPath(op.s), x = t.ctx;
+        x.save(); x.clip(s, 'evenodd'); x.drawImage(l.cv, 0, 0); x.restore(); settled(t);
+        await breathe(); if (!ok()) return null;
+        c.drawImage(l.cv, 0, 0); settled(N);
+        await breathe(); if (!ok()) return null;
+        c.save(); c.globalCompositeOperation = 'destination-out'; c.fill(s, 'evenodd'); c.restore(); settled(N);
+        await breathe(); if (!ok()) return null;
+      }
+      const S = { d: new Uint8ClampedArray(W * H * 4), w: W, h: H, x0: W, y0: H, x1: -1, y1: -1 }, from = (t || l.cv).ctx;
+      if (!await bands(r0, b => { // 和 warpSrc 一樣，只是分段讀
+        const d = from.getImageData(b.x, b.y, b.w, b.h).data, u = new Uint32Array(d.buffer);
+        for (let y = 0; y < b.h; y++) {
+          const Y = b.y + y, o = y * b.w;
+          S.d.set(d.subarray(o * 4, (o + b.w) * 4), (Y * W + b.x) * 4);
+          let i = 0, e = b.w - 1;
+          while (i <= e && !(u[o + i] >>> 24)) i++;
+          if (i > e) continue;
+          while (!(u[o + e] >>> 24)) e--;
+          S.x0 = Math.min(S.x0, b.x + i); S.x1 = Math.max(S.x1, b.x + e); S.y0 = Math.min(S.y0, Y); S.y1 = Y;
+        }
+      }, ok)) return null;
+      if (t) { t.ctx.clearRect(0, 0, W, H); settled(t); }
+      const P = op.k === 'pf' ? warpPlan(S, op.r, op.q, W, H) : meshPlan(S, op.r, op.mn, op.mp, W, H, false, op.kp && !op.s);
+      await breathe(); if (!ok()) return null;
+      if (P) {
+        q.add(P.b.x, P.b.y, 0); q.add(P.b.x + P.b.w, P.b.y + P.b.h, 0);
+        if (!await bands(P.b, b => {
+          const im = new ImageData(b.w, b.h);
+          P.rows(im.data, b.y - P.b.y, b.y - P.b.y + b.h);
+          (t || N).ctx.putImageData(im, b.x, b.y);
+          if (t) { settled(t); blit(c, t, b); }
+          settled(N);
+        }, ok)) return null;
+      }
     } finally { if (t) this.release(t); }
     const k = new Rect().join(l.box).join(q).int(W, H), K = new Tiles(k.w, k.h); // 復原用的快照
     if (!await bands(k, b => K.each({ y: b.y - k.y, h: b.h }, (t, a, n, o) => { t.ctx.drawImage(N, k.x, k.y + a, k.w, n, 0, a - o, k.w, n); settled(t); }), ok)) return null;

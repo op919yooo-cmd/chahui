@@ -1,4 +1,4 @@
-# 變形分幾幀做：和一次做完的舊版逐像素比對。按確定後馬上接著畫、復原、朋友插入更早或更晚的操作、選取（含邊界暈開）、蒙版、多圖層、重播。python perf/xfcheck.py <新> <舊> [種子]
+# 變形分幾幀做：和一次做完的舊版逐像素比對。按確定後馬上接著畫、復原、朋友插入更早或更晚的操作、選取（含邊界暈開）、蒙版、多圖層、重播。python perf/xfcheck.py <新> <舊> [種子] [彎：改測自由變形和網格變形]
 # 時鐘固定，操作的先後順序每次才會相同
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from collections import Counter
@@ -19,6 +19,9 @@ if(k===1||k===5)commit(line(S.lay,tick()));if(k===2||k===5||k===6){if(doc.busy)i
 await doc.idle();out.push(g+' '+t+' '+(S.sel?'選':'')+(S.ms&&S.ms.size?'多':'')+' '+full()+' '+(S.sel?hash(S.sel.join('|')):0));
 if(R()<.3&&S.undo.length){const m=1+n(3);for(let i=0;i<m;i++)undo();await doc.idle();out.push(g+' 之後復原  '+full());if(R()<.6){for(let i=0;i<m;i++)redo();await doc.idle();out.push(g+' 之後重做  '+full())}}}
 const ops=[...doc.layers.values()].flatMap(l=>l.ops).map(o=>JSON.parse(JSON.stringify(bareOp(o)))),D=new Doc(W,H,doc.bg);for(const l of doc.layers.values())D.layer(l.id).m=l.m;await D.load(ops);info.重播不同=[...Ls,'Lm'].filter(k=>px(D.layers.get(k).cv)!==px(doc.layers.get(k).cv)).length;return [out,info]'''
+if '彎' in sys.argv[4:]: # 三種縮放比例、單一格點、左右反轉、蒙版單獨變形
+    i, j = JS.index("const w=R();"), JS.index("xfTouch();for(let i=0;i<4")
+    JS = JS[:i] + "const w=R(),s=R()<.3?.2+R()*.4:1;if(w<.5){freeQuad(true);const b=T.b;if(w<.1)quadSet([2,3,0,1,6,7,4,5].map(i=>T.q[i]));quadSet(T.q.map((v,i)=>(i%2?b.y:b.x)+(v-(i%2?b.y:b.x))*s+(R()-.5)*160))}else{meshOn(true);if(R()<.5)meshDiv(2+n(5));const c=R()<.4?n(T.g.length/2):-1;meshSet(T.g.map((v,i)=>c<0||i>>1===c?(v-(i%2?T.b.y:T.b.x))*s+(i%2?T.b.y:T.b.x)+(R()-.5)*(c<0?60:300):v))}" + JS[j:]
 seed = sys.argv[3] if len(sys.argv) > 3 else '1'; a = []; log = []
 for d in sys.argv[1:3]:
     p = Page(d, ['900x700', '640x901'][int(seed) % 2], 1)

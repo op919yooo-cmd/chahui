@@ -638,7 +638,7 @@ function eyeRect() { // 畫面上看得到的範圍（畫布座標）
   const w = view.clientWidth, h = view.clientHeight, p = [[0, 0], [w, 0], [0, h], [w, h]].map(q => toDoc(...q)), X = p.map(q => q[0]), Y = p.map(q => q[1]), x = Math.floor(Math.min(...X)), y = Math.floor(Math.min(...Y));
   return { x, y, w: Math.ceil(Math.max(...X)) - x, h: Math.ceil(Math.max(...Y)) - y };
 }
-const fxName = () => [...doc.layers.values()].some(l => l.wait && l.wait.op && l.wait.op.k === 'xf') ? '變形' : '濾鏡';
+const fxName = () => [...doc.layers.values()].some(l => l.wait && l.wait.op && ['xf', 'pf', 'ms'].includes(l.wait.op.k)) ? '變形' : '濾鏡';
 let fxEl = null;
 function fxTip() { // 濾鏡在背景計算時的小提示
   const on = doc.busy && [...doc.layers.values()].some(l => l.wait && performance.now() - (l.wait.at || 0) > 150);
@@ -2367,11 +2367,12 @@ function startTransform(box) {
     if (S.sel) { base = mk(doc.w, doc.h); const x = base.ctx; x.drawImage(l.cv, 0, 0); if (S.sel.f) softKeep(x, softMask(S.sel, S.sel.f, doc.w, doc.h), { x: 0, y: 0, w: doc.w, h: doc.h }, true); else { x.globalCompositeOperation = 'destination-out'; x.fill(selPath(S.sel), 'evenodd'); } }
     const cut = S.sel ? b.cut : l.cv; // 沒有選取範圍就直接用原圖層，圖層多時才不會佔用大量記憶體
     b.cut = null;
-    let src = null, wc = null, wv = -1; // 自由變形的預覽：形狀改變時才重算
-    return { l: l.id, base, cut: cut === l.cv ? null : cut, draw: (c, r) => {
+    let src = null, wc = null, wv = -1, up = null; // 自由變形的預覽：形狀改變時才重算
+    return { l: l.id, base, cut: cut === l.cv ? null : cut, still: cv => { up = cv; wv = T.ver; }, draw: (c, r, X = T) => { // X：按確定後還沒算完時，用當時的形狀；still：用顯示卡算好的，真的要重畫時才搬回來
       if (base) blit(c, base, r);
-      if (T.q || T.g) {
-        if (wv !== T.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); if (T.g) meshTo(wc, src, rectOf(T.b), T.gn, T.g, T.fast, l.m.mo && !S.sel); else warpTo(wc, src, rectOf(T.b), T.q, T.fast); wv = T.ver; }
+      if (X.q || X.g) {
+        if (wv !== X.ver) { src = src || warpSrc(cut); if (wc) wc.ctx.clearRect(0, 0, doc.w, doc.h); else wc = mk(doc.w, doc.h); if (X.g) meshTo(wc, src, rectOf(X.b), X.gn, X.g, X.fast, l.m.mo && !base); else warpTo(wc, src, rectOf(X.b), X.q, X.fast); wv = X.ver; }
+        if (up) { wc = mk(doc.w, doc.h); wc.ctx.putImageData(up.ctx.getImageData(0, 0, doc.w, doc.h), 0, 0); up = null; } // 要用讀像素的方式搬。用 drawImage 的話，畫到的畫布（連同合成畫面）會從此改由顯示卡運算，進位就和別處不同
         blit(c, wc, r); return;
       }
       c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.transform(...tmat()); c.drawImage(cut, 0, 0); c.restore(); } };
@@ -2432,12 +2433,24 @@ function dragMesh(p, d0) {
     meshSet(g0.map((v, k) => i < 0 || k >> 1 === i ? v + (k & 1 ? y : x) : v));
   } };
 }
+/* 自由變形、網格變形結束：傳回每個圖層算好之前先留著的預覽。取消就傳回 null */
+function leaveBent(ok) {
+  const X = T, old = doc.over, sure = ok && old && X.ver;
+  if (sure && gpu && gpu.hold === 'xf' && gpu.ready && gpu.gl && gpu.at === doc.vers && !old.also.length) { const k = gpu.on(() => mk(doc.w, doc.h)); k.ctx.drawImage(gpu.bentCv(), 0, 0); old.still(k); }
+  T = null; doc.over = null; $('#tbar').hidden = true; ovDirty = true;
+  if (!sure) { doc.touch(); return null; }
+  return [old, ...old.also].map(o => ({ l: o.l, draw: (c, r) => o.draw(c, r, X) }));
+}
+function keepBent(ids) { // 全部圖層都留著預覽：畫面沒有變，不必重畫
+  if (!ids.every(l => { const w = layerOf(l).wait; return w && w.show; })) doc.touch();
+  else if (gpu && gpu.hold === 'xf') gpu.last = true;
+}
 function endMesh(ok) {
-  const { ids, g, gn } = T, r = rectOf(T.b), same = meshGrid(gn[0], (x, y) => [x, y]).every((v, i) => Math.abs(v - g[i]) < .02), at = (x, y) => meshPt(r, gn, g, x, y);
-  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
-  if (!ok || same) return;
+  const { ids, g, gn } = T, r = rectOf(T.b), same = meshGrid(gn[0], (x, y) => [x, y]).every((v, i) => Math.abs(v - g[i]) < .02), at = (x, y) => meshPt(r, gn, g, x, y), hold = leaveBent(ok && !same);
+  if (!hold) return;
   const op = mkOp('ms', { r, mn: gn, mp: g }), st = [];
-  ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, ...(layerOf(l).m.mo && !S.sel ? { kp: 1 } : {}) }, st));
+  ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, ...(layerOf(l).m.mo && !S.sel ? { kp: 1 } : {}), _show: hold.find(h => h.l === l) }, st));
+  keepBent(ids);
   movePanels(ids, p => at(...p), st);
   if (S.sel) { // 選取範圍的邊也跟著彎
     const sb = S.sel.map(s => { const a = polyOf(s), o = []; a.forEach((p, i) => { const q = a[(i + 1) % a.length], n = clamp(Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 8), 1, 200); for (let k = 0; k < n; k++) { const v = at(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n); o.push([clamp(v[0], -2e4, 2e4), clamp(v[1], -2e4, 2e4)]); } }); return encPoly(o); });
@@ -2511,11 +2524,11 @@ function dragBox(p, e) {
   } };
 }
 function endQuad(ok) {
-  const { ids, q } = T, r = rectOf(T.b), same = [r[0], r[1], r[0] + r[2], r[1], r[0] + r[2], r[1] + r[3], r[0], r[1] + r[3]].every((v, i) => Math.abs(v - q[i]) < .02);
-  T = null; doc.over = null; $('#tbar').hidden = true; doc.touch(); ovDirty = true;
-  if (!ok || same) return;
+  const { ids, q } = T, r = rectOf(T.b), same = [r[0], r[1], r[0] + r[2], r[1], r[0] + r[2], r[1] + r[3], r[0], r[1] + r[3]].every((v, i) => Math.abs(v - q[i]) < .02), hold = leaveBent(ok && !same);
+  if (!hold) return;
   const op = mkOp('pf', { r, q }), st = [], m = quadMat(r, q);
-  ids.forEach((l, i) => commit(i ? { ...op, i: opId(), t: tick(), l } : Object.assign(op, { l }), st));
+  ids.forEach((l, i) => commit({ ...op, ...(i ? { i: opId(), t: tick() } : {}), l, _show: hold.find(h => h.l === l) }, st));
+  keepBent(ids);
   movePanels(ids, p => matPt(m, ...p).slice(0, 2), st);
   if (S.sel) { // 選取範圍跟著變形；超出透視能表示的範圍就取消選取
     let far = false;
@@ -2526,8 +2539,7 @@ function endQuad(ok) {
 }
 function endTransform(ok) {
   if (!T) return;
-  if (T.g) { endMesh(ok); return; }
-  if (T.q) { endQuad(ok); return; }
+  if (T.g || T.q) { (T.g ? endMesh : endQuad)(ok); return doc.idle(); }
   const ids = T.ids, m = tmat().map(v => Math.round(v * 1e5) / 1e5), same = m.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-4);
   const old = doc.over;
   T = null; doc.over = null; $('#tbar').hidden = true; ovDirty = true;
