@@ -663,16 +663,30 @@ class FillJob {
 /* 填色、自動選取、圍起來填色、漏塗補色的計算。d、a、A 是整張的 RGBA */
 function areaServer() {
   let F = null, sel = null;
+  const parts = new Map(); // 分段送來的圈選範圍
   return m => {
     const { W, H, O } = m, N = W * H;
     if (m.k === 'fill') { F = new FillJob(m); sel = null; const f = F.hit(m.x, m.y); return f ? [f] : []; }
     if (m.k === 'more') { if (m.sel) sel = m.sel; const o = []; for (let i = 0; F && i < m.p.length; i += 2) { const f = F.hit(m.p[i], m.p[i + 1], sel); if (f) o.push(f); } return o; }
     if (m.k === 'end') { F = sel = null; return null; }
+    if (m.k === 'part') { // 圈選範圍的一段。不透明度 128 以上
+      let M = parts.get(m.id);
+      if (!M) { if (parts.size > 3) parts.delete(parts.keys().next().value); parts.set(m.id, M = new Uint8Array(N)); } // 中途取消的不要一直留著
+      const { x, y, w, h } = m.r;
+      for (let j = 0, i = 3; j < h; j++) for (let p = (y + j) * W + x, e = p + w; p < e; p++, i += 4) M[p] = m.a[i] >>> 7;
+      return null;
+    }
     if (m.k === 'wand') return trace(flood({ width: W, height: H, data: m.d }, m.x, m.y, O.tol, O.gap, O.grow, O.cont), W, H);
-    const D = m.d, u = new Uint32Array(D.buffer, D.byteOffset, N), M = new Uint8Array(N), open = new Uint8Array(N), like = likeAt(D, commonest(u, m.idx), O.tol * 2.55);
-    for (let i = 0; i < N; i++) M[i] = m.a[i * 4 + 3] >>> 7; // 不透明度 128 以上
+    const wide = (d, r) => { // 只讀了一塊：放回整張的位置
+      if (r.w === W && r.h === H) return d;
+      const o = new Uint8ClampedArray(N * 4);
+      for (let j = 0; j < r.h; j++) o.set(d.subarray(j * r.w * 4, (j + 1) * r.w * 4), ((r.y + j) * W + r.x) * 4);
+      return o;
+    };
+    const D = m.k === 'enc' ? wide(m.d, m.r) : m.d, u = new Uint32Array(D.buffer, D.byteOffset, N), M = parts.get(m.id), open = new Uint8Array(N), like = likeAt(D, commonest(u, m.idx), O.tol * 2.55);
+    parts.delete(m.id);
     if (m.k === 'enc') for (let i = Math.max(0, M.indexOf(1)), last = -1, on = false; i < N; i++) { if (M[i]) { if (u[i] !== last) { last = u[i]; on = like(i * 4); } if (on) open[i] = 1; } }
-    else for (let i = 0; i < N; i++) if (M[i] && m.A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1;
+    else { const A = wide(m.A, m.r); for (let i = 0; i < N; i++) if (M[i] && A[i * 4 + 3] < 128 && like(i * 4)) open[i] = 1; }
     const c = closedIn(M, open, W, H, O.gap, O.grow), s = c ? trace(c, W, H) : [];
     return s.length ? [s] : [];
   };

@@ -2090,24 +2090,43 @@ function areaStep(none) {
         }
       }).catch(areaFail).then(() => { left--; fin(); });
     },
+    get off() { return off || my !== opened; },
     newest: () => S.undo[S.undo.length - 1] === last, // 按下之後沒有再做別的
     end() { ended = true; fin(); },
     cancel() { off = ended = true; if (areaJob === job) areaJob = null; if (my === opened) for (const s of [...st].reverse()) setU(s.op, 1); }
   };
   return areaJob = job;
 }
+/* 把圈選範圍 r 這塊分段交給背景，段落之間讓畫面和筆先走。read(一段矩形)：傳回那一段的像素 */
+let partId = 0;
+async function sendMask(job, r, read, m, tr) {
+  const id = ++partId;
+  try {
+    let t0 = performance.now();
+    for (let y = r.y; y < r.y + r.h; y += 128) {
+      const q = { x: r.x, y, w: r.w, h: Math.min(128, r.y + r.h - y) }, a = read(q);
+      job.ask({ k: 'part', id, r: q, a }, [a.buffer]);
+      if (performance.now() - t0 > 6) { await breathe(); if (job.off) return; t0 = performance.now(); }
+    }
+    job.ask({ ...m, id, r }, tr);
+  } finally { job.end(); }
+}
+const pointBox = (p, n) => { const q = new Rect(); for (const v of p) q.add(v[0], v[1], n); return q.int(doc.w, doc.h); };
 function encFill(p) {
   const O = S.opt, W = doc.w, H = doc.h, ref = O.encr;
   if (ref && !doc.order().some(k => k.m.rf)) { toast('還沒有參照圖層。請在圖層面板按「參照」按鈕設定線稿圖層。'); return; }
-  const D = pageImage(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k), !ref).data, idx = [], k = mk(W, H), job = areaStep('圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
+  const r = pointBox(p, 2);
+  if (!r.w || !r.h) Object.assign(r, { x: 0, y: 0, w: W, h: H });
+  const D = pageImage(ref ? '' : doc.bg, k => ref && !k.m.fo && !inRef(k), !ref, r).data, idx = [], set = { tol: O.tol, gap: O.gap, grow: O.grow }, job = areaStep('圈起來的範圍裡沒有封閉的區域。線條如果有缺口，可以提高「縫隙閉合」。');
   closed(p).forEach((q, i, a) => { if (!i) return; const r = a[i - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - r[0], q[1] - r[1]))); for (let j = 0; j < n; j++) { const x = Math.floor(r[0] + (q[0] - r[0]) * j / n), y = Math.floor(r[1] + (q[1] - r[1]) * j / n); if (x >= 0 && y >= 0 && x < W && y < H) idx.push(y * W + x); } });
   if (!idx.length) for (let x = 0; x < W; x++) idx.push(x);
-  k.ctx.fill(selPath([encPoly(p)]), 'evenodd');
-  const a = k.ctx.getImageData(0, 0, W, H).data;
-  job.ask({ k: 'enc', d: D, a, idx }, [D.buffer, a.buffer]); job.end(); // idx：圈線經過最多的顏色就是還沒塗的底色
+  const x = mk(r.w, 128).ctx, s = selPath([encPoly(p)]);
+  sendMask(job, r, q => { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, q.w, 128); x.setTransform(1, 0, 0, 1, -q.x, -q.y); x.fill(s, 'evenodd'); return x.getImageData(0, 0, q.w, q.h).data; },
+    { k: 'enc', d: D, idx, O: set }, [D.buffer]).catch(areaFail); // idx：圈線經過最多的顏色就是還沒塗的底色
 }
 function gapPen(d) { // 塗過的地方裡，把完全包在裡面的漏塗處補滿
   const k = mk(doc.w, doc.h), x = k.ctx, z = S.opt.gsz, l = can();
+  const way = [d];
   let p = d;
   x.fillStyle = x.strokeStyle = isColor(color()) ? color() : '#2fae5b'; x.lineCap = 'round'; x.lineWidth = z;
   x.beginPath(); x.arc(d[0], d[1], z / 2, 0, 7); x.fill();
@@ -2115,12 +2134,14 @@ function gapPen(d) { // 塗過的地方裡，把完全包在裡面的漏塗處�
   const off = () => { selInk = null; ovDirty = true; };
   return {
     fine: true, cancel: off,
-    move: q => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; ovDirty = true; },
+    move: q => { if (Math.hypot(q[0] - p[0], q[1] - p[1]) < .5) return; x.beginPath(); x.moveTo(...p); x.lineTo(...q); x.stroke(); p = q; way.push(q); ovDirty = true; },
     end: () => {
       off();
-      const W = doc.w, H = doc.h, a = x.getImageData(0, 0, W, H).data, D = pageImage(doc.bg, q => q === l).data, A = l.cv.ctx.getImageData(0, 0, W, H).data, idx = [], job = areaStep('塗過的地方沒有漏塗處。漏塗處要整塊都塗到才會補上。');
+      const W = doc.w, H = doc.h, r = pointBox(way, z / 2 + 2);
+      if (!r.w || !r.h) return;
+      const D = pageImage(doc.bg, q => q === l).data, A = l.cv.ctx.getImageData(r.x, r.y, r.w, r.h).data, idx = [], job = areaStep('塗過的地方沒有漏塗處。漏塗處要整塊都塗到才會補上。');
       for (let i = 0; i < W * H; i += 37) idx.push(i);
-      job.ask({ k: 'gap', d: D, a, A, idx, O: { tol: S.opt.tol, gap: 0, grow: S.opt.grow } }, [D.buffer, a.buffer, A.buffer]); job.end(); // idx：其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
+      sendMask(job, r, q => x.getImageData(q.x, q.y, q.w, q.h).data, { k: 'gap', d: D, A, idx, O: { tol: S.opt.tol, gap: 0, grow: S.opt.grow } }, [D.buffer, A.buffer]).catch(areaFail); // idx：其他圖層最常見的顏色＝紙張或底色，線稿不算漏塗
     }
   };
 }
@@ -2132,12 +2153,12 @@ function refImage(d, rf) { // 填充與自動選取要參照的畫面
   if (rf === 'cur') return l ? l.cv.ctx.getImageData(0, 0, doc.w, doc.h) : null;
   return pageImage(rf === 'ref' ? '' : doc.bg, k => rf === 'ref' && !k.m.fo && !inRef(k), rf === 'all');
 }
-function pageImage(bg, skip, all) { // 合成好的整張畫面。沿用暫存畫布，不必每次配置一整張。all：要的就是畫面上的樣子
-  if (all && doc.show && !doc.lazy.on && doc.dirty.empty && !doc.over && !doc.active.size && !(gpu && gpu.hold)) return doc.comp.ctx.getImageData(0, 0, doc.w, doc.h);
+function pageImage(bg, skip, all, r = { x: 0, y: 0, w: doc.w, h: doc.h }) { // 合成好的整張畫面。沿用暫存畫布，不必每次配置一整張。all：要的就是畫面上的樣子；r：只要這一塊
+  if (all && doc.show && !doc.lazy.on && doc.dirty.empty && !doc.over && !doc.active.size && !(gpu && gpu.hold)) return doc.comp.ctx.getImageData(r.x, r.y, r.w, r.h);
   const c = doc.tmp();
   if (bg) { c.ctx.fillStyle = bg; c.ctx.fillRect(0, 0, doc.w, doc.h); }
   doc.paintStack(c.ctx, { x: 0, y: 0, w: doc.w, h: doc.h }, skip);
-  const im = c.ctx.getImageData(0, 0, doc.w, doc.h);
+  const im = c.ctx.getImageData(r.x, r.y, r.w, r.h);
   doc.release(c);
   return im;
 }
